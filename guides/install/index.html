@@ -1134,8 +1134,6 @@
       
         
       
-        
-      
     
     
     
@@ -1159,7 +1157,7 @@
   <span class="md-ellipsis">
     
   
-    Model documents (beta)
+    Magnetic materials
   
 
     
@@ -1172,6 +1170,129 @@
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Magnetic materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../magnetic_materials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin_laws/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plug-in magnetic laws
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model documents (beta)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1329,10 +1450,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
         
           
-          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="">
+          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="">
             
   
   
@@ -1350,8 +1471,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_11">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1510,10 +1631,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_13" >
         
           
-          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="">
+          <label class="md-nav__link" for="__nav_13" id="__nav_13_label" tabindex="">
             
   
   
@@ -1531,8 +1652,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_12">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1880,16 +2001,16 @@
 
 
 <h1 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h1>
-<p>In axion dark-matter experiments, finite-element calculations describe detector fields. On this page we install axionMultiPhysics, which uses a C++17 core for these calculations and Python for building designs and inspecting results. The 3D engine requires MPI-enabled MFEM and hypre; sequential builds support axisymmetric calculations. Once the 0.2.0 wheels are on PyPI (see the note below), on Linux x86_64 and macOS a wheel is the quickest install; it has everything except the 3D engine and the fluids module, which need the MPI source build below.</p>
+<p>In axion dark-matter experiments, finite-element calculations describe detector fields. On this page we install axionMultiPhysics, which uses a C++17 core for these calculations and Python for building designs and inspecting results. The 3D engine requires MPI-enabled MFEM and hypre; sequential builds support axisymmetric calculations. Once the 0.3.0 wheels are on PyPI (see the note below), on Linux x86_64 and macOS a wheel is the quickest install; it has everything except the 3D engine and the fluids module, which need the MPI source build below.</p>
 <h2 id="wheel-from-pypi">Wheel from PyPI<a class="headerlink" href="#wheel-from-pypi" title="Permanent link">&para;</a></h2>
-<p>The 0.2.0 wheels follow on PyPI after the release; until <code>pip index versions axionmultiphysics</code> lists 0.2.0, <code>pip install axionmultiphysics</code> installs 0.1.0, whose API lacks the 0.2.0 features. Until then we install 0.2.0 from source (<a href="#build-and-installation">build and installation</a> below). The commands in this section apply once the wheels are listed.</p>
+<p>The 0.3.0 wheels follow on PyPI after the release; until <code>pip index versions axionmultiphysics</code> lists 0.3.0, <code>pip install axionmultiphysics</code> installs 0.1.0, whose API lacks the 0.2.0 and 0.3.0 features. Until then we install 0.3.0 from source (<a href="#build-and-installation">build and installation</a> below). The commands in this section apply once the wheels are listed.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python3<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">source</span><span class="w"> </span>.venv/bin/activate<span class="w">     </span><span class="c1"># Python 3.10 or newer</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span>pip
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"axionmultiphysics[mesh,notebook]"</span>
 </span></code></pre></div>
 <p>The <code>mesh</code> extra installs gmsh's own wheel, which axionMultiPhysics's mesher loads (<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/install.md#why-the-mesh-extra">why it is an extra</a>). On Linux that wheel needs a few X11/OpenGL libraries even without a display (Debian/Ubuntu: <code>sudo apt-get install libglu1-mesa libgl1 libxcursor1 libxft2 libxinerama1</code>). Wheels are built for manylinux_2_28 x86_64 and for macOS 11+ on x86_64 and arm64, for CPython 3.10–3.14 (<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/install.md#wheels-for-laptops">what a wheel contains</a>). On other platforms, and for the 3D engine, we build from source.</p>
 <h2 id="build-and-installation">Build and installation<a class="headerlink" href="#build-and-installation" title="Permanent link">&para;</a></h2>
-<p>The build requires Python 3.10+ with development headers, a C++17 compiler, CMake 3.20+, Ninja and curl, and for the MPI build also MPI and BLAS/LAPACK. We build and install axionMultiPhysics in a virtual environment so that the build tools and package use the same Python interpreter. These commands are tested in clean Ubuntu 24.04 and Rocky Linux 9 containers (<code>docker/</code>) and with a Cray programming environment, and the sequential build was tested on macOS (arm64) in CI before 0.2.0; 0.2.0 itself was built and tested on Linux x86_64 only, the MPI build has not been tested on macOS, and Windows is not supported.</p>
+<p>The build requires Python 3.10+ with development headers, a C++17 compiler, CMake 3.20+, Ninja and curl, and for the MPI build also MPI and BLAS/LAPACK. We build and install axionMultiPhysics in a virtual environment so that the build tools and package use the same Python interpreter. These commands are tested in clean Ubuntu 24.04 and Rocky Linux 9 containers (<code>docker/</code>) and with a Cray programming environment, and the sequential build was tested on macOS (arm64) in CI before 0.2.0; 0.2.0 and 0.3.0 were built and tested on Linux x86_64 only, the MPI build has not been tested on macOS, and Windows is not supported.</p>
 <h3 id="prerequisites">Prerequisites<a class="headerlink" href="#prerequisites" title="Permanent link">&para;</a></h3>
 <p><strong>Debian/Ubuntu</strong></p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>sudo<span class="w"> </span>apt-get<span class="w"> </span>update

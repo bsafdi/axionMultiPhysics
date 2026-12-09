@@ -1095,8 +1095,6 @@
       
         
       
-        
-      
     
     
     
@@ -1120,7 +1118,7 @@
   <span class="md-ellipsis">
     
   
-    Model documents (beta)
+    Magnetic materials
   
 
     
@@ -1133,6 +1131,129 @@
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Magnetic materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/magnetic_materials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/plugin_laws/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plug-in magnetic laws
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model documents (beta)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1290,10 +1411,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
         
           
-          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="">
+          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="">
             
   
   
@@ -1311,8 +1432,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_11">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1471,10 +1592,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_13" >
         
           
-          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="">
+          <label class="md-nav__link" for="__nav_13" id="__nav_13_label" tabindex="">
             
   
   
@@ -1492,8 +1613,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_12">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2120,7 +2241,7 @@ def solve(design, tag, **kw):
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>axionMultiPhysics 0.2.0
+<pre>axionMultiPhysics 0.3.0
 </pre>
 </div>
 </div>
@@ -2182,7 +2303,7 @@ print(f"L_p = {res.L_p * 1e6:.3f} uH,  Psi = {res.Psi:.4e} H T m^2,  B_max = {re
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>toroid: 85987 DOFs
+<pre>toroid: 85987 DOFs, warnings: ["forces.layer_squeezed: the vacuum layer of the volume-form force on superconductor:sheath is squeezed to 0.462572 element heights next to a superconductor (below 1: the layer's cutoff is not resolved there, and the force's error reached several percent in the tests)"]
 L_p = 1.458 uH,  Psi = 3.0883e-07 H T m^2,  B_max = 0.1667 T
 </pre>
 </div>
@@ -2531,7 +2652,7 @@ print(f"L_p = {res_m.L_p * 1e6:.3f} uH,  Psi = {res_m.Psi:.4e} H T m^2")</div>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>supported: 94747 DOFs, warnings: ['mechanics: no supports were given; each unsupported assembly is free in z (its axial displacement is reported relative to its own volume-weighted mean) and reports no reaction forces']
+<pre>supported: 94747 DOFs, warnings: ["forces.layer_squeezed: the vacuum layer of the volume-form force on superconductor:sheath is squeezed to 0.462572 element heights next to a superconductor (below 1: the layer's cutoff is not resolved there, and the force's error reached several percent in the tests)", 'mechanics: no supports were given; each unsupported assembly is free in z (its axial displacement is reported relative to its own volume-weighted mean) and reports no reaction forces']
 L_p = 1.458 uH,  Psi = 3.0883e-07 H T m^2
 </pre>
 </div>
@@ -2801,7 +2922,7 @@ for i, name in enumerate(["winding", "sheath"]):
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>cooldown: 94747 DOFs, warnings: ['mechanics: no supports were given; each unsupported assembly is free in z (its axial displacement is reported relative to its own volume-weighted mean) and reports no reaction forces']
+<pre>cooldown: 94747 DOFs, warnings: ["forces.layer_squeezed: the vacuum layer of the volume-form force on superconductor:sheath is squeezed to 0.462572 element heights next to a superconductor (below 1: the layer's cutoff is not resolved there, and the force's error reached several percent in the tests)", 'mechanics: no supports were given; each unsupported assembly is free in z (its axial displacement is reported relative to its own volume-weighted mean) and reports no reaction forces']
 region    max |u| [mm]  max von Mises [MPa]
 winding          9.464                93.94
 sheath           5.879               138.88
@@ -2985,7 +3106,7 @@ for T_ref in (4.2, 50.0):
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>thermal: 94747 DOFs
+<pre>thermal: 94747 DOFs, warnings: ["forces.layer_squeezed: the vacuum layer of the volume-form force on superconductor:sheath is squeezed to 0.462572 element heights next to a superconductor (below 1: the layer's cutoff is not resolved there, and the force's error reached several percent in the tests)"]
 heat load on the 4.2 K stage: 6.0740 W (18 Picard iterations)
 Kirchhoff: Q = (A/L) int k dT = 6.0740 W  (relative difference -1.2e-06)
 constant k = k(4.2 K):   Q = 2.3335 W

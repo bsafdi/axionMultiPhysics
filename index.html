@@ -1010,8 +1010,6 @@
       
         
       
-        
-      
     
     
     
@@ -1035,7 +1033,7 @@
   <span class="md-ellipsis">
     
   
-    Model documents (beta)
+    Magnetic materials
   
 
     
@@ -1048,6 +1046,129 @@
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Magnetic materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="guides/magnetic_materials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="guides/plugin_laws/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plug-in magnetic laws
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model documents (beta)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1205,10 +1326,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
         
           
-          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="">
+          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="">
             
   
   
@@ -1226,8 +1347,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_11">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1386,10 +1507,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_13" >
         
           
-          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="">
+          <label class="md-nav__link" for="__nav_13" id="__nav_13_label" tabindex="">
             
   
   
@@ -1407,8 +1528,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_12">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1668,7 +1789,7 @@
 <p>axionMultiPhysics is a finite-element package for electromagnetics, structural mechanics, heat conduction, fluid flow and electrochemistry, with a Python interface, a command line and an interactive field viewer. We built it to design axion dark-matter experiments, which include lumped-element detectors, cavity haloscopes and SRF heterodyne cavities, and it has dedicated tools for them. The solvers themselves are general. Axisymmetric geometries are drawn from polygons, arcs and boolean combinations; 3D geometries from primitives, revolved or extruded profiles and imported CAD (STEP) solids. The same code applies to magnets, superconducting devices, RF structures and resonators in other settings.</p>
 <p><strong>What it solves</strong></p>
 <ul>
-<li>Magnetostatics and magnetoquasistatics: superconducting, resistive and iron-core magnets and shields; fields, inductances and forces, with exact open boundaries.</li>
+<li>Magnetostatics and magnetoquasistatics: superconducting, resistive and iron-core magnets and shields; fields, inductances and forces, with exact open boundaries. Nonlinear magnetic materials: checked B-H laws (tables, analytic families, expressions, temperature families, plug-ins), saturating iron in an imposed background field, small-signal permeability and forces on magnetic bodies.</li>
 <li>Full-wave electromagnetics: impedances and S-parameters (Touchstone export), radiation losses, eigenmodes and self-resonances.</li>
 <li>Superconductors: ideal superconductors with flux or current constraints, critical surfaces of NbTi, Nb₃Sn and REBCO, and the HTS critical state.</li>
 <li>Electrostatics: capacitance matrices.</li>
@@ -1689,6 +1810,7 @@
 <li><a href="examples/srf_demo/">SRF heterodyne cavities</a> (beta): pump and signal modes in superconducting radio-frequency cavities.</li>
 <li><a href="examples/mechanics_thermal_demo/">Mechanics and thermal</a>: forces and stresses in a winding, cooldown, and heat loads.</li>
 <li><a href="guides/fluids/">Fluids</a> and <a href="guides/chemistry/">chemistry</a> (beta): incompressible flow and current distributions in electrolytes.</li>
+<li><a href="guides/magnetic_materials/">Magnetic materials</a>: B-H laws and their checks, soft-magnetic materials in a background field, the nonlinear solve, small-signal permeability, and forces.</li>
 <li><a href="guides/comsol/">COMSOL export and import</a>: exchange of designs, meshes, and model settings.</li>
 <li><a href="guides/model_meshes/">Meshes of model documents</a> (beta): named boundaries, bounded 2D meshes, and meshes for the fluids and chemistry engines.</li>
 <li><a href="guides/field_maps/">Field maps</a>, <a href="guides/solids/">solids and GDML</a> and <a href="guides/particles/">particle transport</a> (beta): from a solved design to Geant4, with the transport's <a href="validation/particles/">validation</a>.</li>

@@ -1,0 +1,2899 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Finite-element simulation of electromagnetics, mechanics, heat conduction, fluid flow and electrochemistry, built for axion dark-matter detectors">
+      
+      
+        <meta name="author" content="Joshua N. Benabou, Joshua W. Foster, Benjamin R. Safdi">
+      
+      
+        <link rel="canonical" href="https://bsafdi.github.io/axionMultiPhysics/guides/magnetic_materials/">
+      
+      
+        <link rel="prev" href="../solvers/">
+      
+      
+        <link rel="next" href="../plugin_laws/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../images/logo/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>Overview - axionMultiPhysics</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#magnetic-materials" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="axionMultiPhysics" class="md-header__button md-logo" aria-label="axionMultiPhysics" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            axionMultiPhysics
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Overview
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="deep-purple"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="deep-purple"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/bsafdi/axionMultiPhysics" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bsafdi/axionMultiPhysics
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="axionMultiPhysics" class="md-nav__button md-logo" aria-label="axionMultiPhysics" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    axionMultiPhysics
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/bsafdi/axionMultiPhysics" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    bsafdi/axionMultiPhysics
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/notebook_quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lumped-element detectors
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Lumped-element detectors
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/lumped_element_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../readout_multiband/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Readout and multi-band scans
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shape optimization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/mechanics_thermal_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mechanics and thermal
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    dc SQUID readout chains
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    dc SQUID readout chains
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/squid_chain_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cavity haloscopes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cavity haloscopes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/cavity_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SRF heterodyne cavities
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    SRF heterodyne cavities
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/srf_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    COMSOL
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    COMSOL
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comsol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Export and import
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solvers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Designs and solvers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Magnetic materials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Magnetic materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#linear-magnetic-regions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Linear magnetic regions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#soft-magnetic-materials-b-h-laws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Soft-magnetic materials: B-H laws
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Soft-magnetic materials: B-H laws">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#checking-a-law-before-you-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checking a law before you solve
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nonlinear-materials-in-a-background-field" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nonlinear materials in a background field
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Nonlinear materials in a background field">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#example-a-saturating-shell-in-a-uniform-background" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example: a saturating shell in a uniform background
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-nonlinear-solve-the-solver-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The nonlinear solve: the solver key
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#findings-and-refusals-you-can-act-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Findings and refusals you can act on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#small-signal-models-and-inductances" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Small-signal models and inductances
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#energy-co-energy-and-forces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Energy, co-energy and forces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-accuracy-is-reported" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How accuracy is reported
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plug-in-laws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plug-in laws
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#full-wave-permeability-at-a-static-bias" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Full-wave permeability at a static bias
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#general-background-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        General background fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#not-yet-supported" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not yet supported
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin_laws/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plug-in magnetic laws
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model documents (beta)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Model documents (beta)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model_meshes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Meshes and named boundaries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/physics_catalogue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physics catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/error_codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Error codes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visualization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fluids and chemistry (beta)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fluids and chemistry (beta)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fluids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fluids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/fluids_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fluids walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../chemistry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chemistry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/chemistry_demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chemistry walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_13" >
+        
+          
+          <label class="md-nav__link" for="__nav_13" id="__nav_13_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Export to Geant4 and particle transport (beta)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_13">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Export to Geant4 and particle transport (beta)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../field_maps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Field maps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solids and GDML
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../particles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Transport and its driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../validation/particles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chat assistants (MCP)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../about/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#linear-magnetic-regions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Linear magnetic regions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#soft-magnetic-materials-b-h-laws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Soft-magnetic materials: B-H laws
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Soft-magnetic materials: B-H laws">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#checking-a-law-before-you-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checking a law before you solve
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nonlinear-materials-in-a-background-field" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nonlinear materials in a background field
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Nonlinear materials in a background field">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#example-a-saturating-shell-in-a-uniform-background" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example: a saturating shell in a uniform background
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-nonlinear-solve-the-solver-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The nonlinear solve: the solver key
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#findings-and-refusals-you-can-act-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Findings and refusals you can act on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#small-signal-models-and-inductances" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Small-signal models and inductances
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#energy-co-energy-and-forces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Energy, co-energy and forces
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-accuracy-is-reported" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How accuracy is reported
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plug-in-laws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plug-in laws
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#full-wave-permeability-at-a-static-bias" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Full-wave permeability at a static bias
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#general-background-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        General background fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#not-yet-supported" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not yet supported
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+    
+      
+    
+    <a href="https://github.com/bsafdi/axionMultiPhysics/raw/main/docs/guides/magnetic_materials.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="magnetic-materials">Magnetic materials<a class="headerlink" href="#magnetic-materials" title="Permanent link">&para;</a></h1>
+<p>This guide is an overview of magnetic materials in axionMultiPhysics: linear regions, nonlinear (saturating)
+soft-magnetic materials given by a B-H law, materials in an imposed background field, the nonlinear solve and its
+record, small-signal models, energies and forces. Each section says what you can do and where the reference is. The keys and outputs
+are specified in the <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md">design format</a>, and the physics and its accuracy in the
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/physics/index.md">physics</a> and <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/index.md">validation</a> pages.</p>
+<h2 id="linear-magnetic-regions">Linear magnetic regions<a class="headerlink" href="#linear-magnetic-regions" title="Permanent link">&para;</a></h2>
+<p>A region of material <code>{"kind": "linear", "mu_r": 1000}</code> is a linear magnetic body with a constant relative
+permeability. It responds to windings, superconductors and a background field in both static engines (a μ_r = 10
+sphere in a uniform 1 T background has 2.500 T inside, the closed form), and the full-wave and pickup problems use
+the same μ_r. In axisymmetric designs a thin high-permeability shield can be a zero-thickness curve with a
+<code>thickness</code> instead of a meshed region: a
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#thin-magnetic-layers">thin magnetic layer</a>, linear only
+(<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/physics/thin_magnetic_layer.md">physics</a>, <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/thin_magnetic_layer.md">validation</a>).</p>
+<h2 id="soft-magnetic-materials-b-h-laws">Soft-magnetic materials: B-H laws<a class="headerlink" href="#soft-magnetic-materials-b-h-laws" title="Permanent link">&para;</a></h2>
+<p>A material of kind <code>soft_magnetic</code> (soft iron, steel, mu-metal, permalloy, ferrite, ...) is nonlinear in every static
+field. <code>iron</code> is the older name of this kind and is still accepted, with the same results. The law, H(B), is
+single-valued (no hysteresis) and isotropic. It can be given in two forms.</p>
+<p><strong>String laws.</strong> The built-in materials <code>iron</code> and <code>iron_knee</code> (a knee law, μ_r = 1000, B_sat = 2 T), and custom
+materials with <code>"bh": "knee"</code> (<code>mu_r</code>, <code>B_sat</code>) or <code>"bh": "table"</code> (<code>B</code> and <code>H</code> lists starting at (0, 0)). The
+string forms are unchanged from earlier versions.</p>
+<p><strong>Object laws</strong> (<code>"bh": {"law": &lt;kind&gt;, ...}</code>). Each kind is checked when the design is read, with a coded error or
+warning at the JSON pointer of the offending value. Every kind has an exact derivative and an energy, and is
+admissible (by construction, by a check of its parameters or samples, or by a reported cut): its differential
+permeability never falls below that of vacuum. The material's <code>mu_r</code> is then the law's initial relative
+permeability. The kinds:</p>
+<ul>
+<li><strong>Tables</strong> (<code>"law": "table"</code>): rows of H with B, M or J, a <code>resolution</code> for each column, the curve kind (<code>curve</code>:
+  <code>"anhysteretic"</code>, <code>"initial"</code>, <code>"normal"</code> or <code>"unknown"</code>), and the continuation beyond the data (<code>out_of_range</code>:
+  <code>"saturation"</code>, <code>"approach_to_saturation"</code> or <code>"error"</code>). They are interpolated by a monotone cubic in the
+  magnetization. The checks are <code>law.not_monotone</code>, <code>law.below_vacuum</code> and <code>law.table_invalid</code> (errors, with the
+  0-based row numbers), and the warnings <code>law.units_suspect</code>, <code>law.ends_before_saturation</code> and
+  <code>law.initial_slope_undetermined</code>. A table that dips slightly can be accepted with its monotone fit
+  (<code>"repair": "monotone_fit"</code>).
+  Reference: <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#tabulated-b-h-law-the-object-form-of-bh">Tabulated B-H law</a>.</li>
+<li><strong>Analytic families:</strong> <code>langevin</code>, <code>brillouin</code>, <code>tanh</code>, <code>froehlich_kennelly</code>, <code>arctan</code> (each with <code>Ms_A_m</code> or
+  <code>Js_T</code>, and <code>a_A_m</code> or <code>mu_r_initial</code>); the reluctivity laws <code>brauer</code> and <code>marrocco</code>, cut where their permeability
+  reaches that of vacuum (warning <code>law.continued</code>); <code>smooth_knee</code>; and <code>knee</code>, the object form of the legacy knee,
+  which needs <code>"allow_c0": true</code> because its slope jumps.</li>
+<li><strong>Expression laws</strong> (<code>"law": "expression"</code>): a formula of <code>B_mag</code> or <code>H_mag</code>, giving H, ν, B or M, with a required
+  <code>range</code>. The formula language is sandboxed (numbers, the field, parameters and elementary functions) and its
+  derivatives are exact. Admissibility is checked at 8000 sample points and reported as such.</li>
+<li><strong>Temperature families</strong> (<code>"law": "temperature"</code>): curves of any single kind, each with its <code>T_K</code>, evaluated at
+  <code>at_T_K</code>. The magnetization is interpolated linearly in T at fixed H. There is no extrapolation in temperature
+  (<code>law.temperature_out_of_range</code>).</li>
+<li><strong>Effective curves</strong> (<code>"law": "effective"</code>): the amplitude curve of a sinusoidal H or B for time-harmonic
+  problems, by equal peak energy, equal average energy, or the first harmonic, computed from a base law.</li>
+<li><strong>Plug-in laws</strong> (<code>"law": "plugin"</code>): a law compiled by the user (<a href="#plug-in-laws">below</a>, and the
+  <a href="../plugin_laws/">plug-in guide</a>).</li>
+</ul>
+<p>The families, expressions, temperature families and effective curves are described in
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#analytic-expression-temperature-and-effective-b-h-laws">Analytic, expression, temperature and effective B-H laws</a>.
+A material with one of the example laws in <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/examples/materials/README.md"><code>examples/materials/</code></a> (generic
+laws with illustrative parameters, each with its source):</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">"materials"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">"soft_iron"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"soft_magnetic"</span><span class="p">,</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">                </span><span class="nt">"bh"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"law"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tanh"</span><span class="p">,</span><span class="w"> </span><span class="nt">"Js_T"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.8</span><span class="p">,</span><span class="w"> </span><span class="nt">"mu_r_initial"</span><span class="p">:</span><span class="w"> </span><span class="mf">5000.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"curve"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anhysteretic"</span><span class="p">,</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">                       </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"generic soft iron: M = Ms tanh(H/a); illustrative parameters"</span><span class="p">}}</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">}</span>
+</span></code></pre></div>
+<h3 id="checking-a-law-before-you-solve">Checking a law before you solve<a class="headerlink" href="#checking-a-law-before-you-solve" title="Permanent link">&para;</a></h3>
+<p><code>axmp material design.json NAME</code> prints the law report of a soft-magnetic material: its kind, initial permeability,
+saturation polarization with its source, the largest secant and differential permeabilities over a sample, every
+check and finding, and the assumptions of a single-valued curve. <code>--json</code> prints the report as JSON, <code>--at
+B1,B2,...</code> evaluates H, dH/dB and the energy at given flux densities, and <code>--repair OUT.json</code> writes the monotone fit
+of a table that the design refuses (<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/cli.md">command line</a>). The same report is
+<code>Design.material_report(name, B_T=None)</code> in Python, <code>axionmultiphysics.bh.material_report(design, name)</code>, and the
+MCP tool <code>material_report</code>.</p>
+<p><code>axionmultiphysics.bh.read_curve(path, columns=None, source=None)</code> reads a delimited text file of H and B (or J, or M)
+with unit conversion (A/m, kA/m, A/cm, Oe; T, mT, G, kG; emu/cm³). It returns a <code>table</code> law whose <code>source</code> records
+the file and the conversions.</p>
+<p>The COMSOL export writes a soft-magnetic material's law as the interpolation function of a <code>BHCurve</code> property group for a
+Magnetic Fields study, sampled at the points of the law report. These lines are marked <code>UNVERIFIED</code>, and COMSOL
+interpolates and extrapolates by its own rules
+(<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/comsol_export.md#the-b-h-curve-of-soft-magnetic-materials">the B-H curve of soft-magnetic materials</a>).</p>
+<h2 id="nonlinear-materials-in-a-background-field">Nonlinear materials in a background field<a class="headerlink" href="#nonlinear-materials-in-a-background-field" title="Permanent link">&para;</a></h2>
+<p>A <code>background</code> is the static field of a magnet that is not part of the model: a uniform field, or an (r, z) grid,
+for example a field map exported from another program and converted with <code>axionmultiphysics.background</code>. A
+soft-magnetic material in a background is solved in the axisymmetric and the 3D static engines. The law is evaluated at
+the total field, background plus reaction, and every consumer of the static state reads the material at that total
+field: the pickup problems, the surface losses and the axisymmetric
+full wave (the 3D full wave: <a href="#full-wave-permeability-at-a-static-bias">below</a>). Reference:
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#background-field">Background field</a>,
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#nonlinear-iron-in-a-background-field-axisymmetric">Nonlinear iron in a background field (axisymmetric)</a>
+and, for 3D, "Nonlinear iron in a background (3D)" under
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#3d-designs-symmetry-3d-requires-an-mpi-build">3D designs</a>.</p>
+<p>The design is checked:</p>
+<ul>
+<li>A grid whose edge passes through nonlinear material is refused (<code>background.grid_edge_in_magnetic_region</code>, which
+  names every region on the cut and the sheet current there). A bilinear grid with a nonlinear law is refused
+  (<code>background.bilinear_grid</code>). With linear regions only, both are findings instead.</li>
+<li>Magnetic material wholly outside the grid sees no background (<code>background.magnetic_region_outside_grid</code>).</li>
+<li>Two indicators measure the background's quality where it matters: <code>background.not_curl_free</code> (the background's
+  curl inside magnetic material acts as a current) and <code>background.cancellation</code> (in a shielded volume, where the
+  reaction cancels the background, the background's interpolation error enters the computed field). Their values
+  are always in <code>background_checks</code> (<code>static.poloidal</code> in 2D, <code>static</code> in 3D), and each becomes a warning above
+  1 %. Name the shielded volume as a region, so that the checks compare with its field.</li>
+<li>In 3D, <code>static.gauge_bias</code> reports when the solver's gauge term biases a shielded volume's field, and the proximal
+  gauge refresh removes the bias automatically above 1e-6
+  (<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/gauge_bias_3d.md">validation</a>).</li>
+</ul>
+<p>The stored energy of a design with a background and a nonlinear law is not defined (the background magnet's energy
+is outside the model). <code>energy_J</code>, <code>W_mag_J</code>, <code>g_factor</code> and the cost are null, with the finding
+<code>static.energy_undefined</code>, and the optimizers and cost metrics refuse such a design with that code. The force
+potential is the interaction potential <code>interaction_potential_J</code> (<a href="#energy-co-energy-and-forces">below</a>).</p>
+<h3 id="example-a-saturating-shell-in-a-uniform-background">Example: a saturating shell in a uniform background<a class="headerlink" href="#example-a-saturating-shell-in-a-uniform-background" title="Permanent link">&para;</a></h3>
+<p>This is the spherical shell of the tests' background cases (inner radius 0.12 m, outer radius 0.15 m; the 3D cases
+<code>shell_table_uniform_coarse</code> and <code>_fine</code> of <code>tests/data/background_nonlinear_3d/cases.json</code> and their axisymmetric twin in
+<code>tests/test_background_nonlinear_3d_vs_2d.py</code>), here with the tanh law above, in a uniform 0.5 T field. The bore is
+a named vacuum region, so that the background checks compare with its field. Save it as <code>shell.json</code>:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"schema"</span><span class="p">:</span><span class="w"> </span><span class="s2">"axionmultiphysics.design/1"</span><span class="p">,</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"saturating_shell"</span><span class="p">,</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"materials"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">    </span><span class="nt">"soft_iron"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"soft_magnetic"</span><span class="p">,</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">                  </span><span class="nt">"bh"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"law"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tanh"</span><span class="p">,</span><span class="w"> </span><span class="nt">"Js_T"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.8</span><span class="p">,</span><span class="w"> </span><span class="nt">"mu_r_initial"</span><span class="p">:</span><span class="w"> </span><span class="mf">5000.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"curve"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anhysteretic"</span><span class="p">,</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">                         </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"generic soft iron: M = Ms tanh(H/a); illustrative parameters"</span><span class="p">}}</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span><span class="nt">"regions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span><span class="w"> </span><span class="nt">"material"</span><span class="p">:</span><span class="w"> </span><span class="s2">"soft_iron"</span><span class="p">,</span><span class="w"> </span><span class="nt">"mesh_size"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.005</span><span class="p">,</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">     </span><span class="nt">"shape"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"difference"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"disk"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">],</span><span class="w"> </span><span class="nt">"radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.15</span><span class="p">}},</span>
+</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">                              </span><span class="p">{</span><span class="nt">"disk"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">],</span><span class="w"> </span><span class="nt">"radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.12</span><span class="p">}}]}},</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"bore"</span><span class="p">,</span><span class="w"> </span><span class="nt">"material"</span><span class="p">:</span><span class="w"> </span><span class="s2">"vacuum"</span><span class="p">,</span><span class="w"> </span><span class="nt">"mesh_size"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.01</span><span class="p">,</span>
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">     </span><span class="nt">"shape"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"disk"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">],</span><span class="w"> </span><span class="nt">"radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.12</span><span class="p">}}}</span>
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">  </span><span class="nt">"background"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"uniform"</span><span class="p">,</span><span class="w"> </span><span class="nt">"Bz"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">},</span>
+</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="w">  </span><span class="nt">"mesh"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"order"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.05</span><span class="p">,</span><span class="w"> </span><span class="nt">"surface_size"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.005</span><span class="p">,</span><span class="w"> </span><span class="nt">"domain_radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.6</span><span class="p">}</span>
+</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>axmp material shell.json soft_iron</code> checks the law first (the start of its report):</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>material soft_iron: tanh law (object)
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>  initial relative permeability: 5000
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>  saturation polarization: 1.8 T (parameter)
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>  data: every B (closed form)
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>  largest relative permeability: secant 5000 at 0 T, differential 5000 at 0 T
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>  check admissibility: by_construction
+</span></code></pre></div>
+<p>Then solve it from Python:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">axionmultiphysics</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">axmp</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">d</span> <span class="o">=</span> <span class="n">axmp</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"shell.json"</span><span class="p">)</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">d</span><span class="o">.</span><span class="n">material_report</span><span class="p">(</span><span class="s2">"soft_iron"</span><span class="p">)[</span><span class="s2">"mu_r_initial"</span><span class="p">])</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">res</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">workdir</span><span class="o">=</span><span class="s2">"runs/shell"</span><span class="p">)</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="nb">print</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">status</span><span class="p">)</span>                                   <span class="c1"># "converged"</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">nl</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s2">"static"</span><span class="p">][</span><span class="s2">"nonlinear"</span><span class="p">]</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="nb">print</span><span class="p">(</span><span class="n">nl</span><span class="p">[</span><span class="s2">"newton_iterations"</span><span class="p">],</span> <span class="n">nl</span><span class="p">[</span><span class="s2">"relative_residual"</span><span class="p">])</span>
+</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="nb">print</span><span class="p">(</span><span class="n">nl</span><span class="p">[</span><span class="s2">"regions"</span><span class="p">][</span><span class="s2">"shell"</span><span class="p">])</span>                       <span class="c1"># B_max_T, mu_r_differential_min, saturated_fraction, ...</span>
+</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="nb">print</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">sample</span><span class="p">([</span><span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">]))</span>                     <span class="c1"># the field at the centre of the bore</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="nb">print</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s2">"static"</span><span class="p">][</span><span class="s2">"poloidal"</span><span class="p">][</span><span class="s2">"background_checks"</span><span class="p">])</span>
+</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="nb">print</span><span class="p">([</span><span class="n">f</span><span class="p">[</span><span class="s2">"code"</span><span class="p">]</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">res</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"findings"</span><span class="p">,</span> <span class="p">[])])</span>
+</span></code></pre></div>
+<p>It solves in about 10 s on one core (order 2, 12476 degrees of freedom), in 10 Newton iterations from the zero
+start (relative residual 2.4e-14). What it reports:</p>
+<ul>
+<li><strong>The shell saturates.</strong> <code>static.nonlinear.regions.shell</code> gives <code>B_max_T</code> 2.152, a mean |B| of 1.92 T, a smallest
+  secant relative permeability of 6.1, and <code>saturated_fraction</code> 0.84 (the volume where the differential
+  susceptibility is below a tenth of its initial value). The bore keeps 0.294 T of the 0.5 T at its centre.</li>
+<li><strong>Convergence.</strong> At order 3 (<code>d.solve(..., order=3)</code>) the centre field is 0.2938 T, <code>B_max_T</code> 2.1525 and the
+  saturated fraction 0.8416: the order-2 values hold to about 1e-3.</li>
+<li><strong>The unsaturated limit.</strong> In 0.05 T the same shell is not saturated (<code>saturated_fraction</code> 0) and the field at the
+  centre is 9.3e-5 T, between the closed forms of a linear spherical shell with μ_r 4890 and 5000 (9.41e-5 and
+  9.21e-5 T; the shell's secant relative permeability lies between 4890 and 5000).</li>
+<li><strong>Findings.</strong> The only one is <code>static.energy_undefined</code> (also in <code>warnings</code>): <code>energy_J</code> is null and
+  <code>interaction_potential_J</code> is −3136.7 J. The axisymmetric engine represents a uniform background exactly, so both indicators
+  are at round-off (<code>not_curl_free</code>: a field scale of 1.6e-14 T against the bore's 0.30 T; <code>cancellation</code>: 1.1e-12)
+  and raise no finding.</li>
+<li><strong>Force.</strong> The shell's axial force, zero by symmetry, is −0.029 N at order 2 and −1.7e-4 N at order 3 in the volume
+  form (<code>forces["iron:shell"]</code>: result keys keep the older name; <code>method</code>); the surface form at order 2 is +0.14 N.</li>
+</ul>
+<p><code>axmp solve shell.json -o runs/shell</code> gives the same results on the command line, with exit status 0 (3 if the solve
+had not converged).</p>
+<p>The same shell in 3D needs an MPI build. The regions become solids, and the mesh block is a 3D one; save it as
+<code>shell3d.json</code>:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"schema"</span><span class="p">:</span><span class="w"> </span><span class="s2">"axionmultiphysics.design/1"</span><span class="p">,</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"saturating_shell_3d"</span><span class="p">,</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">"symmetry"</span><span class="p">:</span><span class="w"> </span><span class="s2">"3d"</span><span class="p">,</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">"materials"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span><span class="nt">"soft_iron"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"soft_magnetic"</span><span class="p">,</span>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">                  </span><span class="nt">"bh"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"law"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tanh"</span><span class="p">,</span><span class="w"> </span><span class="nt">"Js_T"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.8</span><span class="p">,</span><span class="w"> </span><span class="nt">"mu_r_initial"</span><span class="p">:</span><span class="w"> </span><span class="mf">5000.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"curve"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anhysteretic"</span><span class="p">,</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">                         </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"generic soft iron: M = Ms tanh(H/a); illustrative parameters"</span><span class="p">}}</span>
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">  </span><span class="nt">"regions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span><span class="w"> </span><span class="nt">"material"</span><span class="p">:</span><span class="w"> </span><span class="s2">"soft_iron"</span><span class="p">,</span>
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="w">     </span><span class="nt">"solid"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"difference"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"sphere"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="nt">"radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.15</span><span class="p">}},</span>
+</span><span id="__span-4-13"><a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="w">                              </span><span class="p">{</span><span class="nt">"sphere"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="nt">"radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.12</span><span class="p">}}]}},</span>
+</span><span id="__span-4-14"><a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"bore"</span><span class="p">,</span><span class="w"> </span><span class="nt">"material"</span><span class="p">:</span><span class="w"> </span><span class="s2">"vacuum"</span><span class="p">,</span><span class="w"> </span><span class="nt">"solid"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"sphere"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="nt">"radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.12</span><span class="p">}}}</span>
+</span><span id="__span-4-15"><a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-4-16"><a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="w">  </span><span class="nt">"background"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"uniform"</span><span class="p">,</span><span class="w"> </span><span class="nt">"Bz"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">},</span>
+</span><span id="__span-4-17"><a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="w">  </span><span class="nt">"mesh"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"size"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.12</span><span class="p">,</span><span class="w"> </span><span class="nt">"surface_size"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.03</span><span class="p">,</span><span class="w"> </span><span class="nt">"order"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">}</span>
+</span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>axmp.load("shell3d.json").solve(workdir="runs/shell3d", mpi_ranks=4)</code> (or <code>mpirun -n 4 axmp solve shell3d.json -o
+runs/shell3d</code>) takes about 2 minutes on 4 cores (158 thousand degrees of freedom). The record is <code>static.nonlinear</code>
+and the checks are in <code>static.background_checks</code>. It converges in 15 Newton iterations from the "transparent" start,
+with inexact linear solves (the default within their scope, recorded in <code>static.nonlinear.linear</code>). The shell's
+<code>B_max_T</code> is 2.156 and its saturated fraction 0.841 (2D: 2.152 and 0.842), and the field at the centre is 0.2955 T,
+0.6 % above the 2D value. On this mesh the solve reports the warning <code>background.cancellation</code> at 1.2 % in the bore: the
+representation error of the background in the elements, amplified where the shell cancels most of it, is a percent of
+the remaining field there (it also shows as a transverse field of 2.5 mT at the centre, where symmetry gives none).
+Refining the surfaces to <code>"surface_size": 0.02</code> (224 thousand degrees of freedom) halves the indicator to 0.6 %,
+below the 1 % threshold, so the warning goes; the centre field becomes 0.29364 T, within 6e-4 of the 2D order-3 value,
+and the transverse field falls to 53 μT. The shell's force, zero by symmetry, falls from about 2 N to 0.04 N in the
+volume form between the two meshes, while the surface form stays between 39 and 57 N.</p>
+<h2 id="the-nonlinear-solve-the-solver-key">The nonlinear solve: the <code>solver</code> key<a class="headerlink" href="#the-nonlinear-solve-the-solver-key" title="Permanent link">&para;</a></h2>
+<p>Static fields with a soft-magnetic material are solved by Newton's method with an Armijo line search. The optional root key
+<code>"solver": {"static": {...}}</code> sets the initial guess (<code>"zero"</code>, <code>"transparent"</code>, <code>"linear"</code> or
+<code>"secant_background"</code>), the continuation (<code>"auto"</code>, the default, or an explicit schedule of drive factors), the
+Newton tolerance <code>newton_rtol</code> and the cap <code>max_iterations</code>, and in 3D the gauge refresh and the linear solves inside
+Newton (<code>linear</code>). Reference: <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#static-nonlinear-solves-the-solver-key-the-record-non-convergence">Static nonlinear solves</a>.</p>
+<ul>
+<li><strong>Continuation.</strong> A stage that reaches the iteration cap is first extended once if it is still progressing, then
+  continued in a drive factor: every source (windings, the background, fluxoids, circuit targets) is scaled by f, and
+  f is stepped from 0 to 1. A solve that converged through continuation says so in <code>warnings</code>.</li>
+<li><strong>3D linear solves.</strong> Within its measured scope (PCG with AMS, laws with an energy, no superconductor with a
+  prescribed net current, no circuit) the 3D Newton iteration uses inexact steps by default (Eisenstat-Walker
+  forcing), which take a median of 0.16 of the Krylov iterations of exact steps in the cost study. If the inexact
+  stages do not converge, the solve is repeated with exact steps before a failure is reported.
+  <code>"linear": {"tolerance": "fixed"}</code> gives exact steps throughout (<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/ams_robustness.md#nonlinear-static-solves">validation</a>).</li>
+<li><strong>Not converged.</strong> A solve that does not converge still writes its results, from the last accepted drive factor
+  (<code>state_factor</code>), and marks them: the top level, every derived block and every benchmark carry
+  <code>"status": "not_converged"</code>, <code>warnings[0]</code> gives the reason, and <code>axmp solve</code> exits with status 3. In Python,
+  <code>res.status</code>, <code>res.converged</code> and <code>res.reason</code> (<code>iteration_cap</code>, <code>line_search_collapsed</code>, <code>linear_solve_failed</code>,
+  <code>law_not_finite</code>, <code>continuation_step_underflow</code>, or <code>law_out_of_range</code> with <code>"out_of_range": "error"</code>). Do not quote
+  numbers from such a result. Sensitivities refuse it, and the optimizers count it as a failed evaluation.</li>
+<li><strong>The record</strong> <code>static.nonlinear</code> (both engines) gives the stages, the iterations, the residual, the initial guess,
+  the continuation, and per region with a law the largest |B| and H, the range of secant and differential
+  permeabilities, and the saturated fraction of the volume. After a line-search collapse, a directional-derivative
+  check says whether the law's energy and its H are consistent.</li>
+</ul>
+<p>A summary of the robustness study is in <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/newton_robustness.md">validation/newton_robustness.md</a>.</p>
+<h2 id="findings-and-refusals-you-can-act-on">Findings and refusals you can act on<a class="headerlink" href="#findings-and-refusals-you-can-act-on" title="Permanent link">&para;</a></h2>
+<p>The errors and findings about magnetic materials carry a stable <code>code</code> (with a few exceptions named below), the JSON
+pointer of the value, and a hint. Every code is listed in the
+<a href="../../reference/error_codes/">error-code table</a>. The ones specific to magnetic materials, and what to do:</p>
+<table>
+<thead>
+<tr>
+<th>code</th>
+<th>what it means</th>
+<th>what to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>law.not_monotone</code>, <code>law.below_vacuum</code>, <code>law.table_invalid</code></td>
+<td>a table that is not a valid curve (details give the rows; <code>law.below_vacuum</code> also gives <code>resolution_needed</code>)</td>
+<td>fix the rows or the units, set the column's <code>resolution</code>, or write the monotone fit with <code>axmp material --repair</code></td>
+</tr>
+<tr>
+<td><code>law.units_suspect</code></td>
+<td>an initial permeability above 2e6 or a saturation above 4 T</td>
+<td>check for B in gauss or mT, or H in kA/m</td>
+</tr>
+<tr>
+<td><code>law.ends_before_saturation</code></td>
+<td>the data stop in the knee, so the continuation decides the field beyond them</td>
+<td>extend the table, or choose <code>out_of_range</code> deliberately</td>
+</tr>
+<tr>
+<td><code>law.extrapolated</code></td>
+<td>the converged field exceeds the table at some points (<code>details.points</code>, <code>B_max_T</code>)</td>
+<td>extend the data; with <code>"out_of_range": "error"</code> the result is marked <code>law_out_of_range</code> and the exit status is 3</td>
+</tr>
+<tr>
+<td><code>background.grid_edge_in_magnetic_region</code></td>
+<td>the edge of a grid background passes through nonlinear material: a current sheet inside it</td>
+<td>enlarge the grid or move its edge into air</td>
+</tr>
+<tr>
+<td><code>background.bilinear_grid</code></td>
+<td>a bilinear grid (kinks act as currents) with a nonlinear law</td>
+<td>use the default Hermite interpolation</td>
+</tr>
+<tr>
+<td><code>background.magnetic_region_outside_grid</code></td>
+<td>magnetic material that the grid does not reach</td>
+<td>extend the grid if that material should see the field</td>
+</tr>
+<tr>
+<td><code>background.not_curl_free</code></td>
+<td>the background's curl inside magnetic material is a spurious current (per region: current density, sheet, field scale)</td>
+<td>use a finer or harmonic grid, or a field that satisfies curl B = 0 there</td>
+</tr>
+<tr>
+<td><code>background.cancellation</code></td>
+<td>in a shielded volume, the background's representation error is a significant part of the remaining field (a lower estimate of the error)</td>
+<td>refine the mesh there or raise the order</td>
+</tr>
+<tr>
+<td><code>static.energy_undefined</code></td>
+<td>no stored energy with a background and a nonlinear law; energy and cost outputs are null</td>
+<td>use <code>interaction_potential_J</code> for forces and other objectives for optimization</td>
+</tr>
+<tr>
+<td><code>static.gauge_bias</code> (3D)</td>
+<td>the gauge term biases a shielded volume's field above 1e-6</td>
+<td>let the automatic gauge refresh run (<code>solver.static.gauge_refresh</code>)</td>
+</tr>
+<tr>
+<td><code>law.small_signal_unmodelled</code>, <code>law.reversible_data_limits</code></td>
+<td>the pickup problems' permeability is not determined by the data (<a href="#small-signal-models-and-inductances">below</a>)</td>
+<td>give reversible small-signal data</td>
+</tr>
+<tr>
+<td><code>forces.surface_form</code>, <code>forces.layer_squeezed</code>, <code>forces.contact_split</code></td>
+<td>a force computed by a less accurate method, or a cluster whose split among bodies is uncertain</td>
+<td>resolve the layer around the body, or quote the cluster's total</td>
+</tr>
+<tr>
+<td><code>route.not_implemented</code></td>
+<td>a valid combination that this version cannot solve (for example the critical-state analysis with a background and a nonlinear law, or a 3D persistent circuit with nonlinear iron)</td>
+<td>see "Not yet supported" below</td>
+</tr>
+</tbody>
+</table>
+<p>A solve that stops (exit status 3) names its reason in <code>static.nonlinear.reason</code>; the
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#static-nonlinear-solves-the-solver-key-the-record-non-convergence">reference</a> says what each
+means, and an explicit continuation schedule or a different initial guess are the usual remedies for
+<code>iteration_cap</code> and <code>continuation_step_underflow</code>.</p>
+<h2 id="small-signal-models-and-inductances">Small-signal models and inductances<a class="headerlink" href="#small-signal-models-and-inductances" title="Permanent link">&para;</a></h2>
+<p>The pickup problems (L_p, Ψ, <code>pickup.losses</code>) are linear problems about the converged static state. With a string
+law they use the secant permeability B/H at the static field. With an object law they use its small-signal model,
+<code>"small_signal": {"model": ...}</code> inside the <code>bh</code> object:</p>
+<ul>
+<li><code>"differential"</code> (the default): the tangent dH/dB along the static field and the secant across it (a tensor);</li>
+<li><code>"secant"</code>: ν(|B0|) in every direction, as the string laws;</li>
+<li><code>"reversible"</code>: measured complex relative permeabilities along and across the static field (<code>mu_r_parallel</code>,
+  <code>mu_r_transverse</code>, tables over frequency and static |B|).</li>
+</ul>
+<p><code>pickup.small_signal</code> reports the model used for each material. Without reversible data, the warning
+<code>law.small_signal_unmodelled</code> says when the curve's slope is not what a small signal sees: under a bias a small signal
+follows a minor loop, so the <code>differential</code> result along the bias is an upper bound. Near saturation the differential
+permeability changes much faster than the bias, so use second-order elements and check that L_p converges in the
+mesh. <code>pickup.L_p_data_uncertainty_H</code> bounds the effect of the table's interpolation on L_p (not the measurement
+uncertainty of the data).</p>
+<p>A design with an object law and windings reports <code>static.inductance</code>: the incremental inductance matrix (the static
+model linearized about its state) and the apparent inductances, per turn squared. Entries that are not defined are
+null, with their reason. Reference: "Small-signal model" and "Inductances" under
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#tabulated-b-h-law-the-object-form-of-bh">Tabulated B-H law</a>.</p>
+<h2 id="energy-co-energy-and-forces">Energy, co-energy and forces<a class="headerlink" href="#energy-co-energy-and-forces" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Without a background</strong>, <code>energy_J</code> is the stored energy ∫ w(B) dV, and a design with magnetic material also reports
+  <code>coenergy_J</code>. The force on a body is +∂W'/∂x at fixed currents and −∂W/∂x at fixed linkages and fluxoids.</li>
+<li><strong>With a background</strong>, <code>interaction_potential_J</code> is the force potential, for any laws: minus its derivative under a
+  rigid displacement of a body is the force at fixed currents, linkages and fluxoids. A design with a persistent
+  circuit reports it without a background too.</li>
+<li><strong>Forces on bodies.</strong> Superconductors and isolated magnetic bodies get the volume form of the Maxwell stress over a
+  vacuum layer around them, which converges at the rate of the energy (observed orders 1.9 and 4.0 at element orders
+  1 and 2 for a superconducting sphere in the axisymmetric engine, against 0.8 and 2.0 for the surface form). The
+  surface integral is kept beside it (<code>Fz_surface_N</code>, 3D <code>F_surface_N</code>), and <code>method</code> names the form
+  used. Magnetic bodies in contact get the force of a virtual gap (the holding force), with <code>contact</code> per
+  neighbour. Touching bodies form <code>forces.clusters</code>, whose total is the volume form; the split among the bodies is an
+  estimate with its residual. <code>closure</code> sums every force (Newton's third law).</li>
+<li><strong>Magnetic loads in the mechanics.</strong> Structural magnetic regions carry the Maxwell traction on their faces and the
+  interior magnetic stress (<code>mechanics.magnetic_stress_form</code>: <code>"dipole"</code> by default, or <code>"minkowski"</code>);
+  <code>Results.sample_mech</code> gives that stress as <code>tau_*</code>. A magnetic region that carries a winding's current is refused
+  (<code>mechanics.magnetic_current_region</code>).</li>
+</ul>
+<p>Reference: <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#energies-and-forces-with-magnetic-materials">Energies and forces with magnetic materials</a>;
+formulas and accuracy: <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/physics/forces.md">physics/forces.md</a>.</p>
+<h2 id="how-accuracy-is-reported">How accuracy is reported<a class="headerlink" href="#how-accuracy-is-reported" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>The nonlinear solve:</strong> <code>static.nonlinear.relative_residual</code> and, in 3D with the linear-solve record,
+  <code>last_step_field_change</code>. A residual is not a field accuracy: in unsaturated high-permeability iron a relative
+  residual r bounds the field only to about μ_r r.</li>
+<li><strong>The background:</strong> <code>background_checks</code> (curl and cancellation indicators) and, in 3D, <code>static.gauge_bias</code>.</li>
+<li><strong>The law:</strong> the law report's checks; <code>law.extrapolated</code> and the regions' <code>beyond_data_fraction</code> for fields beyond
+  the data; <code>pickup.L_p_data_uncertainty_H</code> for the interpolation of a table.</li>
+<li><strong>Forces:</strong> <code>method</code>, <code>layer_thickness_m</code> and <code>layer_min_elements</code> per body; the residual of a cluster's split; the
+  <code>closure</code> sum. No finding covers coarse air around a body: in the measured 3D case, air of <code>mesh.size</code> 0.08 m around a
+  sphere put its volume-form force off by 1.4 % to 2.9 % (0.2 % at 0.03 m), so resolve the air around a body whose force
+  matters ("Limits" in <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/physics/forces.md#limits">physics/forces.md</a>).</li>
+<li><strong>Discretization:</strong> as for every result, solve again at order 3 or on a finer mesh and quote only digits that do not
+  change. Near saturation the pickup's inductance needs second-order elements: for an iron sphere biased to 1.99 T,
+  the sphere's contribution to L_p was off by 51 % (2D) and by a factor of about 2 (3D) at order 1, and by 0.2 % to
+  6.6 % at order 2 (the table under "Resolution near saturation" in the
+  <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#tabulated-b-h-law-the-object-form-of-bh">reference</a>).</li>
+</ul>
+<p>The evidence behind these statements: <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/newton_robustness.md">validation/newton_robustness.md</a>,
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/ams_robustness.md#nonlinear-static-solves">validation/ams_robustness.md</a>,
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/gauge_bias_3d.md">validation/gauge_bias_3d.md</a>, "Accuracy, measured" in
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/physics/forces.md#accuracy-measured">physics/forces.md</a>, the independent nonlinear shell solver
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/benchmarks/nonlinear_shell_solver.py"><code>benchmarks/nonlinear_shell_solver.py</code></a>, and the closed-form references
+in <a href="https://github.com/bsafdi/axionMultiPhysics/tree/main/tests/reference"><code>tests/reference/</code></a>.</p>
+<h2 id="plug-in-laws">Plug-in laws<a class="headerlink" href="#plug-in-laws" title="Permanent link">&para;</a></h2>
+<p>A law can also be your own compiled code, written in C (or any language with a C interface) against the header
+<code>axionmultiphysics/magnetic_law_plugin.h</code> (interface version 1), which ships with the package in the directory that
+<code>axionmultiphysics.plugin_include_dir()</code> returns. The <a href="../plugin_laws/">plug-in guide</a> has the C interface, a complete
+example and every check; the reference is <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#plug-in-b-h-laws">Plug-in B-H laws</a>.</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">"core"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"soft_magnetic"</span><span class="p">,</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">         </span><span class="nt">"bh"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"law"</span><span class="p">:</span><span class="w"> </span><span class="s2">"plugin"</span><span class="p">,</span><span class="w"> </span><span class="nt">"library"</span><span class="p">:</span><span class="w"> </span><span class="s2">"plugins/libmy_law.so"</span><span class="p">,</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">                </span><span class="nt">"parameters"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"Js_T"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.8</span><span class="p">,</span><span class="w"> </span><span class="nt">"mu_r"</span><span class="p">:</span><span class="w"> </span><span class="mi">5000</span><span class="p">},</span><span class="w"> </span><span class="nt">"sha256"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;64 hexadecimal digits, optional&gt;"</span><span class="p">}}</span>
+</span></code></pre></div>
+<ul>
+<li><strong>Loading is explicit.</strong> Loading a library runs its code, so only a solve that enables plug-ins loads one:
+  <code>axmp solve design.json --allow-plugins</code>, or <code>Design.solve(..., allow_plugins=True)</code>. Without the switch the solve
+  is refused with <code>law.plugin_not_allowed</code>. Scans, sweeps, sensitivities and the optimizers refuse such a design, and
+  the MCP server never loads a plug-in (it reads plug-in designs only when it was started with
+  <code>--accept-plugin-designs</code>). <code>axmp validate</code>, <code>resolve</code> and <code>material</code> read the plug-in object without loading it.</li>
+<li><strong>Pinned and recorded.</strong> The library is read once into a sealed in-memory copy, whose SHA-256 is checked against
+  <code>sha256</code> before anything opens it, and every solve with a plug-in records the digest and the law's checks in
+  <code>results.plugins</code>.</li>
+<li><strong>Checked at load.</strong> Before any engine sees the law, it is evaluated on a fixed sample: finite values, zero field at
+  the origin, the tangent and the energy against differences of H, admissibility, and thread safety when the solve
+  may use several threads. The first failing check refuses the law with <code>law.plugin_refused</code>, whose
+  <code>details.check</code> names the check and the measured defect.</li>
+<li><strong>In the engines</strong> a plug-in is used wherever a built-in law is: the static solves of both engines, a background
+  field, the static toroidal field, the pickup problems (with the <code>small_signal</code> and <code>curve</code> keys of every object
+  law), forces and energies. The engines take isotropic laws: a plug-in that declares anisotropy, a tangent that is
+  not symmetric or a law state is loaded and checked, then refused with <code>route.not_implemented</code>
+  (<code>details.feature</code>). Plug-ins run on Linux. The cross-section and imported-mesh full-wave engines refuse plug-in
+  designs.</li>
+</ul>
+<h2 id="full-wave-permeability-at-a-static-bias">Full-wave permeability at a static bias<a class="headerlink" href="#full-wave-permeability-at-a-static-bias" title="Permanent link">&para;</a></h2>
+<p>Full-wave sweeps reach frequencies where the static law no longer describes the material: its tangent and secant
+hold well below the material's relaxation and gyromagnetic frequencies. A sweep (<code>fullwave</code>) through a region of an
+object law therefore takes that law's measured reversible data, <code>"small_signal": {"model": "reversible",
+"mu_r_parallel": {...}, "mu_r_transverse": {...}}</code> (<a href="#small-signal-models-and-inductances">above</a>), and needs
+frequency rows that cover every swept frequency. Otherwise the design is refused with <code>law.reversible_data_required</code>
+(<code>details.uncovered_f_Hz</code> gives the frequencies the data miss). A design without a sweep needs no reversible data.</p>
+<ul>
+<li>At each point the sweep takes the complex relative permeability tensor μ_t (I − e eᵀ) + μ_p e eᵀ at the static
+  total field B0 = |B0| e (a background included) and the sweep frequency. Both full-wave engines take it; the 3D
+  engine as a 3x3 tensor at each quadrature point.</li>
+<li>The data are interpolated in frequency by a monotone piecewise cubic (PCHIP) in ln f, and linearly in |B0| between
+  columns. The accuracy is that of the rows: for a relaxing material about 5 rows per decade give 1 % in Z.</li>
+<li>Im μ &gt; 0 is a magnetic loss. It enters the bulk losses, <code>R_bulk_ohm</code> and the power balance.</li>
+<li><code>fullwave.small_signal.&lt;material&gt;</code> reports the data used, the largest bias, the points beyond the last column,
+  whether the data are dispersive or lossy, and the tensor's form.</li>
+<li>String laws keep their behaviour: the secant at the static field in the axisymmetric full wave, and the unbiased
+  <code>mu_r</code> (with a warning) in the 3D full wave.</li>
+<li>Limits: the tensor is the reciprocal part only (no gyrotropic term). Eigenmodes through an object-law region are
+  refused (<code>route.not_implemented</code> at <code>/fullwave/modes</code>: sweep the frequency and read the resonance from Z), as are a
+  3D PML region of an object law and a scattering boundary on one with a static field. With dispersive data the 3D
+  error indicator is withheld and the stored energies are not exported. Adaptive 3D bands are split at the data's
+  rows, and each interval is fitted separately.</li>
+</ul>
+<p>Reference: "Full wave" under <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#tabulated-b-h-law-the-object-form-of-bh">Tabulated B-H law</a> (the
+tensor, the interpolation and its measured accuracy, every consumer), and the split of adaptive bands in
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/physics/adaptive_sweep.md">physics/adaptive_sweep.md</a>.</p>
+<h2 id="general-background-fields">General background fields<a class="headerlink" href="#general-background-fields" title="Permanent link">&para;</a></h2>
+<p>This capability is <strong>beta</strong>. Besides the uniform field and the (r, z) grid about the z axis, a <code>background</code> can be one
+of the following kinds, or a <code>sum</code> of them (at most one grid term):</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"uniform"</span><span class="p">,</span><span class="w"> </span><span class="nt">"B"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.002</span><span class="p">,</span><span class="w"> </span><span class="mf">0.01</span><span class="p">],</span><span class="w"> </span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.05</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">]}</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"grid"</span><span class="p">,</span><span class="w"> </span><span class="nt">"r"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">],</span><span class="w"> </span><span class="nt">"z"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">],</span><span class="w"> </span><span class="nt">"Br"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">],</span><span class="w"> </span><span class="nt">"Bz_grid"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">],</span><span class="w"> </span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.3</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">],</span><span class="w"> </span><span class="nt">"axis"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">]}</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"loop"</span><span class="p">,</span><span class="w"> </span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.4</span><span class="p">],</span><span class="w"> </span><span class="nt">"axis"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">1.0</span><span class="p">],</span><span class="w"> </span><span class="nt">"radius"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"ampere_turns"</span><span class="p">:</span><span class="w"> </span><span class="mf">2.0e4</span><span class="p">}</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dipole"</span><span class="p">,</span><span class="w"> </span><span class="nt">"center"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">1.2</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">],</span><span class="w"> </span><span class="nt">"moment_A_m2"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="mf">150.0</span><span class="p">]}</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"grid_A"</span><span class="p">,</span><span class="w"> </span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stray_field_A.json"</span><span class="p">,</span><span class="w"> </span><span class="nt">"gauge"</span><span class="p">:</span><span class="w"> </span><span class="s2">"free_space"</span><span class="p">}</span>
+</span></code></pre></div>
+<ul>
+<li><strong>Which engine takes what.</strong> The 3D static engine takes every kind. The axisymmetric engine takes those that are
+  axisymmetric about the z axis (others: <code>background.not_axisymmetric</code>). Full wave takes only the uniform field and
+  the grid about the z axis.</li>
+<li><strong>A 3D grid of the vector potential</strong> (<code>grid_A</code>) is the way to give a map that is not axisymmetric; B is the curl of
+  a C1 tricubic interpolant of A, so it is divergence-free. Its accuracy is set by A, gauge part included: give A in a
+  smooth gauge. <code>axionmultiphysics.background</code> has the helpers <code>A_from_B_grid</code>, <code>loop_field</code>, <code>dipole_field</code>,
+  <code>coil_loops</code> and <code>evaluate_background</code>.</li>
+<li><strong>Sources near material.</strong> A loop or a dipole within two element diameters of material is refused
+  (<code>background.source_in_material</code>), the warning <code>background.source_near_material</code> says when the background varies
+  too fast for the mesh of a region, and a point dipole must lie outside the domain sphere
+  (<code>background.dipole_in_domain</code>).</li>
+<li><strong>The pickup flux.</strong> When the background's potential is not azimuthal about an axis through the centre of the
+  domain (an off-axis magnet, a tilted loop, a <code>grid_A</code>), Ψ gains an exterior term, reported in <code>checks.Psi_exterior</code>
+  with the fraction of Ψ that rests on the field outside the mesh. Such a term needs the free-space potential of the
+  source: a uniform field off the z axis needs <code>center</code> (a point on its magnet's axis) and a <code>grid_A</code> needs
+  <code>"gauge": "free_space"</code>, or the term carries <code>"psi": false</code>, which keeps it out of Ψ but not out of the static
+  problem (<code>background.psi_not_established</code> otherwise).</li>
+</ul>
+<p>Reference: <a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/design_format.md#general-background-kinds-beta">General background kinds (beta)</a>; the potentials, the
+pickup flux's exterior term, the engines' rules and the measured accuracy:
+<a href="https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/physics/general_backgrounds.md">physics/general_backgrounds.md</a>.</p>
+<h2 id="not-yet-supported">Not yet supported<a class="headerlink" href="#not-yet-supported" title="Permanent link">&para;</a></h2>
+<p>These are not modelled in this version. Where a design asks for one, the code that refuses it is given.</p>
+<ul>
+<li><strong>Nonlinear thin layers.</strong> A thin magnetic layer is linear: a <code>soft_magnetic</code> layer is refused (an error at the
+  curve's <code>material</code>), and so is a layer next to a nonlinear soft-magnetic material. Mesh a saturating shield through its
+  thickness as a soft-magnetic region.</li>
+<li><strong>Thin shells in 3D.</strong> Thin magnetic layers are axisymmetric only; a 3D design with one is refused (an error at
+  <code>/curves/&lt;i&gt;/thickness</code>).</li>
+<li><strong>Permanent magnets and remanence.</strong> Every law passes through the origin: a table with a remanent origin is refused
+  (<code>law.table_invalid</code>), an expression law that is not zero there too (<code>law.expression_invalid</code>).</li>
+<li><strong>Anisotropic laws.</strong> The laws are isotropic; a plug-in law that declares anisotropy is refused
+  (<code>route.not_implemented</code>).</li>
+<li><strong>Hysteresis and ramp histories.</strong> A law is a single-valued curve; <code>curve</code> records what the data are. A small
+  signal under bias is described by reversible data, not by a minor-loop model.</li>
+<li><strong>Transient eddy currents with soft-magnetic materials.</strong> These are solved in static fields, and the RF problems
+  are linear about the static state. The critical-state (<code>hts</code>) analysis takes them at their initial permeability and refuses a
+  background with a nonlinear law (<code>route.not_implemented</code> at <code>/hts</code>).</li>
+<li><strong>Magnetostriction.</strong> The mechanics loads magnetic regions with the magnetic stress, without a magnetostrictive
+  strain.</li>
+<li><strong>The gyrotropic RF tensor.</strong> The small-signal and full-wave tensors are reciprocal; there is no Polder
+  (antisymmetric) term.</li>
+<li>Also: a 3D persistent circuit with a soft-magnetic material is refused (<code>route.not_implemented</code> at <code>/circuits</code>), and adjoint
+  sensitivities need linear materials (with a nonlinear law use <code>method="fd_remesh"</code>;
+  <a href="../optimization/">shape optimization</a>).</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../solvers/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Designs and solvers">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Designs and solvers
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../plugin_laws/" class="md-footer__link md-footer__link--next" aria-label="Next: Plug-in magnetic laws">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Plug-in magnetic laws
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026, Joshua N. Benabou, Joshua W. Foster, Benjamin R. Safdi. BSD 3-Clause license. COMSOL and COMSOL Multiphysics are registered trademarks of COMSOL AB. axionMultiPhysics is not affiliated with, sponsored by or endorsed by COMSOL AB.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/bsafdi/axionMultiPhysics" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.code.annotate", "content.action.view", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "search.suggest", "search.highlight", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+      
+    
+  <script data-mkdocs-jupyter-mathjax="{&quot;url&quot;: &quot;https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.js&quot;, &quot;version&quot;: 4}">
+/* Shared by full pages and Material's instant navigation. */
+(() => {
+  const config = JSON.parse(document.currentScript.dataset.mkdocsJupyterMathjax);
+  if (window.mkdocsJupyterMathJax) return;
+
+  let loading;
+  let queue = Promise.resolve();
+  let previous = [];
+
+  const ready = async () => {
+    if (!loading) {
+      loading = (async () => {
+        let math = window.MathJax;
+        if (!math?.typesetPromise) {
+          const url = new URL(config.url, document.baseURI).href;
+          const existing = Array.from(document.scripts).find(script =>
+            script.src && (script.src === url || script.id === 'MathJax-script' ||
+              (/mathjax/i.test(script.src) &&
+               /\/(?:MathJax|latest|(?:tex|mml)(?:-mml)?-(?:chtml|svg))\.js(?:[?#]|$)/i.test(script.src))));
+          if (existing) {
+            if (!math?.startup?.promise) {
+              await new Promise((resolve, reject) => {
+                existing.addEventListener('load', resolve, { once: true });
+                existing.addEventListener('error', reject, { once: true });
+              });
+            }
+          } else {
+            // Keep site macros, delimiters and startup hooks when supplied.
+            const options = math || {};
+            window.MathJax = {
+              ...options,
+              loader: {
+                ...options.loader,
+                load: Array.from(new Set(['ui/safe', ...(options.loader?.load || [])]))
+              },
+              startup: { typeset: false, ...options.startup },
+              tex: {
+                tags: 'ams',
+                useLabelIds: true,
+                inlineMath: [['$', '$'], ['\\(', '\\)']],
+                displayMath: [['$$', '$$'], ['\\[', '\\]']],
+                processEscapes: true,
+                processEnvironments: true,
+                ...options.tex
+              }
+            };
+            await new Promise((resolve, reject) => {
+              const script = document.createElement('script');
+              script.src = config.url;
+              script.id = 'MathJax-script';
+              script.async = true;
+              script.onload = resolve;
+              script.onerror = reject;
+              document.head.appendChild(script);
+            });
+          }
+        }
+        math = window.MathJax;
+        await math.startup.promise;
+        return math;
+      })();
+    }
+    const math = await loading;
+    // A site owner can extend the v3 queue again on each navigation.
+    await math.startup.promise;
+    return math;
+  };
+
+  const unrendered = node => {
+    if (node.matches('mjx-container')) return [];
+    if (!node.querySelector('mjx-container')) return [node];
+    // In v3, scanning generated assistive MathML again produces nested output.
+    return Array.from(node.children).flatMap(unrendered);
+  };
+
+  const refresh = () => {
+    // A separate chain also serializes v3, without changing v4's startup promise.
+    queue = queue.then(async () => {
+      const notebooks = Array.from(document.querySelectorAll('.jupyter-wrapper'));
+      if (!notebooks.length && !previous.length) return;
+      if (notebooks.length === previous.length &&
+          notebooks.every((node, index) => node === previous[index])) return;
+      const math = await ready();
+      if (previous.length) {
+        math.typesetClear(previous);
+        math.texReset();
+      }
+      previous = notebooks.filter(node => node.isConnected);
+      const pending = previous.flatMap(unrendered);
+      if (pending.length) await math.typesetPromise(pending);
+    }).catch(error => console.error('mkdocs-jupyter: MathJax rendering failed', error));
+    return queue;
+  };
+
+  window.mkdocsJupyterMathJax = { refresh };
+  const start = () => {
+    if (typeof document$ !== 'undefined') document$.subscribe(refresh);
+    else refresh();
+  };
+  // Theme bundles and user-provided MathJax scripts can follow notebook content.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else start();
+})();
+
+</script>
+</body>
+</html>
