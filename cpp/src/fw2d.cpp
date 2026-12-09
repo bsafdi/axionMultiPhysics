@@ -26,6 +26,8 @@
 #include "axionmultiphysics/pml.hpp"
 #include "axionmultiphysics/prescribed_source.hpp"
 #include "axionmultiphysics/units.hpp"
+#include "plugin_laws.hpp"
+#include "small_signal.hpp"
 
 namespace axmp {
 
@@ -46,6 +48,13 @@ bool is_pec_mat(const spec::Material* m) {
 double mu_of(const spec::Material* m) {
   const bool lin = m->kind == spec::MaterialKind::Linear || m->kind == spec::MaterialKind::Iron;
   return units::mu0 * (lin && m->mu_r > 0 ? m->mu_r : 1.0);
+}
+// The permeability of the driven problems at angular frequency w: an object magnetic law has no static field here, so it
+// takes its reversible data at B = 0 (isotropic: the parser makes the two tables agree there), complex; every other
+// material mu_of (a legacy law its unbiased mu_r).
+cplx muc_of(const spec::Material* m, double w) {
+  if (small_signal::object_law(*m)) return small_signal::fullwave_mu(m->bh, w / (2 * units::pi), 0.0, false);
+  return mu_of(m);
 }
 cplx epsc_of(const spec::Material* m, double w) {
   const double er = m->eps_r > 0 ? m->eps_r : 1.0;
@@ -152,7 +161,7 @@ struct Fw2DModel::Impl {
 
   // complex coefficients at a point of element e: nu' (in-plane 2x2 for the out family; [2][2] for in) and eps'
   void coeffs(int e, const double x[2], double w, cplx nu[9], cplx eps[9]) const {
-    const double mu = mu_of(emat[e]);
+    const cplx mu = muc_of(emat[e], w);
     const cplx ec = epsc_of(emat[e], w);
     for (int k = 0; k < 9; ++k) nu[k] = eps[k] = 0.0;
     if (epml[e] < 0) {
@@ -292,18 +301,18 @@ struct Fw2DModel::Impl {
   cplx beta(const Group& g, int e, const double x[2], double w, const std::string& fam, const double t[2]) const {
     if (g.type == "impedance") {
       cplx Zs = g.Zs;
-      if (!g.has_Zs) Zs = std::sqrt(mu_of(g.mat) / epsc_of(g.mat, w));
+      if (!g.has_Zs) Zs = std::sqrt(muc_of(g.mat, w) / epsc_of(g.mat, w));
       return -kI * w / Zs;
     }
     if (g.type == "sheet") {
       const cplx ec = epsc_of(g.mat, w);
-      const double mu = mu_of(g.mat);
+      const cplx mu = muc_of(g.mat, w);
       const cplx k = w * std::sqrt(mu * ec), eta = std::sqrt(mu / ec);
       const cplx Y = -2.0 * kI / eta * std::tan(0.5 * k * g.thickness);
       return -kI * w * Y;
     }
     // scattering: medium of the adjacent element
-    const double mu = mu_of(emat[e]);
+    const cplx mu = muc_of(emat[e], w);
     const cplx ec = epsc_of(emat[e], w);
     cplx b = -kI * w * std::sqrt(ec / mu);
     if (g.wave == "cylindrical") {
@@ -377,6 +386,7 @@ Fw2DModel::Fw2DModel(spec::Design d) : d_(std::move(d)), p_(std::make_unique<Imp
 Fw2DModel::~Fw2DModel() = default;
 
 void Fw2DModel::run(const SolveOptions& o) {
+  plugin_laws::refuse_route(d_, "the 2D full-wave solver of an imported mesh");
   solved_ = false;
   p_ = std::make_unique<Impl>();  // a rerun starts from a fresh state (port chains, split DOFs, stored solutions)
   Impl& P = *p_;
@@ -501,6 +511,15 @@ void Fw2DModel::run(const SolveOptions& o) {
                     where);
         g.mat = &d_.materials.at(mn);
         AXMP_REQUIRE(!is_pec_mat(g.mat), "the material of an impedance/sheet group must be linear (finite sigma)", where);
+        if (small_signal::object_law(*g.mat)) {  // its data at B = 0 (muc_of), checked as a region's are at parse
+          if (fw.modes > 0)
+            throw model::msg::coded("eigenmodes with the " + g.type + " group '" + g.name + "' of the object magnetic "
+                                    "law of the material '" + mn + "' are not implemented: its permeability depends on "
+                                    "the frequency", where, "Sweep the frequency instead (fullwave.frequencies).",
+                                    model::codes::route_not_implemented,
+                                    nlohmann::json{{"material", mn}, {"boundary_group", g.name}, {"implemented", false}});
+          small_signal::require_reversible_data(*g.mat, fw.frequencies, {{"material", mn}, {"boundary_group", g.name}});
+        }
       }
       if (g.type == "sheet") {
         g.thickness = gj.value("thickness_m", 0.0);
@@ -732,6 +751,30 @@ void Fw2DModel::run(const SolveOptions& o) {
               {"dofs", {{name_out, P.h1->GetVSize()}, {name_in, P.nd->GetVSize()}}}};
   if (!P.axi) out["thickness_m"] = P.D;
   if (R_.contains("fullwave") && R_["fullwave"].contains("pml")) out["pml"] = R_["fullwave"]["pml"];
+  {  // object magnetic laws of regions and of impedance or sheet groups: no static field here, so their reversible
+     // data at B = 0 (muc_of)
+    json ss = json::object();
+    std::map<std::string, std::set<std::string>> regs, grps;
+    for (int e = 0; e < ne; ++e)
+      if (small_signal::object_law(*P.emat[e])) regs[P.emat[e]->name].insert(P.ereg[e]);
+    for (const auto& [attr, g] : P.groups)
+      if (g.mat && small_signal::object_law(*g.mat)) {
+        grps[g.mat->name].insert(g.name);
+        regs[g.mat->name];  // listed, with no region if it has none
+      }
+    for (const auto& [name, rg] : regs) {
+      const spec::Material& m = d_.materials.at(name);
+      ss[name] = {{"model", m.bh.small_signal_model}, {"source", "given"}, {"regions", rg}, {"static_field", {"none"}},
+                  {"max_bias_T", 0.0}, {"magnetic_loss", small_signal::reversible_lossy(m.bh)},
+                  {"dispersive", small_signal::reversible_dispersive(m.bh.mu_r_parallel) ||
+                                     small_signal::reversible_dispersive(m.bh.mu_r_transverse)},
+                  {"interpolation", "the data at B = 0 (no static field in this engine), PCHIP in ln f of the "
+                                    "real and of the imaginary part"},
+                  {"tensor", "isotropic at B = 0; no gyrotropic (Polder) term"}};
+      if (grps.count(name)) ss[name]["boundary_groups"] = grps.at(name);
+    }
+    if (!ss.empty()) out["small_signal"] = ss;
+  }
 
   // essential DOFs: driven in-plane family (Nedelec): PEC; eigen out family (H1, E): PEC, axis, impedance (PEC in
   // the eigenproblem); eigen dual in family (H1, H): PMC, axis, exterior (open) ports. PEC elements and DOFs touched
@@ -1460,7 +1503,7 @@ json Fw2DModel::sample(const std::string& what, const std::string& family, int i
       mfem::ElementTransformation* T = P.mesh->GetElementTransformation(e);
       T->SetIntPoint(&ips[k]);
       const double r = x1[k];
-      const double mu = mu_of(P.emat[e]);
+      const cplx mu = muc_of(P.emat[e], w);
       if (us) {  // in-plane driven field (Nedelec)
         mfem::Array<int> raw;
         P.nd->GetElementDofs(e, raw);

@@ -135,7 +135,10 @@ def test_guard_corrects_a_lossy_model(tmp_path, monkeypatch):
     for name, guard, f in (("estimate", "estimate", 100.0), ("correct", "correct", 100.0), ("top", "correct", 1e5)):
         for key, value in _ams(guard).items():
             monkeypatch.setenv(key, value)
-        runs[name] = axmp.Design(_lossy_doc(f)).solve(tmp_path / name, verbose=0, mpi_ranks=ranks).fullwave["sweep"][0]
+        res = axmp.Design(_lossy_doc(f)).solve(tmp_path / name, verbose=0, mpi_ranks=ranks)
+        runs[name] = res.fullwave["sweep"][0]
+        # the slab is `linear` with mu_r 1: no magnetic body in the force post-processing
+        assert "slab" not in res.data["forces"]["magnetic_materials"], res.data["forces"]["magnetic_materials"]
 
     def law(row, f, top):
         ue = _electric_energy(row)

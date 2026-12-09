@@ -1,0 +1,7 @@
+{
+  "law": "brauer",
+  "k1_m_H": 30.0,
+  "k2_1_T2": 2.0,
+  "k3_m_H": 120.0,
+  "source": "Brauer's reluctivity law nu = k1 exp(k2 B^2) + k3 (Brauer, IEEE Trans. Magn. 11, 1975, p. 81) with illustrative parameters of the size used for electrical steel; cut where the differential permeability reaches that of vacuum"
+}

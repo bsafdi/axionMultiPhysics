@@ -472,6 +472,26 @@ def test_a_domain_without_regions_exports_the_air(mp, tmp_path):  # noqa: F811
     assert [s["name"] for s in doc["solids"]] == ["world", "air_0"] and doc["solids"][1]["mother"] == "world"
 
 
+@pytest.mark.parametrize("centre", [(0.05, 0.15, 0.04), (-0.05, -0.15, -0.04), (0.0, 0.0, -0.04)])
+def test_the_domain_centre_may_have_negative_coordinates(mp, tmp_path, centre):  # noqa: F811
+    """The EM mesh's domain sphere and infinity shell lie about the input's `domain_center`, whose coordinates enter the
+    mesher's size field (a gmsh expression); a negative coordinate must not make it unparsable. The shell's outer
+    sphere has every node at its radius from the centre (the mesh's own nodes: a sphere about another point would
+    reach |c| further)."""
+    inp = R3.mesher_input_3d({"regions": [{"name": "ball", "solid": {"sphere": {"center": [0.0, 0.0, 0.0], "radius": 0.08}},
+                                           "material": "superconductor"}],
+                              "mesh": {"size": 0.08, "surface_size": 0.04, "order": 2, "domain_radius": 0.3}})
+    inp["domain_center"] = list(centre)
+    r, info, msh = R.run_mesher(mp, inp, tmp_path / "em", "em")
+    assert r.returncode == 0 and isinstance(info, dict) and info.get("ok") is True, (r.returncode, r.stderr[-1500:])
+    assert info["domain_center"] == list(centre)
+    R2 = info["shell_outer_radius"]
+    assert R2 == pytest.approx(1.25 * 0.3, rel=1e-12)
+    d = np.linalg.norm(R3.MshBin(msh).xyz - np.asarray(centre), axis=1)
+    assert d.max() == pytest.approx(R2, rel=1e-9)
+    assert np.count_nonzero(d > (1 - 1e-9) * R2) >= 50   # the outer sphere's nodes
+
+
 # ============================================================================================ EM meshing unchanged
 @pytest.mark.parametrize("name", NAMES)
 def test_em_meshes_3d_are_unchanged(runs, name):

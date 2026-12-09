@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(axionMultiPhysics VERSION 0.2.0 LANGUAGES C CXX)
+project(axionMultiPhysics VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -198,7 +198,8 @@ endif()
 # ------------------------------------------------------------------ library
 file(GLOB AXMP_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/cpp/src/*.cpp)
 # Exactly one of the 3D engine (model3d.cpp, model3d_fullwave.cpp, model3d_fw_indicator.cpp, model3d_surface_losses.cpp,
-# model3d_electro.cpp, model3d_mech.cpp, and the 3D field-map source fieldmap3d.cpp) and model3d_nompi.cpp (the stub).
+# model3d_electro.cpp, model3d_mech.cpp, model3d_psi_exterior.cpp, the thin surfaces thin_surface3d.cpp, and the 3D
+# field-map source fieldmap3d.cpp) and model3d_nompi.cpp (the stub).
 if(AXMP_MPI)
   list(REMOVE_ITEM AXMP_SOURCES ${CMAKE_SOURCE_DIR}/cpp/src/model3d_nompi.cpp)
 else()
@@ -206,6 +207,8 @@ else()
                               ${CMAKE_SOURCE_DIR}/cpp/src/model3d_electro.cpp ${CMAKE_SOURCE_DIR}/cpp/src/model3d_mech.cpp
                               ${CMAKE_SOURCE_DIR}/cpp/src/model3d_fw_indicator.cpp
                               ${CMAKE_SOURCE_DIR}/cpp/src/model3d_surface_losses.cpp
+                              ${CMAKE_SOURCE_DIR}/cpp/src/model3d_psi_exterior.cpp
+                              ${CMAKE_SOURCE_DIR}/cpp/src/thin_surface3d.cpp
                               ${CMAKE_SOURCE_DIR}/cpp/src/fieldmap3d.cpp)
 endif()
 # The field-map format's scrambled-Halton points are specified bitwise: no fused multiply-add in that file (x86-64
@@ -498,6 +501,9 @@ if(AXMP_BUILD_TESTS)
     if(NOT AXMP_MPI AND n MATCHES "^test_fluids_")
       continue()  # the fluids module is built with MPI only
     endif()
+    if(NOT AXMP_MPI AND n MATCHES "^test_thin_surface3d_")
+      continue()  # thin surfaces belong to the 3D engine, built with MPI only
+    endif()
     add_executable(${n} ${t})
     target_link_libraries(${n} PRIVATE axionmultiphysics Threads::Threads)
     if(n MATCHES "^test_fluids_")
@@ -515,6 +521,31 @@ if(AXMP_BUILD_TESTS)
     set_tests_properties(${n} PROPERTIES ENVIRONMENT
                          "AXMP_MESHER=$<TARGET_FILE_DIR:axmp>/axmp-mesher;OMP_NUM_THREADS=4")
   endforeach()
+  # The test plug-ins of the magnetic-law interface: one C source, one shared library per line of variants.txt
+  # (<build>/test_plugins/libaxmp_test_law_<name>.so), compiled without contracted multiply-adds so that the knee
+  # plug-in can be compared bit for bit with the built-in law. test_magnetic_law_plugin loads them.
+  if(UNIX AND TARGET test_magnetic_law_plugin)
+    file(STRINGS ${CMAKE_SOURCE_DIR}/cpp/tests/plugins/variants.txt _axmp_law_variants REGEX "^[a-z]")
+    set(_axmp_law_plugins)
+    foreach(_line ${_axmp_law_variants})
+      string(REGEX REPLACE "^([a-z0-9_]+).*$" "\\1" _name "${_line}")
+      string(REGEX REPLACE "^[a-z0-9_]+[ \t]*" "" _defs "${_line}")
+      separate_arguments(_defs UNIX_COMMAND "${_defs}")
+      add_library(axmp_test_law_${_name} MODULE ${CMAKE_SOURCE_DIR}/cpp/tests/plugins/test_law_plugin.c)
+      target_include_directories(axmp_test_law_${_name} PRIVATE ${CMAKE_SOURCE_DIR}/cpp/include)
+      target_compile_options(axmp_test_law_${_name} PRIVATE ${_defs} -ffp-contract=off)
+      set_target_properties(axmp_test_law_${_name} PROPERTIES PREFIX "lib" C_STANDARD 11 C_STANDARD_REQUIRED ON
+                            C_EXTENSIONS OFF C_VISIBILITY_PRESET hidden
+                            LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins)
+      target_link_libraries(axmp_test_law_${_name} PRIVATE m)
+      list(APPEND _axmp_law_plugins axmp_test_law_${_name})
+    endforeach()
+    add_dependencies(test_magnetic_law_plugin ${_axmp_law_plugins})
+    target_compile_definitions(test_magnetic_law_plugin PRIVATE
+                               AXMP_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test_plugins")
+    target_link_libraries(test_magnetic_law_plugin PRIVATE ${CMAKE_DL_LIBS})
+    set_tests_properties(test_magnetic_law_plugin PROPERTIES TIMEOUT 300)
+  endif()
   # the two-rank cells of the matrix test's engine half: the same program on two ranks under the MPI launcher.  The
   # environment is the test's own (one thread per rank; two ranks on a node with fewer free slots); the timeout ends
   # a rank left waiting for the other after an error.
@@ -536,6 +567,24 @@ if(AXMP_BUILD_TESTS)
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(test_fluids_navier_stokes_mpi4 PROPERTIES
                          ENVIRONMENT "AXMP_MESHER=$<TARGET_FILE_DIR:axmp>/axmp-mesher" SKIP_RETURN_CODE 77)
+  endif()
+  # the tests of thin surfaces in 3D on several ranks as well (cmake/run_mpi_ctest.sh; skipped, exit 77, where no
+  # launcher can start the ranks): the partition fix and the face pairs across ranks, the numbering of the two
+  # ParMeshes, the guard's second stage and the solver counts.
+  if(AXMP_MPI)
+    foreach(cell spaces:2 spaces:4 partition:2 partition:4 partition:7 guard:2 solver:4)
+      string(REPLACE ":" ";" cell_parts ${cell})
+      list(GET cell_parts 0 cell_test)
+      list(GET cell_parts 1 cell_np)
+      if(TARGET test_thin_surface3d_${cell_test})
+        add_test(NAME test_thin_surface3d_${cell_test}_mpi${cell_np}
+                 COMMAND sh ${CMAKE_SOURCE_DIR}/cmake/run_mpi_ctest.sh ${cell_np}
+                         $<TARGET_FILE:test_thin_surface3d_${cell_test}>
+                 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        set_tests_properties(test_thin_surface3d_${cell_test}_mpi${cell_np} PROPERTIES TIMEOUT 900
+                             SKIP_RETURN_CODE 77 ENVIRONMENT "OMP_NUM_THREADS=1")
+      endif()
+    endforeach()
   endif()
   # test_fluids_trust checks the measure of the initial projection, which is a sum over the ranks, on whatever number
   # of ranks it is started on: it compares the measure with its one-rank value and requires the same number and
@@ -668,6 +717,10 @@ if(AXMP_BUILD_PYTHON)
       if(SKBUILD)
         install(TARGETS _core axionmultiphysics LIBRARY DESTINATION axionmultiphysics RUNTIME DESTINATION axionmultiphysics)
         install(TARGETS axmp RUNTIME DESTINATION axionmultiphysics/bin)
+        # the C interface of magnetic-law plug-ins, which plug-in authors compile against
+        # (axionmultiphysics.plugin_include_dir())
+        install(FILES ${CMAKE_SOURCE_DIR}/cpp/include/axionmultiphysics/magnetic_law_plugin.h
+                DESTINATION axionmultiphysics/include/axionmultiphysics)
         if(TARGET axmp-mesher)
           install(TARGETS axmp-mesher RUNTIME DESTINATION axionmultiphysics/bin)
         endif()

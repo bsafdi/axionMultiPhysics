@@ -6,6 +6,640 @@ and their interfaces may change.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-09)
+
+0.3.0 makes nonlinear soft-magnetic materials general. A material of the new kind `soft_magnetic` (older name `iron`)
+can take its B-H law from a checked table, an analytic or expression law, a temperature family, an effective curve or a
+compiled plug-in, each with a report of its checks and assumptions, and any of them can be used wherever a B-H law can,
+now including an imposed background field in both static engines (in 3D also loops, dipoles, placed fields and 3D grids
+of the vector potential; the combinations not yet available are listed under "Known limitations"). The nonlinear solves
+are robust and say how they converged (continuation, reasons, exit status 3 when they do not); the pickup and full-wave
+problems take the law's tangent or measured reversible permeability at the static field; forces use converging volume
+forms, with contact forces between magnetic bodies and magnetic loads in the mechanics. It also fixes wrong results of
+0.2.0: 3D superconductors in a background on several MPI ranks at element order 2 and above, forces on superconductors,
+and forces between magnetic bodies in contact.
+
+### Highlights
+
+- **B-H laws with checks:** tables (H with B, M or J) checked row by row with codes and JSON pointers; the analytic
+  families of Langevin, Brillouin, tanh, Froehlich-Kennelly and arctan; the reluctivity laws of Brauer and Marrocco;
+  smooth and C0 knees; sandboxed expression laws; temperature families; effective (amplitude) curves; plug-in laws in
+  C. `axmp material` reports a law's checks, a sample and its assumptions; `axionmultiphysics.bh.read_curve` reads
+  B-H files with units; the COMSOL export writes the curve. Guide: `docs/guides/magnetic_materials.md`.
+- **Soft-magnetic materials in a background field,** refused in 0.2.0, solves in the axisymmetric and 3D static engines,
+  with checks of the background (`background.*` findings) and the interaction potential as the force potential.
+- **General background fields (beta):** a uniform field or an (r, z) grid about any axis, filamentary loops, point
+  dipoles, a 3D grid of the vector potential, and sums of these; the 3D pickup flux gains its exterior term.
+- **Robust nonlinear solves:** the root key `solver`, automatic continuation, the reasons of a failure, results marked
+  `not_converged` and exit status 3, a record of every solve (`static.nonlinear`), and inexact Newton by default in 3D
+  (a median 0.16 of the Krylov iterations).
+- **Small-signal and full-wave permeability:** the pickup problems use the law's tangent (or secant, or measured
+  reversible data) at the static field, designs with windings report incremental inductances, and full-wave sweeps
+  take a complex permeability tensor at the static bias from reversible data.
+- **Forces and energies:** volume-form forces on superconductors and isolated magnetic bodies, forces between bodies in
+  contact (the virtual gap), clusters of touching bodies, the interaction potential and the co-energy, and magnetic
+  loads in the mechanics.
+- **Fixed:** 3D superconductors in a background on several MPI ranks at element order >= 2 (a wrong field with every
+  convergence flag true, since 0.1.0); forces on superconductors (in 3D the 0.2.0 value did not converge); forces
+  between magnetic bodies in contact (wrong sign in 2D, contact faces skipped in 3D).
+
+### Upgrading from 0.2.0
+
+- **Exit status 3 and a results status.** A static nonlinear solve that does not converge writes results marked
+  `"status": "not_converged"` (with `warnings[0]` naming the reason), and `axmp solve` exits with status 3. In 3D a
+  Newton step whose linear solve misses its tolerance now ends the stage (`linear_solve_failed`); it used to continue
+  with a warning. Scripts that treat any non-zero exit status as a crash should check for 3.
+- **Inexact Newton by default in 3D** for designs within the measured scope (PCG with AMS, laws with an energy, no
+  superconductor with a prescribed net current, no circuit): outputs move within the Newton stopping test, not at
+  round-off (measured: fields within 4e-12, forces within 2.4e-9 relative). `"solver": {"static": {"linear":
+  {"tolerance": "fixed"}}}` restores the 0.2.0 iteration. The 3D Newton also uses the Armijo line search for every
+  design with a soft-magnetic material (it was "decrease" without a background); converged fields agree within the
+  Newton tolerance.
+- **Forces change.** Superconductors (both engines) and isolated magnetic bodies report the volume form (`method`,
+  `layer_thickness_m`); the surface value is kept as `Fz_surface_N` / `F_surface_N` (axisymmetric superconductors:
+  `distributions.<body>.Fz_N`). Superconducting regions that share a face are one body. In 3D a `linear` region with
+  μ_r = 1 is no longer a magnetic body. On faces bonded to magnetic material a superconductor takes μ0|H_t|²/2. Forces
+  between magnetic bodies in contact change (the fix below).
+- **Mechanics.** Structural magnetic regions now carry magnetic loads, so their stresses change; a structural magnetic
+  region that carries a winding's current is refused (`mechanics.magnetic_current_region`).
+- **Refused earlier:** a bilinear grid background with a soft-magnetic material, a 3D persistent circuit with one and
+  the critical-state analysis with a background and one are refused by `validate`, `resolve` and `mesh`, not
+  only when solving.
+- **The 2D TE surface losses on a saturated soft-magnetic material with a legacy law change** (the fix below): expect
+  changed `R_loss_ohm` and `Q_loss`.
+- **Renamed key:** the merit in each entry of the axisymmetric Newton history (`static.poloidal.solver.history`,
+  `pickup.solver.history`) is `merit_J_per_rad`; it was `energy_per_rad` (not documented before).
+- **The material kind `soft_magnetic`.** Designs write nonlinear magnetic materials as `"kind": "soft_magnetic"`;
+  `iron` is the older name, still accepted, with the same results apart from the outputs that repeat the kind. Result
+  keys keep their names (`forces["iron:<region>"]`, `geometry.iron_mass_kg`, `benchmarks.<name>.cost.iron_MCHF`,
+  `static.nonlinear.ranks_with_iron`), and some refusal texts changed (see the entry under Added).
+- **Additive outputs:** `findings` in `validate`, `resolve` and results.json of designs with a background and magnetic
+  regions; `static.nonlinear` in 2D; the 3D Newton `history`; `static.bodies[].mpi_ranks`; the scene scalars
+  `mu_r_secant`, `mu_r_differential`, `M_over_Msat` of designs with a soft-magnetic material; `paths` in
+  `_core.error_codes()` entries. `Results3D.sample()` returns zero field inside superconductors, as the axisymmetric
+  engine does. The COMSOL export of a design with a soft-magnetic material gains a `BHCurve` property group.
+- Apart from the classes above, electromagnetic designs compute what they did in 0.2.0: the compatibility gate G0
+  compares their messages, meshes and results with its records, and each record this release changes was re-recorded
+  as a declared class.
+
+### Added
+
+#### Magnetic laws
+
+- **Material kind `soft_magnetic`.** A material with a nonlinear B-H law (soft iron, steel, mu-metal, permalloy,
+  ferrite, ...) is now written `{"kind": "soft_magnetic", ...}`; the documentation, examples, guide, skill, MCP texts
+  and `llms.txt` use this name. The older name `iron` is still accepted and is the same kind: a design gives the same
+  results under either name apart from the outputs that repeat the kind, and a 0.1.0 or 0.2.0 design gives the results
+  it gave, apart from the refusal texts below. The outputs that repeat a material's kind (`resolve`, the scene's region
+  roles, the refusal of a thin magnetic layer of such a material) repeat the name the design used, and the built-in
+  `iron` and `iron_knee` show `iron`; result keys (`forces["iron:<region>"]`, `geometry.iron_mass_kg`,
+  `benchmarks.<name>.cost.iron_MCHF`) and error codes keep their names. The schema accepts both names. Some refusal
+  texts changed under either name: the thin-layer refusal names the kind as the design wrote it, and the unknown kind's
+  hint, an object `bh` on another kind, a soft-magnetic material in a cross-section (`xsec`) cavity and the law report
+  of another kind name `soft_magnetic`. The viewer shows the two names as one kind ("soft-magnetic material"), and
+  `axmp render` colours them alike.
+- **Tabulated B-H laws with checks (object form of `bh`).** A material of kind `soft_magnetic` may give `"bh": {"law":
+  "table", "H_A_m": [...], "B_T": [...]}` (or `"M_A_m"` or `"J_T"` as the second column), with `resolution`, `repair`,
+  `curve`, `out_of_range`, `Ms_A_m`, `T_K` and `source`. The rows are checked with codes, the user's JSON pointers and
+  row numbers: `law.not_monotone`, `law.below_vacuum` (less permeable than vacuum, with the resolution that would
+  accept the table), `law.table_invalid`, `law.not_applicable`, `law.initial_slope_mismatch`, and the warnings
+  `law.units_suspect`, `law.ends_before_saturation`, `law.initial_slope_undetermined`. The magnetization is
+  interpolated by a monotone cubic of asinh(H/H*) and resampled into one C1 cubic of H against B for the solver;
+  beyond the data the law continues as `saturation` (default), `approach_to_saturation` or `error`. The material's
+  `mu_r` is the law's initial slope. A converged field beyond the table gives the warning `law.extrapolated` (object
+  laws only); with `out_of_range` `"error"` the results are marked `law_out_of_range` and `axmp solve` exits with
+  status 3. `resolve` shows the law's `bh` summary for such materials only; the legacy `bh` strings and every
+  existing design are unchanged. The codes `law.unknown_kind`, `law.unknown_option` and `law.table_invalid` are now
+  also raised for electromagnetic designs. See `docs/design_format.md`, "Tabulated B-H law".
+- **Analytic, expression, temperature and effective laws (object form of `bh`).** The object `bh` gains the kinds
+  `langevin`, `brillouin`, `tanh`, `froehlich_kennelly`, `arctan` (parameters `Ms_A_m` or `Js_T`, `a_A_m` or
+  `mu_r_initial`), `brauer` and `marrocco` (cut where the differential permeability reaches that of vacuum, then
+  slope 1/mu0, reported as the warning `law.continued`), `smooth_knee`, `knee` (the legacy knee; `law.not_smooth`
+  unless `allow_c0`), `expression` (H(B), nu(B), B(H) or M(H) as a sandboxed expression with a required range, exact
+  derivatives, admissibility checked at 8000 sample points with the spacing reported), `temperature` (curves at
+  several temperatures, magnetization interpolated linearly in T at fixed H, exact at the members, refused outside
+  their temperatures) and `effective` (simple-energy, average-energy and first-harmonic curves of a base law for
+  sinusoidal H or B, for time-harmonic amplitude problems). Every law has an exact derivative and energy and is
+  admissible by construction, by a parameter check or by a reported cut. `at_T_K` on a single law records the operating
+  temperature. Constructed laws are kept in a bounded process-wide cache; a construction over 10 s carries the warning
+  `law.construction_slow` (with its time in the details; the report itself carries no timing). New codes:
+  `law.continued`, `law.parameter_invalid`, `law.expression_invalid`, `law.temperature_out_of_range`,
+  `law.not_smooth`, `law.construction_slow`; `law.range_missing` and `law.unknown_field` are now also raised for
+  electromagnetic designs, and the field `H_mag` is published for laws.
+- **Plug-in magnetic laws (`"bh": {"law": "plugin", ...}`).** A material of kind `soft_magnetic` may take its B-H law
+  from a shared library compiled against the C interface `axionmultiphysics/magnetic_law_plugin.h`
+  (`axmp_magnetic_law_v1`, version 1: size-first structs copied at the boundary, declarations of thread safety, symmetry
+  and isotropy, and a slot reserved behind the size field for a co-energy declaration, law state and the H-driven
+  entry). The header ships with the package (`axionmultiphysics.plugin_include_dir()`); the guide with a complete
+  example is `docs/guides/plugin_laws.md`. Parsing, `validate` (a `deferred` finding `law.plugin_refused`), `resolve`,
+  `axmp mesh` and the law report load nothing. Only `axmp solve --allow-plugins` and `Design.solve(allow_plugins=True)`
+  load a plug-in, before meshing, on every MPI rank (a refusal on one rank is a refusal on all, with that rank's
+  message); every other way to solve refuses the design with the new code `law.plugin_not_allowed`, and no environment
+  variable enables plug-ins. The library is read once into a sealed copy (memfd; else a private copy) whose bytes are
+  hashed, checked against the optional `sha256` pin before anything opens them, loaded, and recorded. At load the law is
+  checked on a fixed sample (|B| = 0 and 1e-6 to 100 T, 25 per decade, or to 4 times its data end): finite values, H(0)
+  = 0, the agreement of its two entries, the tangent and the energy against differences of H and w (tolerance 1e-6), the
+  symmetry of a tangent declared symmetric, 0 < dH/dB <= 1/mu0, and thread safety (a law without `AXMP_LAW_THREAD_SAFE`
+  is refused when the solve has more than one OpenMP thread; a law that declares it is evaluated from several threads at
+  once and compared bit for bit); a failed check is the new code `law.plugin_refused` with `details.check` and the
+  measured defect. The engines take isotropic plug-ins (with the arithmetic of the built-in laws: a plug-in of the knee
+  law gives the built-in knee's bits); one that is not isotropic, declares a tangent that is not symmetric or declares
+  state loads, is checked, and is refused with `route.not_implemented` (`details.feature`). The material's `mu_r` is the
+  loaded law's initial slope (a `mu_r` beside it is checked at the solve). A declared data end reports
+  `law.extrapolated` as for an object table. A plug-in is an object law: it takes `curve` and `small_signal`. A law
+  without `AXMP_LAW_THREAD_SAFE` is evaluated by one thread at a time by every caller, over all the laws created from
+  its library. Results gain `plugins` (the library, its SHA-256, the declarations, the parameters and every measured
+  check) for designs with a plug-in law only. `axmp solve` gains `--allow-plugins`; `Design.solve` gains
+  `allow_plugins=False`. The MCP server refuses a design that names a plug-in unless it was started with
+  `--accept-plugin-designs`, and never loads one.
+- **The law report, a B-H file reader and the COMSOL curve.** `axmp material design.json NAME [--json] [--at B,...]
+  [--repair OUT]`, `Design.material_report`, `axionmultiphysics.bh.material_report` and the MCP tool `material_report`
+  report the checks, findings, a sample of the law with its extremes and the assumptions behind it;
+  `axionmultiphysics.bh.read_curve` reads delimited B-H files with unit conversion (A/m, kA/m, A/cm, Oe; T, mT, G, kG,
+  emu/cm3). The COMSOL export of a design with a soft-magnetic material writes the law as the interpolation function
+  `BH` of a `BHCurve` property group (the Java file and the notes of such designs gain those lines). Example curves with
+  their sources are in `examples/materials/`.
+- **Scene scalars of soft-magnetic regions.** For a design with at least one soft-magnetic region, the 2D scene and
+  every 3D slice gain the quantities `mu_r_secant`, `mu_r_differential` and `M_over_Msat` (unit `1`, NaN outside such
+  regions). Scenes of designs without one are unchanged. See `docs/scene_format.md`.
+
+#### Background fields
+
+- **Soft-magnetic materials in a background field (both static engines).** A design with a `background` and
+  soft-magnetic regions, refused before, now solves. The B-H law is evaluated at the total field (the background plus
+  the reaction the solver computes). In the axisymmetric engine the pickup problems, surface losses, full-wave sweeps
+  and the toroidal static field read the material at that total field; in 3D the pickup's permeability, the surface-loss
+  permeability of the material and the pickup energy do, with the tangent at the total field and an Armijo line search
+  that never takes a step raising its merit beyond round-off, nor one along a direction that is not a descent direction.
+  The stored energy of such a design is not defined: `energy_J` (`static.poloidal` in 2D, `static` in 3D),
+  `coupling.W_mag_J`, `coupling.g_factor` and the benchmarks' `W_mag_at_req_J` and `cost` are present and null (with
+  `cost_note`; no `cost_optimal_size`), `reaction_secant_form_J` reports the reaction's secant quadratic form, and the
+  finding `static.energy_undefined` says why. Its consumers refuse it with that code: adaptive refinement watches the
+  secant form in place of `W_mag` (with a finding), refuses `W_mag` when listed, and stops with `adapt.converged` false
+  and `adapt.reason` when nothing it watches is nonzero; sensitivities refuse the energy objectives (the default list is
+  Psi, L_p, F); every optimizer entry point (`axmp.optimize` with either method, the MCP `optimize`, `optimize_design`
+  and `optimize_global` tools), `global_opt.quantity` and the MCP server's metrics raise an error with `code =
+  "static.energy_undefined"` at the first evaluation; `Results.W` and `Results.g` are None and `Results.summary()`
+  prints "not defined"; the convergence helpers skip the null. The critical-state (`hts`) analysis refuses the
+  combination (`route.not_implemented`). Such a design's findings are also written to `warnings` as `"<code>:
+  <message>"`. See docs/design_format.md, "Background field" and "Nonlinear iron in a background (3D)".
+- **Checks of a background field with magnetic regions (both engines).** The edge of a grid inside magnetic material
+  (an element across it, or a face between magnetic elements of any regions on its two sides: a current sheet there)
+  is refused when a region on the cut has a nonlinear law and is a finding, with the sheet's size, when they are all
+  linear (`background.grid_edge_in_magnetic_region`); a bilinear grid with magnetic regions likewise
+  (`background.bilinear_grid`); magnetic material wholly outside a grid (in 3D also a part of a region) gains
+  `background.magnetic_region_outside_grid`. A design with a nonlinear law also gets the indicators
+  `background.not_curl_free` (the background's curl inside a magnetic region, as a current, sheet and field scale
+  against the quietest named non-magnetic region) and `background.cancellation` (the background's interpolation error
+  weighted by the fraction the reaction cancels, per shielded element patch, the unnamed air included, the worst
+  location reported), whose values `background_checks` always holds (`static.poloidal` in 2D, `static` in 3D). In 3D,
+  `static.gauge_bias` estimates the bias of the gauge mass in a shielded volume by one more linear solve with the
+  converged tangent (the value always in `static.nonlinear.gauge`; docs/validation/gauge_bias_3d.md), and above 1e-6
+  the proximal gauge refresh removes it by itself (up to 3 stages; the warning remains only where the refresh cannot
+  reach the threshold; `solver.static.gauge_refresh` 0 forbids it, 1 to 3 forces it). A design with a background and
+  linear magnetic regions only gains at most these findings, in `findings` only.
+- **General background fields (beta).** A `background` can now be a uniform field about any axis (`B` or `Bz` with
+  `axis`, and `center`, the axis of the magnet that makes it), an (r, z) grid about a placed axis (`center`, `axis`), a
+  filamentary circular loop (`loop`: `center`, `axis`, `radius`, `ampere_turns`), a point dipole (`dipole`: `center`,
+  `moment_A_m2`), a 3D grid of the vector potential (`grid_A`: inline arrays or a JSON `file`, `gauge` `"unspecified"`
+  or `"free_space"`; B is the curl of a C1 tricubic interpolant of A, divergence-free) and a `sum` of these (at most one
+  grid, 256 terms); `"psi": false` keeps a term out of the pickup flux. The 3D static engine takes every kind; the
+  axisymmetric engine those axisymmetric about the z axis (`background.not_axisymmetric` otherwise); full wave keeps the
+  uniform field and the grid about the z axis (`route.not_implemented` otherwise). The 3D pickup flux gains the exterior
+  term on the domain sphere, E = oint_S psi_p (A_bg . n) dS by solid harmonics, reported in `checks.Psi_exterior` with
+  the pickup's total moment and the fraction of Psi that rests on the field outside the domain; a design whose
+  background has no established free-space potential on the sphere is refused (`background.psi_not_established`). New
+  codes `background.psi_not_established`, `not_axisymmetric`, `psi_exterior_truncated`, `div_check`,
+  `psi_term_excluded`, `source_near_material`, `source_in_material`, `grid_too_large`, `sum_unsupported`,
+  `dipole_in_domain` (a point dipole must lie outside the domain sphere); `static.background` describes such a
+  background. A loop's wire or a dipole near material is refused within two element diameters (of a superconductor's
+  interior elements: one; in 2D also of superconducting sheets and thin layers); the largest h |grad B| / |B| per region
+  is reported (`static.background.source_resolution`, 2D `static.poloidal.background_source_resolution`; a
+  superconductor's surface elements only; each with its threshold), and `source_near_material` warns above the
+  threshold: 1.5 in 2D, 1.0 in 3D, 1.5 for superconductors, where the measured force on a sphere near a dipole or a
+  loop's wire approaches 1 % at order 2 (an indicator, not a bound, of the body's elements: 2D within 8.8e-3 up to the
+  refusal, 3D's volume form within 7.2e-3 below 1.0 on air of `mesh.size` 0.03 m; order 1 is a percent-level method
+  throughout, 0.02 % to 8.0 %; docs/physics/general_backgrounds.md). The elements within a diameter of a loop's wire,
+  and those with a vertex nearer to a dipole than half their diameter, are obstacles of the force layer; a body whose
+  layer they touch reports the surface form with a warning that says how to refine the air in the gap. Off the default
+  path the volume form leaves the background's own stress out of its integrand (zero in theory). Python:
+  `axionmultiphysics.background.loop_field`, `dipole_field`, `coil_loops`, `A_from_B_grid` (a `grid_A` from B-only data,
+  in the Poincare gauge, `"psi": false`) and `evaluate_background`. docs/design_format.md, "General background kinds";
+  docs/physics/general_backgrounds.md.
+
+#### Nonlinear static solves
+
+- **Robust static nonlinear solves (`solver` key).** A new root key `solver` (`solver.static`: `initial_guess`,
+  `continuation`, `newton_rtol`, `max_iterations`, `gauge_refresh`, `linear`) sets how the static nonlinear solves of
+  both engines run. Every nonlinear solve is one or more Newton stages at a drive factor that scales every drive
+  together (windings, background, superconductors' offsets, fluxoids, net currents, circuit targets); after the
+  iteration cap at the full drive an automatic continuation in that factor starts (never after any other reason), or
+  an explicit schedule runs as given; a capped full-drive stage that is still progressing (the smallest residual of
+  its last three iterates at most 1e-4 of its drive's: at a knee the residual is not monotone while the merit falls)
+  is first extended once from its own iterate, and no stage is run twice from the same state. Initial guesses: `zero`
+  (2D), `transparent`, `linear`, `secant_background`. A line search that finds no step keeps the iterate (converged
+  if that iterate meets the stopping test) and reports a directional-derivative check of the merit against the
+  residual that knows the merit's round-off (`conclusive`). A solve that does not converge writes the design's state
+  at one drive factor, `static.nonlinear.state_factor`, and is marked (below, under Changed). See
+  docs/design_format.md, "Static nonlinear solves", and docs/validation/newton_robustness.md.
+- **The Newton record on every nonlinear solve.** `static.nonlinear` (new in 2D) records the initial guess, the
+  stages, the totals, the reason (`iteration_cap`, `line_search_collapsed`, `linear_solve_failed`,
+  `law_not_finite`, `continuation_step_underflow`) and per-region saturation statistics (`regions`: volume, B and H
+  maxima, mean B, secant and differential permeability ranges, `saturated_fraction` (on the differential
+  susceptibility), `beyond_data_fraction`, `extrapolated_points`); the toroidal secant iteration records `converged`
+  and `reason`. In 3D it also has `history` (per Newton step: residual, line-search merit and slope, applied step,
+  halvings, what accepted it, round-off slack, relative update), `line_search` and `ranks_with_iron`, and the proximal
+  gauge refresh's `gauge_refresh` and `gauge_bias_estimate`.
+- **The linear solves inside the 3D Newton iteration: `solver.static.linear`.** `tolerance` `"eisenstat_walker"`
+  (inexact Newton: each step solved to the Eisenstat-Walker forcing term, choice 2 with the safeguards against a fast
+  fall and against oversolving, at most `eta_max` (default 1e-2, recorded; Eisenstat and Walker's 0.9 does not
+  converge at a sharp knee), tighter as the residual falls; a step whose true linear residual is above 0.3 is solved
+  again tenfold tighter; the stage then converges on its residual alone; the lift solves of prescribed net currents
+  stay at the fixed tolerance; when the inexact stages do not converge, after extension and continuation, they run
+  again from the initial guess with fixed-tolerance steps before the outcome is reported, `fallback_to_fixed`) or
+  `"fixed"`; `lagging` f (keep the AMS hierarchy while a step's Krylov iterations per requested decade stay within f
+  times those of the step that built it; a solve on a kept hierarchy that misses its tolerance within that budget is
+  repeated once on a new one; experimental); `preconditioner` `"secant"` (AMS built on the isotropic secant operator
+  instead of the tangent); `krylov` `"fgmres"`. Every inexact direction is checked for descent before the line search
+  and solved again a hundredfold tighter when it is not one. Every decision is taken on quantities identical on every
+  MPI rank. The record `static.nonlinear.linear` (AMS setups, operator assemblies, Krylov iterations of steps,
+  retries and lifts, the guess's solve, fallbacks, times), per-iteration `forcing_term`, `linear_tolerance`,
+  `krylov_iterations`, `linear_relative_residual`, `descent_retries`, `residual_retries`, `preconditioner`,
+  `lift_solves`, and `static.nonlinear.last_step_field_change` (the last Newton step's largest relative change of the
+  field in the law's regions: how far the written field may be from the converged one). Each 3D Newton step assembles
+  its tangent once instead of twice (results unchanged). The cost of each option is measured in
+  docs/validation/ams_robustness.md ("Nonlinear static solves").
+
+#### Small-signal and full-wave permeability
+
+- **Small-signal models of object B-H laws in the pickup problems, and inductances with soft-magnetic materials.** An
+  object `bh` takes `"small_signal": {"model": "differential" | "secant" | "reversible"}`. The default `differential` is
+  the law's tangent dH/dB at the static field (differential along it, secant across it; the static Newton tangent): the
+  3x3 tensor in 3D; in the axisymmetric engine the 2x2 tensor of the azimuthal pickup over a poloidal static field and
+  dB/dH for the port pickup over a toroidal one. `secant` is nu(|B|) I; `reversible` takes measured complex
+  permeabilities along and across the field (`mu_r_parallel`, `mu_r_transverse`: `{"f_Hz", "B_T", "re", "im"}`; checked
+  at parse time for passivity, shape, model and agreement at zero bias; the quasi-static problems read the real part of
+  the lowest-frequency row, reported with its frequency). L_p from the energy is the operator's own quadratic form, and
+  the surface-loss factor Gamma takes the tangential part of H = K B with the same operator. The results report
+  `pickup.small_signal` per object-law material (model, source, largest static bias) and, for the interpolation spread
+  of the law's differential permeability only, `pickup.L_p_data_uncertainty_H` (a first-order bound) and each surface's
+  `Gamma_data_uncertainty` (a partial estimate, not a bound). Warnings (new codes): `law.small_signal_unmodelled` for a
+  pickup solve through an object law without reversible data whose curve is `anhysteretic` or `unknown`, or
+  `normal`/`initial` under a significant bias: above 1 % of the saturation polarization, or where the slope at the bias
+  differs from the initial permeability by more than 5 % (the Rayleigh region of a material with a small initial
+  permeability); the result is then an upper bound; `law.reversible_data_limits` when the row read is lossy or the bias
+  exceeds the last column. A design with an object law and windings reports `static.inductance`: the incremental
+  inductance matrix per turn squared (d(flux per turn)/d(ampere-turns), both engines) and the apparent inductances (flux
+  per turn over ampere-turns where the winding is the only source of its linkage; null, with the reason, otherwise).
+  Near saturation dL needs second-order elements and a resolved bias (the docs give measured errors). Legacy string laws
+  keep the secant in every consumer, with no new output. See `docs/design_format.md`, "Tabulated B-H law".
+- **The full-wave permeability of magnetic material at a static bias (object B-H laws).** A full-wave sweep through a
+  region of an object `bh` law takes its reversible small-signal data (`bh.small_signal`, model `"reversible"`) at
+  each point: the complex tensor μ_t(f, |B0|) (I − e eᵀ) + μ_p(f, |B0|) e eᵀ of the static total field B0 and the
+  sweep frequency (the reciprocal part only: no gyrotropic Polder term), PCHIP in ln f of the real and of the
+  imaginary part, linear in |B0| between columns and held beyond the last column. In the axisymmetric engine a TM
+  readout sees μ_p over a toroidal bias and μ_t over a poloidal one, a TE readout μ_t over a toroidal bias and the 2x2
+  tensor over a poloidal one; in 3D the 3x3 tensor per quadrature point; without a static field (the imported-mesh 2D
+  engine, 3D `rf_only`) the data at B = 0. The magnetic loss is in `bulk_losses`, `R_bulk_ohm` and the power balance
+  (with the work of an enclosed TM cavity's flux constraint as `constraint_power_W`, its share of the input as
+  `constraint_power_share`, a warning above 1e-3); Γ takes the tangential H of the same operator; the 2D TM impedance
+  and Ψ take μ(f) at leading order; the 3D `dZ_domega_H` includes dν/dω; a 3D adaptive band is split at the interior
+  rows of dispersive data (a region's or an impedance or sheet group's), one model per interval; the energies and the
+  energy identity are not exported for dispersive data. Impedance and sheet groups made of an object law, and a 3D
+  scattering group next to one, take the data at B = 0 (the zero-bias result, not a bound on a biased one; Robin
+  groups come from imported meshes, which need `rf_only`, so they always run without a static field). The
+  results report `fullwave.small_signal` per object-law material, a group's material with its `boundary_groups`.
+  Refusals: a sweep whose object law has no reversible data covering every swept frequency (new code
+  `law.reversible_data_required`; the default `differential` and `secant` too), lossless data whose real part changes
+  sign between rows (`law.table_invalid`), eigenmodes through such a region and a 3D PML layer of one
+  (`route.not_implemented`), and a 3D cylindrical scattering group next to one (at the sweep); the 3D error
+  indicator's estimate is withheld for such designs. The COMSOL export's warning for an object law says that the full
+  wave reads these data, which the export does not carry (the emw model keeps the initial mu_r). Legacy string laws
+  keep each consumer's behaviour. A plug-in law is an object law here (without `small_signal` data a sweep is refused
+  before the plug-in is loaded), and at a static state where the law is not finite (`law_not_finite`) the bias leaves
+  out the static solution's field (2D: the data at B = 0; 3D: the background's field alone), as the pickup does there.
+  See `docs/design_format.md`, "Tabulated B-H law", "Full wave".
+
+#### Forces, energies and mechanics
+
+- **Interaction potential and co-energy.** With a background field, both static engines report the force potential
+  `interaction_potential_J` (axisymmetric `static.poloidal`, 3D `static`), Π_c = ∫ [w(B_tot) − |B_bg|²/(2μ0) −
+  B_bg·B_u/μ0] dV − ∫ J·(A_u + A_bg) dV − Σ I_k Φ_k over all space (the exterior beyond the mesh and the
+  superconductors' elements included, the 3D gauge mass excluded; a persistent circuit enters as the Lagrangian at the
+  solution), whatever the magnetic laws: minus its derivative under a rigid displacement is the force at fixed
+  currents, fixed linkages and fixed fluxoids. `interaction_potential_parts` gives the exterior part (`exterior_J`,
+  `exterior_radius_m`), the superconductors' part and the windings' −∫ J·A_bg separately. Without a background, a
+  design with magnetic material reports the co-energy `coenergy_J` = ∫ (H·B − w) dV (axisymmetric
+  `static.poloidal` and `static.toroidal`, 3D `static`), and a design with a persistent circuit also reports
+  `interaction_potential_J` (with B_bg = 0: the co-energy is no force potential at fixed linkages). The finding
+  `static.energy_undefined` points at `interaction_potential_J`. See docs/design_format.md, "Energies and forces with
+  magnetic materials".
+- **Forces between magnetic bodies in contact (the virtual gap).** A magnetic body that shares faces with another
+  magnetic region gets, on those faces, the stress of an infinitesimal vacuum gap (B_g = B_n n + μ0 H_t, H_t from the
+  side of lower permeability, the mean at equal permeability): its force is the gap-opening force, the holding force
+  of the contact, equal and opposite on the neighbour. `method` says "surface Maxwell stress with the virtual gap at
+  contacts", and `contact` lists per neighbour the contact's part of the force, the same part with each side's H_t
+  (the range of the three is the error bar), its length (axisymmetric) or area (3D) and `Ht_jump_relative`, the
+  difference of the two sides' tangential H. This replaces wrong contact forces of 0.2.0 (see Fixed).
+  docs/physics/forces.md, "Bodies in contact".
+- **Clusters of touching bodies.** Bodies that touch one another (superconducting and magnetic, in any mix) are listed
+  in `forces.clusters` (3D `static.forces.clusters`) with their total force by the volume form around the cluster,
+  the sum of the bodies' own forces and the residual between the two, a lower bound on the error of the split; above
+  1 % of the cluster's largest force, and for every cluster with a superconductor, the coded warning
+  `forces.contact_split` says so. The split between a superconductor and magnetic material it touches is not the force
+  through a closing gap (a force along the contact line is carried by no face traction); the cluster's total is. Coded
+  findings `forces.layer_squeezed` (a volume form's layer squeezed by an obstacle, reported by `layer_min_elements`: a
+  warning below one element next to a superconductor, info below two otherwise) and `forces.surface_form` (kind
+  `info`, a new kind of finding listed in `findings` only: an axisymmetric magnetic body that falls back to the
+  surface form). docs/physics/forces.md, "Clusters of touching bodies".
+- **Magnetic loads on magnetic bodies in the mechanics** (both engines): the Maxwell traction on the faces of every
+  structural magnetic region (soft-magnetic, or linear with μ_r ≠ 1), with the virtual gap on contact faces, and the
+  interior magnetic stress τ = sym(H Bᵀ) − π I as a volume load; π = μ0|H|²/2 (the dipole, or Kelvin, form) by default,
+  `mechanics.magnetic_stress_form: "minkowski"` selects π = H·B − w. The reported stress is the total stress;
+  `Results.sample_mech` gains `tau_rr`, `tau_zz`, `tau_hoop`, `tau_rz` (in a soft-magnetic region under a toroidal
+  field, H from the law); `mechanics.magnetic_traction_bodies` lists the loaded regions. The net magnetic load of every
+  body whose force is a volume form (magnetic or superconducting), and of every bonded cluster of touching bodies (its
+  total), is corrected to that force by a body force; `checks.magnetic_net_load` lists the corrections, and the coded
+  finding `mechanics.net_load_correction` gives a correction's ratio to the load scale (info from 1e-3 to 1e-2, a
+  warning above). A cluster only some of whose bodies are structural is not corrected, and the warning
+  `mechanics.cluster_partly_structural` says that their load is their part of the surface split. A structural magnetic
+  region that carries a winding's current is refused with the new code `mechanics.magnetic_current_region`. At a static
+  state where the law is not finite (`law_not_finite`) the elasticity is not solved, `mechanics` is null and the new
+  coded warning `mechanics.load_not_finite` says so; the co-energy and the interaction potential are null there with the
+  law's other energies. docs/physics/forces.md, "Magnetic loads for the mechanics".
+- **Bodies cut by the MPI partition (3D).** On several MPI ranks each entry of `static.bodies` has `mpi_ranks`, the
+  number of ranks that hold elements of that body (more than one: the partition cuts it). It describes the partition;
+  it is not a complete check that a result does not depend on the rank count, for which compare with a one-rank solve.
+
+#### Findings and errors
+
+- **Findings of electromagnetic designs.** `axmp validate`, `Design.validate()`, `axmp resolve` and results.json of an
+  electromagnetic design (a document without `physics`) gain a `findings` list when there is a finding about the design
+  that is not a refusal (each `{"kind", "error", "where", "hint"}`, with `code` and `details` when present). A design
+  without a finding has no such key, and its `warnings` are unchanged. results.json is written for the axisymmetric and
+  3D engines (not yet the full-wave engine on an imported mesh and the cross-section engine). The list holds `deferred`,
+  `warning` and `info` findings; a refusal stays an error.
+- **Error codes.** Each entry of `_core.error_codes()` has `paths`, the documents its code is raised for (`model`,
+  `em`), and every table of the [error codes page](docs/reference/error_codes.md) a `path` column. New areas
+  `background`, `static`, `forces` and `mechanics`, and the new `law.*` codes above; `route.not_implemented` is also
+  raised for an electromagnetic design (a combination refused when solving). The table also lists
+  `surface.underresolved` and `surface.partition_failed`, reserved for thin magnetic surfaces in 3D, which no design
+  reaches yet.
+
+#### C++ API
+
+- `BackgroundField::dB`, `grid_box` and `edge_distance` (the field gradient and the cut of a grid background);
+  `spec::EmFinding`, `spec::Design::findings` (a layout change of `spec::Design`), `spec::finding_json`,
+  `spec::write_findings` and `spec::validate_json`; `spec::append_finding`, the producer API of a design's findings,
+  which refuses a finding of kind `error` or `unavailable` (those are thrown) as an internal error;
+  `spec::MeshSpec::Adapt::watch_given`, `axi::ASolution::energy_defined` (layout changes of those structs).
+- **The vector interface of magnetic constitutive laws.** `MagneticLaw` (`materials.hpp`): `eval` of one point B to
+  H, dH/dB and the energy density w, with the caller's |B|, a mask of the parts wanted and a `LawContext` (members for
+  temperature, material frame, strain and a committed state, reserved: no law reads them yet; and the caller's tally);
+  it never throws and records the use of a law's continuation beyond its data (`MagneticLawPoint::extrapolated`, the
+  caller's `LawUsage`). `range()` (`LawRange`), `report()` (`LawReport`), `isotropic()`, `symmetric_tangent()`,
+  `thread_safe()`. `BHLaw`, and so `KneeBH` and `TableBH`, is its isotropic subclass (a layout change of `BHLaw`: it
+  gains a base class); the scalar API is unchanged. The 2D and 3D engines evaluate every B-H law through this
+  interface (`make_law`, the law's isotropic view at each element), built-in and object laws alike, with bit-for-bit
+  the same results (141 designs, legacy and object laws, compared before and after).
+
+#### Validation and compatibility
+
+- The compatibility gate G0 covers saturating soft-magnetic materials, backgrounds with them, thin layers,
+  superconductors next to them and mechanics with them; an independent nonlinear solver for a magnetic shell (scalar
+  potential, `benchmarks/nonlinear_shell_solver.py`) and closed forms (`benchmarks/nonlinear_magnetic_reference.py`,
+  `tests/reference/`) are the references of the nonlinear tests. Results that this release changes on purpose (the
+  classes under "Upgrading from 0.2.0") were re-recorded on the reference platform, each declared.
+- The superconductor force on a body cut by the MPI partition is tested on 2 to 16 ranks.
+- New validation pages: docs/validation/newton_robustness.md (the strategies of the nonlinear solves),
+  docs/validation/gauge_bias_3d.md (the gauge bias of the 3D static solve with a background), the section "Nonlinear
+  static solves" of docs/validation/ams_robustness.md (the cost of the 3D Newton iteration), and the measured
+  accuracies in docs/physics/forces.md and docs/physics/general_backgrounds.md.
+- For developers: the fault-injection hooks of the nonlinear solves (`AXMP_TEST_NEWTON_FAULT`, `ascent:<k>`,
+  `lagged_solve:<k>`) are described in docs/developer/testing.md; a solve under them says so in its warnings.
+
+### Changed
+
+#### Nonlinear static solves
+
+- **Non-converged static solves are a results status: exit status 3.** A static nonlinear solve that does not
+  converge writes its results marked `"status": "not_converged"` (top level, `coupling`, `fields`, `forces`,
+  `pickup`, `fullwave`, every benchmark; a block with a status of its own, as the 3D full wave's, keeps it and gains
+  `"static_status"`), with `warnings[0]` naming the reason; `axmp solve` exits with exit status 3 on every rank (the
+  summary keeps `"ok": true` and adds `status` and `reason`). `Results.status`, `Results.converged` and
+  `Results.reason` read it; `Design.solve(mpi_ranks=N)` returns such results (exit 3 with a not-converged status,
+  anything inconsistent raises), `global_opt` treats it as a failed evaluation for either engine, the MCP solve and
+  sweep carry `status` and `reason`, the MCP optimize job counts such a solve as a failed evaluation,
+  `convergence.h_study` leaves such a row out of its extrapolation, and sensitivities (`axmp sensitivities`,
+  `Results.sensitivities`, the adjoint optimizer) refuse a non-converged solve and finite differences through one.
+  Converged solves carry none of these keys.
+- **A failed Newton-step linear solve ends the 3D static nonlinear solve.** When the linear solve of a 3D Newton step
+  (or of a prescribed-net-current lift) misses its tolerance (true relative residual not below 1e-6; a step solved
+  loosely under `"eisenstat_walker"` fails only when its Krylov method does not converge and its true relative
+  residual is not below max(1e-6, its tolerance)), the stage now ends with the reason `linear_solve_failed`, keeps its
+  iterate, and the results are marked (exit status 3); the solve used to continue from that step with a warning that
+  the solve was not reliable. In 2D a factorization that fails after the first Newton iteration likewise ends the
+  stage with that reason instead of raising (exit status 1). No recorded design reaches either.
+- **Inexact Newton by default in the 3D static solve.** Without a written `solver.static.linear.tolerance`, the 3D
+  Newton steps are solved to the Eisenstat-Walker forcing term (at most `eta_max` = 1e-2) instead of 1e-11 when the
+  design is within the scope where this was measured: PCG with AMS built on the tangent for every step, laws with an
+  energy, no free master (a superconducting body with a prescribed net current) and no circuit. Other designs keep the
+  fixed tolerance and their bytes (`fixed_because` in the record says why). The Newton stages then take a median 0.16 of
+  the Krylov iterations (docs/validation/ams_robustness.md). A design in the scope carries the record
+  `static.nonlinear.linear` (`tolerance_source: "default"`) and `last_step_field_change`; its outputs move within the
+  accuracy of the Newton stopping test, not at round-off (measured on designs within the scope: fields within 4e-12 and
+  forces within 2.4e-9 relative; the stopping test bounds the field in unsaturated high-permeability material only to
+  about mu_r times the relative residual, see the design format); a solve whose inexact stages do not converge runs them
+  again with exact ones before its outcome is reported (`fallback_to_fixed`), so it cannot fail where the exact
+  iteration converges, except on a law value that is not finite, but such a failure is reported after about twice the
+  time. `"solver": {"static": {"linear": {"tolerance": "fixed"}}}` restores the exact iteration.
+- **Armijo line search for every design with a soft-magnetic material (3D).** The 3D Newton uses the Armijo search,
+  which never keeps a step that raises the merit, for every such design (`static.nonlinear.line_search` "armijo"; it was
+  "decrease" without a background), on a step whose gradient part (which changes no field) is removed; with a prescribed
+  net current that part is removed from the step's free entries only, the exact adjoint of the right-hand side's
+  cleaning (fields unchanged; iterates of such designs change at the level of the Newton stopping test). The 2D search
+  keeps no step when none qualifies (it applied 2^-30). Converged fields agree within the Newton tolerance.
+- **A 2D Newton solve whose law is not finite at its first iterate ends with `law_not_finite`.** Before, the first
+  factorization ran on the law's non-finite values and raised a misleading "singular system" error. At a written state
+  where the law is not finite, the problems linearized about it (the pickup's RF problems, the windings' incremental
+  inductances, the toroidal problems' permeability of the material in the poloidal field) take its initial
+  permeability, as the 3D engine and the toroidal path do; before, they failed with no results written. The Newton
+  record's statistics of such a region count those points (`law_not_finite_points`) and write the law's values there
+  null.
+- **2D Newton history key.** The merit recorded in each entry of the axisymmetric Newton history
+  (`static.poloidal.solver.history`, `pickup.solver.history`) is now `merit_J_per_rad`, as in the continuation steps;
+  it was `energy_per_rad`. It is the line search's merit per radian (with a background, the reaction's merit), not an
+  energy.
+
+#### Forces and mechanics
+
+- **Forces on superconductors are the volume form (both engines).** The force on a superconducting body
+  (`forces["superconductor:<body>"].Fz_N` in the axisymmetric engine, `forces.superconductors.<body>.F_N` and
+  `torque_Nm` in 3D) is now the volume ("eggshell") form of the Maxwell stress, -∫ T ∇g dV over a vacuum layer around
+  the body, instead of the surface integral of the magnetic pressure. The surface integral samples the field's trace
+  on the body, singular at its edges and at every edge of a faceted surface, and the net force is a small difference
+  of large pressures; the volume form converges at the energy's rate (measured orders 1.9 and 4.0 at element orders 1
+  and 2). `method` says which form is reported and `layer_thickness_m` gives the layer; the surface value stays in the
+  results (axisymmetric: `distributions.<body>.Fz_N`; 3D: `F_surface_N`). Superconducting regions that share a face
+  are one body, in both engines (`regions` lists them). The edge of a grid background is an obstacle for the layer. A
+  body that touches another source of stress (a winding, magnetic material, another superconductor, the domain's
+  outer boundary, the edge of a grid background) keeps the surface form, with a warning; on faces shared with magnetic
+  material it now takes the stress of a vanishing vacuum gap, μ0 |H_t|²/2, instead of |B|²/(2μ0) of the material's
+  own field (μ_r² larger). `distributions` (the surface traction per face, which the mechanics solve applies) is
+  unchanged; `mechanics.checks.magnetic_pressure_net_load` lists each superconducting body's applied net load next to
+  its force, with a warning when they differ. The forces of every design with a superconductor change by the surface
+  form's discretization error; the closure (`forces.closure`, `sum_F_N`) improves accordingly. See
+  docs/physics/forces.md.
+- **Forces on isolated magnetic bodies are the volume form.** The force on a soft-magnetic or magnetizable linear body
+  that touches no other source of stress (axisymmetric `forces["iron:<region>"]`, `forces["magnetic:<region>"]`; 3D
+  `forces.magnetic_materials.<region>`) is the volume form of the Maxwell stress over a vacuum layer around it, as for
+  superconductors, in place of the surface traction (axisymmetric: the smooth layer of the superconductors; 3D: a
+  one-element (P1) layer, the more accurate of the two on the meshes tested, and the smooth layer only where that one
+  meets something other than vacuum). The surface integral stays as `Fz_surface_N` (3D `F_surface_N`); `method`,
+  `layer_thickness_m` and `layer_min_elements` say which form is reported. In 3D a `linear` region with μ_r = 1 is no
+  longer a magnetic body. The closure sums the reported forces. A body that touches a winding, a superconductor or a
+  layer keeps the surface form (`touches` names it, also for a body with contacts). docs/physics/forces.md, "Magnetic
+  bodies".
+- **Mechanics: magnetic bodies are loaded; superconductors bonded to magnetic material.** Mechanics designs with a
+  structural magnetic region change their results (they carried no magnetic load before; see "Added"). On a
+  superconductor's face bonded to magnetic material the mechanics now applies μ0|H_t|²/2 (H_t from the material, the
+  stress of a vanishing vacuum gap, as in the force) in place of |B|²/(2μ0) of the material's field.
+
+#### Refusals, findings and sampling
+
+- **Refusals at `validate`.** A bilinear grid background with a soft-magnetic material (`background.bilinear_grid`), a
+  3D design with a persistent circuit and a soft-magnetic material (`route.not_implemented` at `/circuits`) and the
+  critical-state analysis with a background and a soft-magnetic material (`route.not_implemented` at `/hts`) are refused
+  by `validate`, `resolve`, `mesh` and `Design.validate()`, not only when solving. `validate` lists the grid-edge check
+  of a design with a grid background and a soft-magnetic material as a `deferred` finding (decided on the mesh). The
+  hint of an unknown top-level key lists `solver`. The 3D refusal of a bilinear grid with a soft-magnetic material
+  carries `details` `{"regions": [names]}`.
+- **Findings of linear magnetic regions in a background (3D).** A 3D design whose linear magnetic region
+  (`mu_r != 1`) is crossed by the edge of a grid background, lies wholly outside it, or sits in a `bilinear` grid,
+  gains a finding (`background.grid_edge_in_magnetic_region` with the sheet's size in `details`,
+  `background.magnetic_region_outside_grid`, `background.bilinear_grid`) in `findings` only; its results and
+  `warnings` are unchanged.
+- **The refusal of an unknown background key lists the stated kind's keys** (every kind's when `type` is missing or
+  unknown), and that of an unknown `type` names the six kinds.
+- **`Results3D.sample()` inside superconductors.** A point inside a superconductor gets zero field (static and
+  pickup), as the axisymmetric engine's `sample` gives; the scene already left superconductor interiors out. The
+  discrete field there is the background's interpolation error (about 3 % of the background at order 2 on curved
+  elements).
+
+### Fixed
+
+#### Electromagnetic results that were wrong in 0.2.0
+
+- **3D superconductors in a background on several MPI ranks, at element order 2 and above (since 0.1.0).** The
+  prescribed degrees of freedom that make the total field vanish inside a superconducting body in a `background`
+  were wrong on triangles shared by two MPI ranks: for Nedelec elements of order >= 2 the two ranks' copies of such a
+  triangle's degrees of freedom are related by a 2x2 orientation block, and they were averaged as if copied. The solve
+  converged, with every convergence flag true, to a wrong field. Affected: 3D solves with `mesh.order` >= 2, a
+  `background` and a superconductor, on several ranks, when the partition cut a body (`static.bodies[].mpi_ranks` > 1;
+  in principle also when a body's surface lies on the partition boundary). A shared triangle inside the body spoils the
+  field inside it and `static.energy_J`; one on its surface also the field outside and everything computed from it
+  (forces and their distributions, superconductor surface fields, scenes, the pickup coupling, a full-wave run's
+  static source). The error grows with the background's vector potential at the body, i.e. with its distance from the
+  background's axis: a sphere of radius 0.1 m on the axis had 3-5 T inside a 1 T field and `energy_J` 23-71 % too
+  large (8 ranks in a gradient: F = (7848, -452, -809) N, exact (0, 0, -5000) N); spheres 0.28 to 0.4 m off the axis
+  had 7 to 42 times the correct energy, and forces up to 10^5 N where the exact force is zero. One-rank solves and
+  order 1 were not affected. Re-solve such results with this version, or compare them with a one-rank solve. Each true
+  degree of freedom now takes its owner's value of the interpolant, which every rank evaluates for each body degree of
+  freedom it holds. One-rank results are unchanged (bitwise); at order 1 results on several ranks change only by
+  round-off.
+- **Forces on superconducting bodies.** In 3D the surface integral of the magnetic pressure that 0.2.0 reported did
+  not converge under mesh refinement (on a superconducting sphere next to an iron sphere it went from -8.7 % to
+  -18.7 % of the converged force when the surface mesh was halved; on G0's `hts_shield` it gave +2189 N against
+  -63 N); in the axisymmetric engine it converged at the field's rate only. The reported force is now the volume form
+  (under Changed).
+- **Forces between magnetic bodies in contact.** The axisymmetric engine loaded faces shared by two magnetic regions
+  with the vacuum formula and the material's own field (on a sphere cut by a 45-degree cone the force had the wrong
+  sign), and the 3D engine skipped them (+45 808 N on a half sphere attracted by −24 950 N). They now take the virtual
+  gap (under Added).
+- **The axisymmetric full wave's TE surface Gamma on a legacy law.** On a TE wall whose field side is a soft-magnetic
+  material with a legacy (string) law, `surface_Gamma` (and `R_loss_ohm`, `Q_loss`, `Q_total`) divided B by the
+  material's unbiased `mu_r`, while the TE solve uses the RF secant permeability at the static field there; in a
+  saturated material H at the wall was too small by up to mu_r / mu_secant. Gamma now takes the secant of the solve (the
+  2D cavity eigenmodes' wall losses alike); without a static field nothing changes.
+- **The 3D pickup flux with a background and a domain sphere centred off the background's axis** missed the exterior
+  term (a third of the axis-shift part for a uniform field: measured 0.6669 of the flux of the same physics centred on
+  the axis). It is now computed whenever it does not vanish. No design reached it from a document (a generated 3D mesh
+  is centred at the origin); a mesh with another centre does.
+- **The 3D full wave's warning "iron uses its linear permeability mu_r (no static bias)"** was decided from rank 0's
+  own elements and could be missing with several ranks; it is now decided over all ranks (one-rank runs are
+  unchanged).
+
+#### Nonlinear solves and laws
+
+- **The inverse B(H) of a law that is not finite everywhere, and the static toroidal field's secant iteration.**
+  `BHLaw::B_of_H` returned a finite B whose H is not a number when its first bracket reached beyond the field where a
+  law is finite (628 T for a root of 2.45 T), and never returned for a law whose H stays below the given value. It now
+  pulls such brackets and iterates back towards the finite part, finds the solution there, and returns NaN when there is
+  none; every finite law keeps its bits. The static toroidal field's secant iteration checks the law at every quadrature
+  point of the material before each pass, computes its change so that a NaN is not dropped, and checks its energy
+  correction: a law that is not finite there ends it with `converged: false` and the reason `law_not_finite` (results of
+  the last finite pass, marked; `axmp solve` exits 3) instead of a wrong field reported as converged. The built-in
+  legacy laws are finite: no 0.2.0 design is known to reach this.
+- **3D solves with a law that is not finite.** The global norm of the 3D engine returned 0 for a vector with a NaN, so a
+  Newton residual that is not finite read as zero and the solve "converged" at once on a law that is NaN in the
+  material; it is now NaN and the stage ends with `law_not_finite`. A linear system that is not finite is no longer
+  handed to the Krylov solver, whose check stopped the whole process (MPI_Abort): the solve fails (`not_finite: true` in
+  its record in `solver.solves`, a null `relative_residual`, a warning), and a Newton step whose system is not finite
+  ends the stage with `law_not_finite`. At a written state where the law is not finite,
+  `static.nonlinear.gauge.estimated_relative_bias` (and `gauge.region`) is null with `solve.skipped`, and the pickup
+  problems (their wall losses and `pickup.L_p_data_uncertainty_H` too) and the windings' incremental inductances use the
+  material's initial permeability (before, the inductances' solves were refused as not finite and the inductance read
+  0). There, and in 2D, `coupling.g_factor` is null with the stored energy (it read 0). The outputs that are null in the
+  results of a `law_not_finite` solve are listed in the design format.
+- **Residual reference of a 3D soft-magnetic design driven only by superconducting bodies.** The 3D Newton iteration
+  measures its residual against the size of the design's load (windings, the background's); a design driven only by
+  fixed fluxoids or prescribed net currents had none, so its relative residual was the absolute one over 1e-300 and its
+  convergence rested on the step size alone. Its reference is now the load that the bodies' values put on the free
+  degrees of freedom through the linear operator (|K u_e|); such a design can now stop on its residual. Every design
+  with a winding or a background is unchanged.
+
+#### Tools
+
+- **The MPI solve's log after a time-out.** `Design.solve(mpi_ranks=N)` stopped by `AXMP_MPI_TIMEOUT` wrote the
+  representation of the captured bytes into `mpi_solve.log` (one line of escapes); it now writes the text.
+- **3D mesher: a domain centre with a negative coordinate.** `axmp-mesher` aborted (gmsh: "Invalid expression") on a
+  3D input whose `domain_center` had a negative coordinate, because its size field read `x--0.04`. The 3D engine never
+  sets the centre (its domain is centred at the origin), so only hand-written mesher inputs met it.
+- **Global optimizer: a worker crash charged to a neighbour (since 0.1.0).** With a process pool (`workers` > 1, also
+  the MCP `optimize_global` tool), the points that were running when a worker died are re-run one at a time so that the
+  crash is charged only to the point that caused it; but the last of them shared the pool with the next points of the
+  generation, so when one of those crashed first, that innocent point was also recorded as failed ("the worker process
+  died on this point") and its evaluation lost. It depended on timing (17 of 128 runs of a test under CPU
+  contention, rarely without). A point re-run alone now keeps the pool to itself until it finishes.
+
+### Known limitations
+
+- **Not yet supported for magnetic materials:** nonlinear thin layers (2D thin magnetic layers are linear, and a layer
+  next to a nonlinear soft-magnetic material is refused) and thin magnetic shells in 3D; permanent magnets and
+  remanence; anisotropic laws (a plug-in that declares anisotropy is refused); hysteresis, ramp histories and minor
+  loops; transients with soft-magnetic materials (eddy currents in time); magnetostriction; the gyrotropic (Polder) RF
+  tensor (the small-signal and full-wave tensors are reciprocal). Also not available: 3D persistent circuits with
+  soft-magnetic materials, the critical-state analysis with a background and a soft-magnetic material, and adjoint
+  sensitivities through nonlinear laws (finite differences work).
+- **No stored energy with a background and a nonlinear law:** the interaction potential is the force potential, and
+  the optimizers and cost metrics refuse such a design.
+- **Coarse air around a force body:** the volume-form force needs the air around the body resolved. No finding covers
+  coarse air: in a measured 3D case, air of `mesh.size` 0.08 m around a sphere put its force off by 1.4 % to 2.9 %
+  (0.2 % at 0.03 m). Contacts keep the surface form (a few-percent method, slowest at contact lines), and the split of
+  a cluster's force among its bodies is an estimate.
+- **General backgrounds (beta):** the axisymmetric engine takes only backgrounds axisymmetric about z, full wave only
+  the uniform field and the grid about z, and a point dipole must lie outside the domain sphere.
+- **Full-wave permeability:** eigenmodes through an object-law region, a 3D PML region of one and a 3D scattering
+  group next to one with a static field are refused; with dispersive data the 3D error indicator is withheld and the
+  stored energies are not exported; an adaptive 3D sweep across rows of dispersive data is untested.
+- **Inexact Newton** is not the default with a superconductor carrying a prescribed net current or with a circuit, the
+  AMS lagging option is experimental, and the FGMRES route is not measured.
+- **The global optimizer's process pool:** after a worker crashes, a mesher started by another worker can be left
+  running for a short time in the working directory of a point that is about to be re-run there.
+- With several OpenMP threads the axisymmetric engine's reductions are not bitwise repeatable: results agree to
+  round-off, not bit for bit.
+- 0.3.0 was built and tested on Linux x86_64 only; PyPI has 0.1.0 only (install from source).
+
 ## 0.2.0 (2026-11-20)
 
 ### Highlights

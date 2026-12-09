@@ -22,6 +22,7 @@
 // conducting sphere. Eigenmodes (closed sphere): shift-invert Lanczos with the constraints.
 #pragma once
 
+#include <algorithm>
 #include <complex>
 #include <functional>
 #include <map>
@@ -164,6 +165,12 @@ struct WaveRole {
   // Dispersive (lossy) elements: group >= 0 assembles them separately (with the weights above); at each
   // frequency their stiffness and mass are multiplied by the group's complex factors alpha_g(omega), beta_g(omega).
   int group = -1;
+  // Complex coefficients that depend on the point and the frequency (the reversible data of an object magnetic law):
+  // when set, they replace the element's stiffness coefficient (stiff_at: the symmetric tensor {K_rr, K_rz, K_zz} of
+  // the meridional plane acting on (B_r, B_z) of u) or its mass coefficient (mass_at), assembled at each frequency
+  // with the engine's quadrature rule. The other coefficient keeps its own path (alpha/beta, a group).
+  std::function<void(double omega, int e, const PointEval&, cplx K[3])> stiff_at;
+  std::function<cplx(double omega, int e, const PointEval&)> mass_at;
 };
 
 // Complex, frequency-dependent factors of a group of lossy elements (1 for a lossless medium).
@@ -183,6 +190,18 @@ class AxiWave {
                  double center_z = 0.0);
   // homogeneous linear constraint c . u = 0 (c over all DOFs): persistent circuits, trapped flux
   void add_constraint(const std::string& name, Eigen::VectorXd c_full);
+  // replaces constraint `index` at each solve by the complex c(omega) . u = g(omega) (c over all DOFs): a constraint
+  // whose weights hold a frequency-dependent permeability
+  void set_constraint_at(int index, std::function<void(double omega, Eigen::VectorXcd& c, cplx& g)> f);
+  // true when some constraint was given weights that depend on the frequency (set_constraint_at)
+  bool constraints_at() const {
+    return std::any_of(cfun_.begin(), cfun_.end(), [](const auto& f) { return static_cast<bool>(f); });
+  }
+  // true when some element has point coefficients that depend on the frequency (WaveRole::stiff_at, mass_at)
+  bool pointwise() const {
+    return std::any_of(roles_.begin(), roles_.end(),
+                       [](const WaveRole& r) { return static_cast<bool>(r.stiff_at) || static_cast<bool>(r.mass_at); });
+  }
   // lossy element groups (WaveRole::group indexes this list)
   void set_groups(std::vector<WaveGroup> g) { groups_ = std::move(g); setup_closed_ = -1; }
 
@@ -193,6 +212,9 @@ class AxiWave {
     std::vector<cplx> multiplier;        // per constraint
     double dtn_im = 0;                   // Im b(u, conj u): radiated power -pi omega dtn_im (TE), -(pi/omega) dtn_im (TM)
     std::vector<double> group_K, group_M;  // per lossy group: u^H K_g u and u^H M_g u (per radian, real weights)
+    // u^H C mu: the constraints' multipliers against the solution (per radian). Zero for real weights and a zero
+    // right-hand side; with complex weights (set_constraint_at) the multipliers, discretization residuals, do work
+    cplx constraint_work = 0.0;
     json diagnostics;
   };
   // rhs: optional source over all DOFs (added to the prescribed master currents)
@@ -224,6 +246,7 @@ class AxiWave {
  private:
   void setup(bool closed);
   void elem_raw(int e, Eigen::MatrixXd& Ke, Eigen::MatrixXd& Me) const;  // unit coefficients of lossy groups
+  Eigen::SparseMatrix<cplx> pointwise_matrix(double omega) const;          // see WaveRole::stiff_at
   const Space& sp_;
   std::vector<std::vector<int>> edofs_split_;  // per element (empty: Space DOFs)
   std::vector<int> split_src_;                // Space DOF of each split copy
@@ -234,6 +257,8 @@ class AxiWave {
   std::map<int, int> sheet_master_;
   std::vector<std::string> cname_;
   std::vector<Eigen::VectorXd> cfull_;
+  std::vector<std::function<void(double, Eigen::VectorXcd&, cplx&)>> cfun_;  // per constraint (empty: cfull_, g = 0)
+  std::vector<int> pw_elems_;  // elements with point coefficients (stiff_at, mass_at), assembled per frequency
   int outer_attr_ = 0;
   double Rb_ = 0, alpha0_ = 0, center_z_ = 0;
   bool radiation_ = true, closed_dirichlet_ = true;

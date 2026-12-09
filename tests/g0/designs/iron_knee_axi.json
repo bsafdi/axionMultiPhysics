@@ -1,0 +1,140 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_iron_knee_axi",
+ "description": "G0 gate: a solid knee-law iron cylinder driven into saturation by a solenoid, with a slit superconducting pickup ring and a copper ring on its surface (azimuthal pickup, surface losses on an iron field side) and a persistent loop around it.",
+ "parameters": {
+  "Rc": 0.1,
+  "Lc": 0.4,
+  "NI": 300000.0
+ },
+ "materials": {
+  "soft_iron": {
+   "kind": "iron",
+   "bh": "knee",
+   "mu_r": 1000.0,
+   "B_sat": 1.5
+  }
+ },
+ "regions": [
+  {
+   "name": "core",
+   "shape": {
+    "rect": {
+     "r": [
+      0.0,
+      "Rc"
+     ],
+     "z": [
+      "-Lc/2",
+      "Lc/2"
+     ]
+    }
+   },
+   "material": "soft_iron",
+   "mesh_size": 0.01
+  },
+  {
+   "name": "coil",
+   "shape": {
+    "rect": {
+     "r": [
+      0.15,
+      0.17
+     ],
+     "z": [
+      -0.15,
+      0.15
+     ]
+    }
+   },
+   "material": "winding"
+  },
+  {
+   "name": "pickup_ring",
+   "shape": {
+    "rect": {
+     "r": [
+      "Rc",
+      "Rc+0.005"
+     ],
+     "z": [
+      -0.05,
+      0.05
+     ]
+    }
+   },
+   "material": "nb",
+   "mesh_size": 0.0025
+  },
+  {
+   "name": "cu_ring",
+   "shape": {
+    "rect": {
+     "r": [
+      "Rc",
+      "Rc+0.005"
+     ],
+     "z": [
+      0.1,
+      0.15
+     ]
+    }
+   },
+   "material": "copper",
+   "mesh_size": 0.0025
+  },
+  {
+   "name": "loop",
+   "shape": {
+    "rect": {
+     "r": [
+      0.12,
+      0.13
+     ],
+     "z": [
+      0.17,
+      0.19
+     ]
+    }
+   },
+   "material": "winding"
+  }
+ ],
+ "windings": [
+  {
+   "name": "magnet",
+   "region": "coil",
+   "type": "azimuthal",
+   "ampere_turns": "NI"
+  },
+  {
+   "name": "loop",
+   "region": "loop",
+   "type": "azimuthal",
+   "turns": 10,
+   "circuit": "pc"
+  }
+ ],
+ "circuits": [
+  {
+   "name": "pc",
+   "type": "persistent",
+   "flux_linkage": 0
+  }
+ ],
+ "superconductors": [
+  {
+   "body": "pickup_ring",
+   "azimuthal_slit": true
+  }
+ ],
+ "pickup": {
+  "type": "azimuthal",
+  "conductor": "pickup_ring"
+ },
+ "mesh": {
+  "order": 2,
+  "size": 0.05,
+  "surface_size": 0.01
+ }
+}

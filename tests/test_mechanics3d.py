@@ -167,6 +167,28 @@ def test_external_uniform_field_hoop_stress(tmp_path):
     assert hoop["min"] > 0.8 * exact and hoop["max"] < 1.2 * exact
 
 
+@needs_3d
+def test_superconductor_net_load_is_reported_next_to_its_force(tmp_path):
+    """A superconducting ring (with a mechanical block) in a uniform background: the mechanics applies its surface
+    traction, whose resultant is the surface form of the force (`F_surface_N`, the same faces and quadrature), and
+    reports it per body next to the reported force (the volume form) with the load scale."""
+    d = doc3("sc_ring_mech", [{"name": "ring", "material": "nbm", "solid": tube(0.3, 0.36, -0.03, 0.03)}],
+             {"nbm": {"kind": "superconductor", "mechanical": {"E_Pa": 1.05e11, "nu": 0.4, "alpha": 0.0}}},
+             {"background": {"type": "uniform", "Bz": 0.1}, "mechanics": {}},
+             mesh={"order": 1, "size": 0.15, "surface_size": 0.04, "domain_radius": 1.0})
+    r = solve(tmp_path, d)
+    f = r.data["forces"]["superconductors"]["ring"]
+    (net,) = r.data["mechanics"]["checks"]["magnetic_pressure_net_load"]
+    assert net["body"] == "ring" and net["force_F_N"] == f["F_N"]
+    assert all(abs(a - b) < 1e-9 * net["load_scale_N"] for a, b in zip(net["applied_F_N"], f["F_surface_N"]))
+    # the net load is corrected to the force; the correction is info from 1e-3 to 1e-2 of the load scale, a warning above
+    ratio = math.dist(net["applied_F_N"], f["F_N"]) / net["load_scale_N"]
+    kinds = [x["kind"] for x in r.data.get("findings", []) if x["code"] == "mechanics.net_load_correction"]
+    assert kinds == ([] if ratio <= 1e-3 else ["warning" if ratio > 1e-2 else "info"]), (ratio, kinds)
+    assert (ratio > 1e-2) == any("magnetic surface load applied to superconducting body 'ring'" in w
+                                 for w in r.data["warnings"])
+
+
 # ------------------------------------------------------------------ conduction
 def slab(tmp_path, k, q=None, size=0.05):
     L, w = 1.0, 0.2

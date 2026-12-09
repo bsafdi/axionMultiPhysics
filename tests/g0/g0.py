@@ -455,6 +455,15 @@ def load_manifest() -> dict:
     return json.loads((G0 / "manifest.json").read_text("utf-8"))
 
 
+def remeasured() -> dict:
+    """{entry id: reason}: the tier-B entries whose figures a declared change altered after the platforms compared at
+    tiers A and C last measured them (`remeasure` in tests/g0/manifest.json, with the change). Their measurement there
+    is of the old figures, so the difference from the reference's new ones is not a spread between platforms: the
+    tolerances leave the entry out, and it is pending on those platforms until a new record there, whose baseline
+    commit removes the mark."""
+    return {e["id"]: e["remeasure"] for e in load_manifest()["tier_b"] if e.get("remeasure")}
+
+
 def load_corpus() -> list[dict]:
     return json.loads((G0 / "corpus.json").read_text("utf-8"))["documents"]
 
@@ -793,6 +802,21 @@ def _canon(doc) -> str:
 
 def _sha(data: bytes | str) -> str:
     return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
+def declared_status(item: dict) -> int:
+    """The exit status the manifest declares for an entry: 0 unless it has `expect_status` (an entry that records a
+    refusal)."""
+    return int(item.get("expect_status", 0))
+
+
+def status_difference(item: dict, status) -> str | None:
+    """Why an observed exit status is not the declared one, or None."""
+    want = declared_status(item)
+    if status == want:
+        return None
+    return (f"{item['id']}: exit status {status}, the manifest declares {want} (a solve that fails is not a record; an "
+            "intended refusal is declared with `expect_status` in tests/g0/manifest.json)")
 
 
 def run_entry(item: dict, work: Path) -> dict:
@@ -1137,6 +1161,7 @@ def cmd_record(args) -> int:
             o1 = run_entry(e, _mk(tmp / "b1" / e["id"]))
             o2 = run_entry(e, _mk(tmp / ("b2-" + "y" * 29) / e["id"]))
             wrong_identity += identity_diffs(e["id"], o1)
+            wrong_identity += [d for d in (status_difference(e, o1["status"]),) if d]
             m, unmask = tier_b_masks(o1, o2)
             physics = sorted({f"{x['file']} {x['pointer']}" for x in m if x["reason"] != TIMING})
             off = process_not_pinned(canonical_flags(o1["files"]))
@@ -1455,6 +1480,7 @@ def cmd_check(args) -> int:
                 before = len(diffs)
                 n_compared += 1
                 diffs += ["tier B/C: " + d for d in identity_diffs(eid, obs)]
+                diffs += ["tier B/C: " + d for d in (status_difference(e, obs["status"]),) if d]
                 if want_b:
                     if eid in own["entries"]:
                         diffs += tier_b_compare(eid, own["entries"][eid], obs, _patterns(own["masks"], eid), allowed_new,
@@ -1475,7 +1501,8 @@ def cmd_check(args) -> int:
                         diffs.append(f"tier B: {eid}: this platform has no record of the entry (it is pending: "
                                      "docs/developer/g0.md, tests/g0/pending.json)")
                 if want_c:
-                    mesh_only = e.get("op") == "mesh"
+                    # a mesh and a declared refusal have no figures: tier C asks only for the reference's exit status
+                    mesh_only = e.get("op") == "mesh" or declared_status(e) != 0
                     in_ref = eid in ref_b if mesh_only else (eid in ref_c["figures"] and eid in ref_c.get("discrete", {}))
                     # a solve needs a tolerance per figure, which is measured; a mesh entry needs none, because tier C
                     # asks only that it still succeeds with the reference's exit status
@@ -1494,7 +1521,7 @@ def cmd_check(args) -> int:
                         if ref_status != obs["status"]:
                             diffs.append(f"tier C: {eid}: exit status {ref_status} -> {obs['status']}")
                         if mesh_only:  # a mesh has no figures; tier C asks only that it still succeeds
-                            notes.append(f"tier C: {eid} (mesh: exit status only)")
+                            notes.append(f"tier C: {eid} (exit status only)")
                         elif not measured_here:
                             # nothing was measured here that could set the tolerances of this entry's figures, so they
                             # are not compared: the entry is pending on this platform (listed, with the reason, in
@@ -1575,8 +1602,10 @@ REASON_REFERENCE = ("the reference platform compares these byte for byte; `check
                     "tier C does not run on the reference platform, so nothing would compare it")
 REASON_TIER_AC = ("this platform's record is the one its hosted runner made while that image was the reference platform; "
                   "development CI does not run there, so the entries added since are recorded again only by the public "
-                  "repository's CI at a release (.github/workflows/g0.yml, `record`). Until then they are compared on the "
-                  "reference platform alone, at tiers A and B, and `check` says PENDING for them here")
+                  "repository's CI at a release (.github/workflows/g0.yml, `record`); so are the entries whose figures a "
+                  "declared change altered after this platform's record (`remeasure` in tests/g0/manifest.json). Until "
+                  "then they are compared on the reference platform alone, at tiers A and B, and `check` says PENDING for "
+                  "them here")
 
 
 def recorded_entries(key: str) -> dict:
@@ -1585,7 +1614,7 @@ def recorded_entries(key: str) -> dict:
     harness, and, for a solve, the figures tier C reads; an entry the record lists as not reproducible there
     (`tier_c_by_name`) is **not** one of them, because tier C does not run on the reference platform and nothing else
     compares it. On a platform compared at tiers A and C it means a measurement of its own that gives the entry's
-    figures a tolerance; a mesh entry needs none, because tier C compares its exit status alone."""
+    figures a tolerance; a mesh entry and a declared refusal need none, because tier C compares their exit status alone."""
     base = G0 / "baseline" / key
     a = _read(base / "tierA.json") or {}
     manifest = load_manifest()
@@ -1595,9 +1624,17 @@ def recorded_entries(key: str) -> dict:
         tier_b = set(b.get("entries", {})) if b.get("format") == FORMAT_B else set()
         figs = reference_figures()  # the reference's record of a solve is also what tier C reads: its figures
         has_figures = set(figs.get("figures", {})) & set(figs.get("discrete", {}))
-        tier_b = {i for i in tier_b if i in meshes or i in has_figures}
+        # a solve whose refusal the manifest declares (`expect_status`) writes no results.json and has no figures: its
+        # tier-B record (status, stdout, the files written) is all there is to compare. An undeclared failure is not
+        # a record
+        declared = {e["id"]: declared_status(e) for e in manifest["tier_b"] if declared_status(e) != 0}
+        refused = {i for i, e in b.get("entries", {}).items()
+                   if i in declared and e.get("status") == declared[i] and "results.json" not in e.get("files", {})}
+        tier_b = {i for i in tier_b if i in meshes or i in has_figures or i in refused}
     else:
-        tier_b = set(tolerances_for(key)["entries"]) | meshes
+        # a mesh and a declared refusal have no figures to measure: tier C compares their exit status alone
+        refusals = {e["id"] for e in manifest["tier_b"] if declared_status(e) != 0}
+        tier_b = set(tolerances_for(key)["entries"]) | meshes | refusals
     return {"designs": set(a.get("designs", {})), "corpus": set(a.get("corpus", {})), "tier_b": tier_b}
 
 
@@ -1670,6 +1707,7 @@ def derive_tolerances(ref: dict, spreads: dict) -> dict:
     in that platform's record (`second_run`), and its spread is the larger of the two."""
     fams = {plat: [plat] for plat in sorted(spreads)}
     fams["any"] = sorted(spreads)
+    skip = remeasured()  # measured there before a declared change of their figures: no spread, pending
     out, summary = {}, {}
     for fam, plats in sorted(fams.items()):
         spread, un_discrete, un_layout = {}, {}, {}
@@ -1677,7 +1715,7 @@ def derive_tolerances(ref: dict, spreads: dict) -> dict:
             # an entry that is not reproducible on the platform has two runs on record: its spread spans both
             for rec in [spreads[plat]] + ([spreads[plat]["second_run"]] if "second_run" in spreads[plat] else []):
                 for entry, figs in rec["figures"].items():
-                    if entry not in ref["figures"]:
+                    if entry not in ref["figures"] or entry in skip:
                         continue
                     for ptr, v in figs.items():
                         if ptr in ref["figures"][entry] and not mesh_sized(ptr):
@@ -1741,8 +1779,10 @@ def loosened(old: dict, new: dict) -> list[str]:
     """What `new` (a tolerances document) asserts less strictly than `old`, family by family: a family or an entry that
     is gone, a figure that is no longer asserted, a tolerance that grew (a figure that moved from the round-off class
     to the one over the ceiling included), a non-numeric leaf or a layout pointer newly listed as differing. A family
-    that only `new` has is a new measurement and loosens nothing."""
+    that only `new` has is a new measurement and loosens nothing. An entry marked `remeasure` in the manifest is left
+    out on purpose (its measurement predates a declared change of its figures; it is pending, not loosened)."""
     out = []
+    skip = remeasured()
     for fam, o in sorted(old.get("families", {}).items()):
         n = new["families"].get(fam)
         if n is None:
@@ -1750,6 +1790,8 @@ def loosened(old: dict, new: dict) -> list[str]:
             continue
         na = _asserted(n)
         for entry, tols in sorted(_asserted(o).items()):
+            if entry in skip:
+                continue
             nt = na.get(entry, {})
             for ptr, t in sorted(tols.items()):
                 if ptr not in nt:

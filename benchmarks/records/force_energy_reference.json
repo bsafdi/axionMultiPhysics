@@ -1,0 +1,671 @@
+{
+ "units": "SI",
+ "sphere_radius_m": 0.1,
+ "knee_law": {
+  "mu_r": 1000.0,
+  "B_sat": 2.0
+ },
+ "knee_sphere_uniform": [
+  {
+   "B0_T": 0.3,
+   "interaction_potential_J": -448.6526946107785,
+   "moment_A_m2": 2991.0179640718566,
+   "M_A_per_m": 714052.9407880394,
+   "B_in_T": 0.8982035928143712
+  },
+  {
+   "B0_T": 0.6679999999999999,
+   "interaction_potential_J": -2224.4399999999996,
+   "moment_A_m2": 6660.000000000001,
+   "M_A_per_m": 1589957.8814880345,
+   "B_in_T": 2.0
+  },
+  {
+   "B0_T": 1.0,
+   "interaction_potential_J": -4435.560000000001,
+   "moment_A_m2": 6660.000000000001,
+   "M_A_per_m": 1589957.8814880345,
+   "B_in_T": 2.332
+  },
+  {
+   "B0_T": 3.0,
+   "interaction_potential_J": -17755.559999999998,
+   "moment_A_m2": 6660.000000000001,
+   "M_A_per_m": 1589957.8814880345,
+   "B_in_T": 4.332
+  }
+ ],
+ "linear_sphere_gradient": [
+  {
+   "mu_r": 10.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 0.3,
+    "2": 0.25
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": -339.9456521739132,
+   "moment_A_m2": 2250.0,
+   "Fz_N": 1125.0,
+   "superconductor_part_J": null,
+   "interaction_potential_without_body_J": null,
+   "exterior_radius_m": 0.5,
+   "exterior_part_J": 1.3503674858223065
+  },
+  {
+   "mu_r": 10.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0,
+    "2": 0.25
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": -3752.4456521739135,
+   "moment_A_m2": 7500.000000000001,
+   "Fz_N": 3750.0000000000005,
+   "superconductor_part_J": null,
+   "interaction_potential_without_body_J": null,
+   "exterior_radius_m": 0.5,
+   "exterior_part_J": 15.000367485822313
+  },
+  {
+   "mu_r": 0.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 0.3,
+    "2": 0.25
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": 227.0833333333334,
+   "moment_A_m2": -1500.0,
+   "Fz_N": -750.0,
+   "superconductor_part_J": 151.25000000000006,
+   "interaction_potential_without_body_J": 75.83333333333334,
+   "exterior_radius_m": 0.5,
+   "exterior_part_J": 0.600266666666667
+  },
+  {
+   "mu_r": 0.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0,
+    "2": 0.25
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": 2502.083333333334,
+   "moment_A_m2": -5000.000000000001,
+   "Fz_N": -2500.0000000000005,
+   "superconductor_part_J": 1667.9166666666667,
+   "interaction_potential_without_body_J": 834.1666666666672,
+   "exterior_radius_m": 0.5,
+   "exterior_part_J": 6.666933333333335
+  }
+ ],
+ "linear_sphere_uniform_exterior": [
+  {
+   "mu_r": 10.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": -3750.0000000000005,
+   "moment_A_m2": 7500.000000000001,
+   "Fz_N": 0.0,
+   "superconductor_part_J": null,
+   "interaction_potential_without_body_J": null,
+   "exterior_radius_m": 0.25,
+   "exterior_part_J": 120.00000000000006,
+   "dipole_closed_form_J": 120.00000000000003
+  },
+  {
+   "mu_r": 10.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": -3750.0000000000005,
+   "moment_A_m2": 7500.000000000001,
+   "Fz_N": 0.0,
+   "superconductor_part_J": null,
+   "interaction_potential_without_body_J": null,
+   "exterior_radius_m": 0.5,
+   "exterior_part_J": 15.000000000000007,
+   "dipole_closed_form_J": 15.000000000000004
+  },
+  {
+   "mu_r": 0.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": 2500.0000000000005,
+   "moment_A_m2": -5000.000000000001,
+   "Fz_N": -0.0,
+   "superconductor_part_J": 1666.6666666666667,
+   "interaction_potential_without_body_J": 833.3333333333337,
+   "exterior_radius_m": 0.25,
+   "exterior_part_J": 53.33333333333335,
+   "dipole_closed_form_J": 53.33333333333335
+  },
+  {
+   "mu_r": 0.0,
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0
+   },
+   "volume_m3": 0.004188790204786391,
+   "interaction_potential_J": 2500.0000000000005,
+   "moment_A_m2": -5000.000000000001,
+   "Fz_N": -0.0,
+   "superconductor_part_J": 1666.6666666666667,
+   "interaction_potential_without_body_J": 833.3333333333337,
+   "exterior_radius_m": 0.5,
+   "exterior_part_J": 6.666666666666669,
+   "dipole_closed_form_J": 6.666666666666669
+  }
+ ],
+ "nonlinear_sphere_gradient": [
+  {
+   "law": "knee",
+   "a_m": 0.1,
+   "beta": {
+    "1": 0.3,
+    "2": 0.25
+   },
+   "interaction_potential_J": -451.7708617683968,
+   "interaction_potential_error_J": 0.014175002808769932,
+   "moment_A_m2": 2991.0184001257558,
+   "moment_error_A_m2": 0.0043555356496653985,
+   "Fz_N": 1495.5092000628779,
+   "levels": [
+    {
+     "n_theta": 32,
+     "interaction_potential_J": -451.78503677120557,
+     "moment_A_m2": 2991.0227556614054
+    },
+    {
+     "n_theta": 64,
+     "interaction_potential_J": -451.7708617683968,
+     "moment_A_m2": 2991.0184001257558
+    }
+   ],
+   "B0_T": 0.3,
+   "G_T_per_m": 0.5
+  },
+  {
+   "law": "knee",
+   "a_m": 0.1,
+   "beta": {
+    "1": 0.68,
+    "2": 0.25
+   },
+   "interaction_potential_J": -2305.475763520946,
+   "interaction_potential_error_J": 0.01150190967382514,
+   "moment_A_m2": 6610.618096864711,
+   "moment_error_A_m2": 0.2920279031741302,
+   "Fz_N": 3305.3090484323557,
+   "levels": [
+    {
+     "n_theta": 32,
+     "interaction_potential_J": -2305.48726543062,
+     "moment_A_m2": 6610.326068961537
+    },
+    {
+     "n_theta": 64,
+     "interaction_potential_J": -2305.475763520946,
+     "moment_A_m2": 6610.618096864711
+    }
+   ],
+   "B0_T": 0.68,
+   "G_T_per_m": 0.5
+  },
+  {
+   "law": "knee",
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0,
+    "2": 0.25
+   },
+   "interaction_potential_J": -4435.99124099903,
+   "interaction_potential_error_J": 0.0036216771386534674,
+   "moment_A_m2": 6659.776846023112,
+   "moment_error_A_m2": 0.0008196281869459199,
+   "Fz_N": 3329.888423011556,
+   "levels": [
+    {
+     "n_theta": 32,
+     "interaction_potential_J": -4435.994862676169,
+     "moment_A_m2": 6659.776026394925
+    },
+    {
+     "n_theta": 64,
+     "interaction_potential_J": -4435.99124099903,
+     "moment_A_m2": 6659.776846023112
+    }
+   ],
+   "B0_T": 1.0,
+   "G_T_per_m": 0.5
+  },
+  {
+   "law": "table",
+   "a_m": 0.1,
+   "beta": {
+    "1": 0.3,
+    "2": 0.25
+   },
+   "interaction_potential_J": -452.8073534548928,
+   "interaction_potential_error_J": 0.03636017878397979,
+   "moment_A_m2": 2997.708773911616,
+   "moment_error_A_m2": 0.26674917763239137,
+   "Fz_N": 1498.854386955808,
+   "levels": [
+    {
+     "n_theta": 32,
+     "interaction_potential_J": -452.84371363367677,
+     "moment_A_m2": 2997.4420247339835
+    },
+    {
+     "n_theta": 64,
+     "interaction_potential_J": -452.8073534548928,
+     "moment_A_m2": 2997.708773911616
+    }
+   ],
+   "B0_T": 0.3,
+   "G_T_per_m": 0.5
+  },
+  {
+   "law": "table",
+   "a_m": 0.1,
+   "beta": {
+    "1": 1.0,
+    "2": 0.25
+   },
+   "interaction_potential_J": -4051.12513318536,
+   "interaction_potential_error_J": 0.0025402743453923904,
+   "moment_A_m2": 5600.8859409045535,
+   "moment_error_A_m2": 0.0008044892310863361,
+   "Fz_N": 2800.4429704522768,
+   "levels": [
+    {
+     "n_theta": 32,
+     "interaction_potential_J": -4051.1276734597054,
+     "moment_A_m2": 5600.885136415322
+    },
+    {
+     "n_theta": 64,
+     "interaction_potential_J": -4051.12513318536,
+     "moment_A_m2": 5600.8859409045535
+    }
+   ],
+   "B0_T": 1.0,
+   "G_T_per_m": 0.5
+  }
+ ],
+ "split_sphere_knee": [
+  {
+   "p_T": 0.8982035928143712,
+   "q_T": 0.000898203592814395,
+   "M_A_per_m": 714052.9407880394,
+   "across_field": {
+    "Fz_upper_half_N": -5032.231009537809,
+    "curved_face_N": 5052.3901672702505,
+    "contact_face_N": -10084.62117680806,
+    "closed_form_N": -5032.23100953781
+   },
+   "along_field": {
+    "Fx_half_x_positive_N": 2516.115504768905,
+    "curved_face_N": 2516.105420147728,
+    "contact_face_N": 0.010084621176808594,
+    "closed_form_N": 2516.115504768905
+   },
+   "B0_T": 0.3,
+   "quadrature": {
+    "across_field_Fz_N": -5032.231009537802,
+    "along_field_Fx_N": 2516.115504768912
+   }
+  },
+  {
+   "p_T": 2.332,
+   "q_T": 0.33399999999999996,
+   "M_A_per_m": 1589957.8814880345,
+   "across_field": {
+    "Fz_upper_half_N": -24950.025,
+    "curved_face_N": 43027.77499999999,
+    "contact_face_N": -67977.79999999999,
+    "closed_form_N": -24950.025000000005
+   },
+   "along_field": {
+    "Fx_half_x_positive_N": 12475.0125,
+    "curved_face_N": 11080.5625,
+    "contact_face_N": 1394.4499999999998,
+    "closed_form_N": 12475.012500000003
+   },
+   "B0_T": 1.0,
+   "quadrature": {
+    "across_field_Fz_N": -24950.024999999936,
+    "along_field_Fx_N": 12475.012500000033
+   }
+  },
+  {
+   "p_T": 4.332,
+   "q_T": 2.334,
+   "M_A_per_m": 1589957.8814880345,
+   "across_field": {
+    "Fz_upper_half_N": -24950.025000000023,
+    "curved_face_N": 209627.775,
+    "contact_face_N": -234577.80000000002,
+    "closed_form_N": -24950.025000000005
+   },
+   "along_field": {
+    "Fx_half_x_positive_N": 12475.012499999997,
+    "curved_face_N": -55619.437500000015,
+    "contact_face_N": 68094.45000000001,
+    "closed_form_N": 12475.012500000003
+   },
+   "B0_T": 3.0,
+   "quadrature": {
+    "across_field_Fz_N": -24950.024999999703,
+    "along_field_Fx_N": 12475.012499999837
+   }
+  }
+ ],
+ "cone_split_knee": [
+  {
+   "beta_rad": 0.7853981633974483,
+   "Fz_polar_piece_N": 1258.0577523844586,
+   "cap_N": 3784.252836019584,
+   "contact_face_N": -2526.1950836351252,
+   "contact_length_m": 0.1,
+   "material_side_N": -1258.0577523844468,
+   "B0_T": 0.3
+  },
+  {
+   "beta_rad": 0.7853981633974483,
+   "Fz_polar_piece_N": 6237.506250000035,
+   "cap_N": 27751.393750000032,
+   "contact_face_N": -21513.887499999997,
+   "contact_length_m": 0.1,
+   "material_side_N": -6237.506249999962,
+   "B0_T": 1.0
+  }
+ ],
+ "sphere_mean_strain": [
+  {
+   "B0_T": 0.3,
+   "E_Pa": 200000000000.0,
+   "nu": 0.29,
+   "mean_stress_Pa": {
+    "zz": 192858.75150792007,
+    "xx": 64072.034192399
+   },
+   "mean_stress_quadrature_Pa": {
+    "zz": 192858.75150792033,
+    "xx": 64072.03419239908
+   },
+   "mean_strain": {
+    "zz": 7.784848583816433e-07,
+    "xx": -5.2189468303467654e-08
+   }
+  },
+  {
+   "B0_T": 1.0,
+   "E_Pa": 200000000000.0,
+   "nu": 0.29,
+   "mean_stress_Pa": {
+    "zz": 1528453.4086598298,
+    "xx": 273286.86264241056
+   },
+   "mean_stress_quadrature_Pa": {
+    "zz": 1528453.408659832,
+    "xx": 273286.86264241097
+   },
+   "mean_strain": {
+    "zz": 6.849735141636159e-06,
+    "xx": -1.2460890801761956e-06
+   }
+  }
+ ],
+ "sphere_interior_stress": [
+  {
+   "mean_total_stress_Pa": {
+    "zz": 192858.75150792007,
+    "xx": 64072.034192399
+   },
+   "tau_Pa": {
+    "zz": 641.6859203373841,
+    "xx": -0.32100346189964196
+   },
+   "mean_elastic_stress_Pa": {
+    "zz": 192217.06558758268,
+    "xx": 64072.355195860895
+   },
+   "mean_strain": {
+    "zz": 7.752754978699168e-07,
+    "xx": -5.125788415668867e-08
+   },
+   "S_tau": {
+    "zz": 3.20936051172643e-09,
+    "xx": -9.315841467789507e-10
+   },
+   "mean_strain_surface_only": {
+    "zz": 7.784848583816433e-07,
+    "xx": -5.2189468303467654e-08
+   },
+   "B0_T": 0.3,
+   "form": "dipole",
+   "E_Pa": 200000000000.0,
+   "nu": 0.29
+  },
+  {
+   "mean_total_stress_Pa": {
+    "zz": 192858.75150792007,
+    "xx": 64072.034192399
+   },
+   "tau_Pa": {
+    "zz": 321.0034618996419,
+    "xx": -321.0034618996419
+   },
+   "mean_elastic_stress_Pa": {
+    "zz": 192537.74804602042,
+    "xx": 64393.03765429864
+   },
+   "mean_strain": {
+    "zz": 7.759489310326361e-07,
+    "xx": -5.058445099396944e-08
+   },
+   "S_tau": {
+    "zz": 2.5359273490071706e-09,
+    "xx": -1.6050173094982094e-09
+   },
+   "mean_strain_surface_only": {
+    "zz": 7.784848583816433e-07,
+    "xx": -5.2189468303467654e-08
+   },
+   "B0_T": 0.3,
+   "form": "minkowski",
+   "E_Pa": 200000000000.0,
+   "nu": 0.29
+  },
+  {
+   "mean_total_stress_Pa": {
+    "zz": 1528453.4086598298,
+    "xx": 273286.86264241056
+   },
+   "tau_Pa": {
+    "zz": 575432.6544959019,
+    "xx": -44386.72207889865
+   },
+   "mean_elastic_stress_Pa": {
+    "zz": 953020.7541639279,
+    "xx": 317673.5847213092
+   },
+   "mean_strain": {
+    "zz": 3.8438503751278425e-06,
+    "xx": -2.5413886777704785e-07
+   },
+   "S_tau": {
+    "zz": 3.005884766508316e-06,
+    "xx": -9.919502123991478e-07
+   },
+   "mean_strain_surface_only": {
+    "zz": 6.849735141636159e-06,
+    "xx": -1.2460890801761956e-06
+   },
+   "B0_T": 1.0,
+   "form": "dipole",
+   "E_Pa": 200000000000.0,
+   "nu": 0.29
+  },
+  {
+   "mean_total_stress_Pa": {
+    "zz": 1528453.4086598298,
+    "xx": 273286.86264241056
+   },
+   "tau_Pa": {
+    "zz": 45976.67996038671,
+    "xx": -573842.6966144139
+   },
+   "mean_elastic_stress_Pa": {
+    "zz": 1482476.728699443,
+    "xx": 847129.5592568244
+   },
+   "mean_strain": {
+    "zz": 4.955707921652424e-06,
+    "xx": 8.577186787475346e-07
+   },
+   "S_tau": {
+    "zz": 1.8940272199837336e-06,
+    "xx": -2.10380775892373e-06
+   },
+   "mean_strain_surface_only": {
+    "zz": 6.849735141636159e-06,
+    "xx": -1.2460890801761956e-06
+   },
+   "B0_T": 1.0,
+   "form": "minkowski",
+   "E_Pa": 200000000000.0,
+   "nu": 0.29
+  },
+  {
+   "mean_total_stress_Pa": {
+    "zz": 6831496.112481781,
+    "xx": -1849840.0782034735
+   },
+   "tau_Pa": {
+    "zz": 5878475.358317854,
+    "xx": -2167513.662924782
+   },
+   "mean_elastic_stress_Pa": {
+    "zz": 953020.7541639274,
+    "xx": 317673.58472130843
+   },
+   "mean_strain": {
+    "zz": 3.8438503751278425e-06,
+    "xx": -2.541388677770499e-07
+   },
+   "S_tau": {
+    "zz": 3.5678166414071135e-05,
+    "xx": -1.6218462772943863e-05
+   },
+   "mean_strain_surface_only": {
+    "zz": 3.952201678919898e-05,
+    "xx": -1.6472601640720914e-05
+   },
+   "B0_T": 3.0,
+   "form": "dipole",
+   "E_Pa": 200000000000.0,
+   "nu": 0.29
+  },
+  {
+   "mean_total_stress_Pa": {
+    "zz": 6831496.112481781,
+    "xx": -1849840.0782034735
+   },
+   "tau_Pa": {
+    "zz": 2169103.6208062703,
+    "xx": -5876885.400436366
+   },
+   "mean_elastic_stress_Pa": {
+    "zz": 4662392.491675511,
+    "xx": 4027045.3222328927
+   },
+   "mean_strain": {
+    "zz": 1.1633531023902166e-05,
+    "xx": 7.535541780997279e-06
+   },
+   "S_tau": {
+    "zz": 2.7888485765296814e-05,
+    "xx": -2.4008143421718188e-05
+   },
+   "mean_strain_surface_only": {
+    "zz": 3.952201678919898e-05,
+    "xx": -1.6472601640720914e-05
+   },
+   "B0_T": 3.0,
+   "form": "minkowski",
+   "E_Pa": 200000000000.0,
+   "nu": 0.29
+  },
+  {
+   "mean_total_stress_Pa": {
+    "zz": 398417.71509891143,
+    "xx": -397622.15253700287
+   },
+   "tau_Pa": {
+    "zz": 398417.47652557207,
+    "xx": -397622.23206144926
+   },
+   "mean_elastic_stress_Pa": {
+    "zz": 0.23857333936030045,
+    "xx": 0.07952444639522582
+   },
+   "mean_strain": {
+    "zz": 9.622458022553474e-13,
+    "xx": -6.361955736938395e-14
+   },
+   "S_tau": {
+    "zz": 3.145191855606063e-06,
+    "xx": -1.989264264780224e-06
+   },
+   "mean_strain_surface_only": {
+    "zz": 3.1451928178518653e-06,
+    "xx": -1.9892643283997817e-06
+   },
+   "B0_T": 1.0,
+   "form": "dipole",
+   "mu_r": 1.001,
+   "E_Pa": 200000000000.0,
+   "nu": 0.29,
+   "bound_strain": 1.989436788648692e-10
+  }
+ ],
+ "toroid_knee": [
+  {
+   "NI_A": 500.0,
+   "energy_J": 0.5068313851352054,
+   "coenergy_J": 0.5068313851352054,
+   "core_flux_Wb": 0.0020273255405408217,
+   "saturation_radius_m": null,
+   "identity_W_plus_Wc_minus_NI_Phi_J": 0.0
+  },
+  {
+   "NI_A": 1200.0,
+   "energy_J": 2.706846284671226,
+   "coenergy_J": 2.9066462846712255,
+   "core_flux_Wb": 0.004677910474452043,
+   "saturation_radius_m": 0.12,
+   "identity_W_plus_Wc_minus_NI_Phi_J": -8.881784197001252e-16
+  },
+  {
+   "NI_A": 50000.0,
+   "energy_J": 8.19018885135205,
+   "coenergy_J": 251.696438851352,
+   "core_flux_Wb": 0.005197732554054081,
+   "saturation_radius_m": null,
+   "identity_W_plus_Wc_minus_NI_Phi_J": 0.0
+  }
+ ]
+}

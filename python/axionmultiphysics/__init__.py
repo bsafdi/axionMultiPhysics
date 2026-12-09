@@ -45,6 +45,7 @@ __all__ = [
     "optimize",
     "global_optimize",
     "physics",
+    "plugin_include_dir",
     "requirement",
     "schema",
     "set_threads",
@@ -88,6 +89,19 @@ def import_comsol(path, out=None, **kw):
     from .comsol_import import import_comsol as _imp
 
     return _imp(path, out, **kw)
+
+
+def plugin_include_dir() -> str:
+    """The directory to compile a magnetic-law plug-in against: it holds ``axionmultiphysics/magnetic_law_plugin.h``,
+    the C interface of plug-in laws (``cc -I"$(python -c 'import axionmultiphysics as a; print(a.plugin_include_dir())')"
+    ...``; docs/guides/plugin_laws.md). The installed package carries the header; a source checkout uses
+    ``cpp/include``."""
+    here = _os.path.dirname(_os.path.abspath(__file__))
+    for d in (_os.path.join(here, "include"),
+              _os.path.join(_os.path.dirname(_os.path.dirname(here)), "cpp", "include")):
+        if _os.path.isfile(_os.path.join(d, "axionmultiphysics", "magnetic_law_plugin.h")):
+            return d
+    raise FileNotFoundError("the header axionmultiphysics/magnetic_law_plugin.h is not installed with this package")
 
 
 def set_threads(n: int) -> None:

@@ -2,11 +2,19 @@
 #include "axionmultiphysics/model_schema.hpp"
 #include "axionmultiphysics/pml.hpp"
 #include "axionmultiphysics/spec_model.hpp"
+#include "error_json.hpp"
 #include "model_errors.hpp"
+#include "axionmultiphysics/materials.hpp"
+#include "axionmultiphysics/units.hpp"
 #include "spec_internal.hpp"
+#include "bh_laws.hpp"
+#include "background_terms.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <limits>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <set>
 
@@ -486,19 +494,924 @@ void parse_thermal_material(const Node& n, ThermalProps& t) {
 }
 // ---- end mechanics / thermal material blocks ----
 
+// ---- the object form of a material's B-H law ("bh": {"law": "table", ...}) ----
+namespace {
+
+// Pool-adjacent-violators (equal weights, least squares): the nearest non-decreasing sequence.
+std::vector<double> isotonic_fit(const std::vector<double>& y) {
+  std::vector<std::pair<double, double>> blocks;  // sum, count
+  for (double v : y) {
+    blocks.push_back({v, 1.0});
+    while (blocks.size() > 1 &&
+           blocks[blocks.size() - 2].first / blocks[blocks.size() - 2].second > blocks.back().first / blocks.back().second) {
+      const auto top = blocks.back();
+      blocks.pop_back();
+      blocks.back().first += top.first;
+      blocks.back().second += top.second;
+    }
+  }
+  std::vector<double> out;
+  for (const auto& b : blocks)
+    for (int k = 0; k < static_cast<int>(b.second); ++k) out.push_back(b.first / b.second);
+  return out;
+}
+
+}  // namespace
+
+// ---- the analytic, expression, temperature and effective kinds of the object form ----
+namespace {
+
+namespace Cc = axmp::model::codes;
+namespace Ee = axmp::model::msg;
+
+Error lawerr(const std::string& what, const std::string& where, const std::string& hint, const char* code, const json& details = nullptr) {
+  return Ee::coded(what, where, hint, code, details);
+}
+
+bool is_name(const std::string& s) {
+  if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_')) return false;
+  for (char ch : s)
+    if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_')) return false;
+  return true;
+}
+
+bool is_family(const std::string& k) {
+  return k == "langevin" || k == "brillouin" || k == "tanh" || k == "froehlich_kennelly" || k == "arctan";
+}
+
+// at_T_K on a single law (one-member family): it needs the T_K of the data and must equal it; a member of a temperature
+// family has none.
+void check_at_T_K(const Node& b, bool member) {
+  if (!b.has("at_T_K")) return;
+  if (member)
+    throw lawerr("a member of a temperature family has no at_T_K: the family's own at_T_K selects the temperature", b.path + "/at_T_K",
+                 "Remove it from the member.", Cc::law_not_applicable);
+  if (!b.has("T_K"))
+    throw lawerr("at_T_K needs the T_K of the data", b.path + "/at_T_K", "Give the temperature T_K at which the data were measured.",
+                 Cc::law_not_applicable);
+  const double at = b.at("at_T_K").num(), tk = b.at("T_K").num();
+  if (!(at > 0.0)) throw Error("at_T_K must be > 0", b.path + "/at_T_K");
+  if (at != tk)
+    throw lawerr("the operating temperature " + Ee::jnum(at) + " K is outside the temperatures of the law's curves (" + Ee::jnum(tk) +
+                     " to " + Ee::jnum(tk) + " K): the law is not extrapolated in temperature",
+                 b.path + "/at_T_K", "Add a curve at or beyond " + Ee::jnum(at) + " K.", Cc::law_temperature_out_of_range,
+                 {{"at_T_K", at}, {"T_K_min", tk}, {"T_K_max", tk}, {"members_T_K", json::array({tk})}});
+}
+
+// role: 0 the material's law, 1 a member of a temperature family, 2 the base law of an effective curve
+void parse_law_node(const Node& b, spec::BHCurve& c, std::vector<Error>& warns, int role);
+
+void parse_analytic(const Node& b, spec::BHCurve& c, std::vector<Error>& warns, int role, const std::string& kind) {
+  const std::string P = b.path;
+  auto pinv = [&](const std::string& key, double v, const std::string& valid) {
+    return lawerr("the parameter " + key + " = " + Ee::jnum(v) + " of the " + kind + " law is outside its domain (" + valid + ")", P + "/" + key,
+                  "Check the value and its unit; the domain of " + key + " is " + valid + ".", Cc::law_parameter_invalid,
+                  {{"parameter", key}, {"value", v}, {"valid", valid}});
+  };
+  const bool family = is_family(kind);
+  std::vector<const char*> keys = {"law", "curve", "T_K", "at_T_K", "source"};
+  auto add = [&](std::initializer_list<const char*> l) { for (const char* k : l) keys.push_back(k); };
+  if (role == 0) add({"small_signal"});  // the material's own law
+  if (family) {
+    add({"Ms_A_m", "Js_T", "a_A_m", "mu_r_initial"});
+    if (kind == "brillouin") add({"J"});
+  } else if (kind == "brauer") add({"k1_m_H", "k2_1_T2", "k3_m_H"});
+  else if (kind == "marrocco") add({"alpha", "tau", "c", "epsilon"});
+  else if (kind == "smooth_knee") add({"mu_r", "B_sat_T", "knee_width_T"});
+  else if (kind == "knee") add({"mu_r", "B_sat_T", "allow_c0"});
+  else if (kind == "expression") add({"of", "gives", "expr", "range", "parameters", "out_of_range"});
+  {
+    if (!b.j.is_object()) throw Error("expected an object", b.path);
+    std::string list;
+    for (auto it = b.j.begin(); it != b.j.end(); ++it)
+      if (std::find_if(keys.begin(), keys.end(), [&](const char* k) { return it.key() == k; }) == keys.end()) {
+        for (const char* a : keys) list += (list.empty() ? "" : ", ") + std::string(a);
+        throw Error("unknown field '" + it.key() + "'", b.path, "Allowed fields here: " + list + ".");
+      }
+  }
+  check_at_T_K(b, role == 1);
+  json doc = {{"law", kind}};
+  const std::string curve = b.str("curve", "unknown");
+  if (curve != "anhysteretic" && curve != "initial" && curve != "normal" && curve != "unknown")
+    throw Ee::law_unknown_option("curve", curve, P + "/curve", "Use \"anhysteretic\", \"initial\", \"normal\" or \"unknown\".");
+  doc["curve"] = curve;
+  doc["source"] = b.str("source", "");
+  if (b.has("T_K")) {
+    const double T = b.at("T_K").num();
+    if (!(T > 0.0)) throw Error("T_K must be > 0", P + "/T_K");
+    doc["T_K"] = T;
+    c.T_K = T;
+  }
+  if (b.has("at_T_K")) doc["at_T_K"] = b.at("at_T_K").num();
+  auto pos = [&](const char* k) {
+    const double v = b.req_num(k);
+    if (!(v > 0)) throw pinv(k, v, "> 0");
+    doc[k] = v;
+    return v;
+  };
+  if (family) {
+    const bool hasMs = b.has("Ms_A_m"), hasJs = b.has("Js_T");
+    if (hasMs == hasJs)
+      throw lawerr(std::string("give exactly one of Ms_A_m (the saturation magnetization, A/m) and Js_T (the saturation polarization mu0 Ms, T); ") +
+                       (hasMs ? "both are given" : "neither is given"),
+                   P, "", Cc::law_parameter_invalid, {{"exactly_one_of", json::array({"Ms_A_m", "Js_T"})}});
+    pos(hasMs ? "Ms_A_m" : "Js_T");
+    const bool hasa = b.has("a_A_m"), hasmu = b.has("mu_r_initial");
+    if (hasa == hasmu)
+      throw lawerr(std::string("give exactly one of a_A_m (the field scale, A/m) and mu_r_initial (the initial relative permeability); ") +
+                       (hasa ? "both are given" : "neither is given"),
+                   P, "", Cc::law_parameter_invalid, {{"exactly_one_of", json::array({"a_A_m", "mu_r_initial"})}});
+    if (hasa) pos("a_A_m");
+    else {
+      const double v = b.at("mu_r_initial").num();
+      if (!(v > 1)) throw pinv("mu_r_initial", v, "> 1");
+      doc["mu_r_initial"] = v;
+    }
+    if (kind == "brillouin") pos("J");
+  } else if (kind == "brauer") {
+    const double k1 = pos("k1_m_H");
+    pos("k2_1_T2");
+    const double k3 = b.req_num("k3_m_H");
+    if (!(k3 >= 0)) throw pinv("k3_m_H", k3, ">= 0");
+    doc["k3_m_H"] = k3;
+    if (k1 + k3 >= 1.0 / units::mu0)
+      throw lawerr("the brauer law is less permeable than vacuum at B = 0 (k1 + k3 >= 1/mu0)", P,
+                   "The initial reluctivity k1 + k3 must be below 1/mu0 = " + Ee::jnum(1.0 / units::mu0) + " m/H; check the units of k1 and k3 (m/H).",
+                   Cc::law_below_vacuum, {{"initial_dHdB", k1 + k3}, {"nu_vac", 1.0 / units::mu0}});
+  } else if (kind == "marrocco") {
+    const double al = pos("alpha");
+    pos("tau");
+    const double e = b.req_num("epsilon");
+    if (!(e > 0 && e < 1)) throw pinv("epsilon", e, "(0, 1)");
+    doc["epsilon"] = e;
+    const double cc = b.req_num("c");
+    doc["c"] = cc;
+    if (!(cc > 1 || (cc == 1 && al > 0.5)))
+      throw pinv("c", cc,
+                 "c > 1, or c = 1 with alpha > 1/2 (with c < 1 the slope returns below the vacuum slope at high field: write the fit "
+                 "as an expression law with a range)");
+  } else if (kind == "smooth_knee") {
+    const double mur = b.req_num("mu_r");
+    if (!(mur > 1)) throw pinv("mu_r", mur, "> 1");
+    doc["mu_r"] = mur;
+    const double Bs = pos("B_sat_T");
+    if (b.has("knee_width_T")) {
+      const double d = b.at("knee_width_T").num();
+      if (!(d > 0 && d < Bs)) throw pinv("knee_width_T", d, "(0, B_sat_T)");
+      doc["knee_width_T"] = d;
+    }
+  } else if (kind == "knee") {
+    const double mur = b.req_num("mu_r");
+    if (!(mur >= 1)) throw pinv("mu_r", mur, ">= 1");
+    doc["mu_r"] = mur;
+    const double Bs = pos("B_sat_T");
+    const bool given = b.has("allow_c0"), ok = b.boolean("allow_c0", false);
+    doc["allow_c0"] = ok;
+    const Error e = lawerr("the knee law's differential permeability jumps at B_sat = " + Ee::jnum(Bs) +
+                               " T (a C0 law): Newton's method loses its quadratic convergence there and can cycle without damping",
+                           ok || !given ? P : P + "/allow_c0",
+                           "Use \"smooth_knee\" (C1), or give \"allow_c0\": true to accept the jump.", Cc::law_not_smooth,
+                           {{"law", "knee"}, {"jump_at_B_T", Bs}, {"dHdB_below", 1.0 / (units::mu0 * mur)}, {"dHdB_above", 1.0 / units::mu0}});
+    if (!ok) throw e;
+    warns.push_back(e);
+  } else if (kind == "expression") {
+    if (!b.has("of")) throw Error("missing required field 'of'", P);
+    const Node of = b.at("of");
+    if (!of.j.is_array() || of.j.empty()) throw Error("'of' must be a list with the field the law reads", of.path, "Example: [\"B_mag\"].");
+    for (size_t i = 0; i < of.j.size(); ++i) {
+      const std::string f = of.at(i).str();
+      const bool published = f == "T" || f == "p" || f == "B_mag" || f == "H_mag" ||
+                             (f.size() > 2 && f.compare(0, 2, "c_") == 0 && is_name(f.substr(2)));
+      if (!published) throw Ee::law_unknown_field(f, of.at(i).path);
+    }
+    if (of.j.size() != 1 || (of.j[0] != "B_mag" && of.j[0] != "H_mag"))
+      throw lawerr("a magnetic expression law reads B_mag or H_mag, one field", of.path,
+                   "Give \"of\": [\"B_mag\"] (H or nu as a function of B) or [\"H_mag\"] (B or M as a function of H).", Cc::law_not_applicable);
+    const std::string field = of.j[0].get<std::string>();
+    doc["of"] = json::array({field});
+    if (!b.has("gives")) throw Error("missing required field 'gives'", P);
+    const std::string gives = b.at("gives").str();
+    const std::vector<std::string> valid = field == "B_mag" ? std::vector<std::string>{"H_A_m", "nu_m_H"} : std::vector<std::string>{"B_T", "M_A_m"};
+    if (std::find(valid.begin(), valid.end(), gives) == valid.end())
+      throw lawerr("unknown gives '" + gives + "'", P + "/gives", "Of " + field + " the law gives " + valid[0] + " or " + valid[1] + ".",
+                   Cc::law_unknown_option, {{"option", "gives"}, {"value", gives}, {"valid", valid}});
+    doc["gives"] = gives;
+    if (!b.has("expr")) throw Error("missing required field 'expr'", P);
+    const std::string ex = b.at("expr").str();
+    doc["expr"] = ex;
+    if (!b.has("range") || !b.at("range").has(field)) throw Ee::range_missing("bh", field, P + "/range");
+    const Node rg = b.at("range");
+    for (auto it = rg.j.begin(); it != rg.j.end(); ++it)
+      if (it.key() != field)
+        throw Error("the range of this law lists '" + it.key() + "', which its 'of' does not", P + "/range/" + it.key(),
+                    "Remove the entry, or add '" + it.key() + "' to 'of'.");
+    const Node rf = rg.at(field);
+    if (!rf.j.is_array() || rf.j.size() != 2) throw Error("expected a range [0, max]", rf.path);
+    const double r0 = rf.at(size_t(0)).num(), r1 = rf.at(size_t(1)).num();
+    if (!(r0 == 0.0 && r1 > 0.0 && std::isfinite(r1)))
+      throw lawerr("the range of a magnetic expression law must be [0, x] with x > 0", rf.path, "The law is odd in its argument: give [0, x].",
+                   Cc::law_parameter_invalid, {{"parameter", "range"}, {"value", json::array({r0, r1})}, {"valid", "[0, x] with x > 0"}});
+    doc["range"] = {{field, json::array({0.0, r1})}};
+    const std::string oor = b.str("out_of_range", "saturation");
+    if (oor == "clamp")
+      throw Ee::law_unknown_option("out_of_range", "clamp", P + "/out_of_range",
+                                   "Constant H beyond the range makes the tangent dH/dB zero, so the Newton matrix is singular wherever the field "
+                                   "exceeds it; use \"saturation\" or \"error\".");
+    if (oor == "approach_to_saturation")
+      throw Ee::law_unknown_option("out_of_range", oor, P + "/out_of_range",
+                                   "\"approach_to_saturation\" is for tables only: its tail is fitted to the last rows; use \"saturation\" or \"error\".");
+    if (oor != "saturation" && oor != "error")
+      throw Ee::law_unknown_option("out_of_range", oor, P + "/out_of_range", "Use \"saturation\" or \"error\".");
+    doc["out_of_range"] = oor;
+    if (ex.size() > 4096)
+      throw lawerr("the expression is " + std::to_string(ex.size()) + " characters long; the limit is 4096", P + "/expr",
+                   "Shorten the expression, or move constants into 'parameters'.", Cc::law_expression_invalid,
+                   {{"length", ex.size()}, {"limit", 4096}});
+    c.params = *b.params;
+    json locals = json::object();
+    if (b.has("parameters")) {
+      const Node pn = b.at("parameters");
+      if (!pn.j.is_object()) throw Error("expected an object of name: number", pn.path);
+      for (auto it = pn.j.begin(); it != pn.j.end(); ++it) {
+        if (!is_name(it.key())) throw Error("'" + it.key() + "' is not a parameter name", pn.path + "/" + it.key(), "Use letters, digits and underscores.");
+        const double v = pn.at(it.key()).num();
+        c.params[it.key()] = v;
+        locals[it.key()] = v;
+      }
+    }
+    doc["parameters"] = locals;
+    c.out_of_range = oor;
+  }
+  c.kind = kind;
+  c.doc = doc;
+  c.where = P;
+  c.object = true;
+  c.model = "object_table";
+  c.curve = curve;
+  c.source = doc["source"];
+}
+
+void parse_composite(const Node& b, spec::BHCurve& c, std::vector<Error>& warns, int role, const std::string& kind) {
+  const std::string P = b.path;
+  json doc = {{"law", kind}};
+  doc["source"] = b.str("source", "");
+  if (kind == "temperature") {
+    if (role == 0) b.only({"law", "at_T_K", "curves", "interpolation", "source", "small_signal"});
+    else b.only({"law", "at_T_K", "curves", "interpolation", "source"});
+    const double T = b.req_num("at_T_K");
+    if (!(T > 0)) throw Error("at_T_K must be > 0", P + "/at_T_K");
+    const std::string ip = b.str("interpolation", "linear_in_T");
+    if (ip != "linear_in_T") throw Ee::law_unknown_option("interpolation", ip, P + "/interpolation", "Use \"linear_in_T\" (the only value).");
+    if (!b.has("curves")) throw Error("missing required field 'curves'", P);
+    const Node cv = b.at("curves");
+    if (!cv.j.is_array() || cv.j.empty()) throw Error("'curves' must be a non-empty list of laws, each with its T_K", cv.path);
+    std::vector<double> Ts;
+    for (size_t k = 0; k < cv.j.size(); ++k) {
+      const Node mk = cv.at(k);
+      if (!mk.j.is_object()) throw Error("expected an object", mk.path);
+      if (mk.has("law")) {
+        const std::string mkind = mk.at("law").str();
+        if (mkind == "temperature" || mkind == "effective")
+          throw lawerr("a member of a temperature family is a single law: a '" + mkind + "' law is not allowed here", mk.path + "/law",
+                       "Use any other kind of law.", Cc::law_not_applicable);
+      }
+      if (!mk.has("T_K")) throw Error("missing required field 'T_K'", mk.path);
+      spec::BHCurve sub;
+      parse_law_node(mk, sub, warns, 1);
+      const double tk = mk.at("T_K").num();
+      if (!Ts.empty() && !(tk > Ts.back()))
+        throw lawerr("the T_K of a member (" + Ee::jnum(tk) + " K) is not above the previous member's (" + Ee::jnum(Ts.back()) + " K)",
+                     mk.path + "/T_K", "List the curves by increasing temperature.", Cc::law_parameter_invalid,
+                     {{"parameter", "T_K"}, {"value", tk}, {"valid", "greater than the previous member's T_K"}});
+      Ts.push_back(tk);
+      sub.T_K = tk;
+      c.members.push_back(std::move(sub));
+    }
+    if (T < Ts.front() || T > Ts.back())
+      throw lawerr("the operating temperature " + Ee::jnum(T) + " K is outside the temperatures of the law's curves (" + Ee::jnum(Ts.front()) +
+                       " to " + Ee::jnum(Ts.back()) + " K): the law is not extrapolated in temperature",
+                   P + "/at_T_K", "Add a curve at or beyond " + Ee::jnum(T) + " K.", Cc::law_temperature_out_of_range,
+                   {{"at_T_K", T}, {"T_K_min", Ts.front()}, {"T_K_max", Ts.back()}, {"members_T_K", Ts}});
+    doc["at_T_K"] = T;
+    doc["interpolation"] = ip;
+  } else {  // effective
+    b.only({"law", "of_law", "method", "sinusoidal", "range", "out_of_range", "source", "small_signal"});
+    if (!b.has("of_law")) throw Error("missing required field 'of_law'", P);
+    const Node ol = b.at("of_law");
+    if (!ol.j.is_object()) throw Error("expected an object", ol.path);
+    if (ol.has("law") && ol.at("law").str() == "effective")
+      throw lawerr("the base of an effective curve is a single law or a temperature family: an 'effective' law is not allowed here",
+                   ol.path + "/law", "Use any other kind of law.", Cc::law_not_applicable);
+    if (!b.has("method")) throw Error("missing required field 'method'", P);
+    const std::string me = b.at("method").str();
+    if (me != "simple_energy" && me != "average_energy" && me != "first_harmonic")
+      throw Ee::law_unknown_option("method", me, P + "/method", "Use \"simple_energy\", \"average_energy\" or \"first_harmonic\".");
+    if (!b.has("sinusoidal")) throw Error("missing required field 'sinusoidal'", P);
+    const std::string si = b.at("sinusoidal").str();
+    if (si != "H" && si != "B") throw Ee::law_unknown_option("sinusoidal", si, P + "/sinusoidal", "Use \"H\" or \"B\".");
+    const std::string oor = b.str("out_of_range", "saturation");
+    if (oor != "saturation" && oor != "error") throw Ee::law_unknown_option("out_of_range", oor, P + "/out_of_range", "Use \"saturation\" or \"error\".");
+    spec::BHCurve sub;
+    parse_law_node(ol, sub, warns, 2);
+    if (b.has("range")) {
+      const Node rg = b.at("range");
+      if (!rg.j.is_object() || !rg.has("B_mag"))
+        throw Ee::range_missing("bh", "B_mag", P + "/range");
+      for (auto it = rg.j.begin(); it != rg.j.end(); ++it)
+        if (it.key() != "B_mag")
+          throw Error("the range of this law lists '" + it.key() + "', which it does not read", P + "/range/" + it.key(), "An effective curve reads B_mag.");
+      const Node rf = rg.at("B_mag");
+      if (!rf.j.is_array() || rf.j.size() != 2) throw Error("expected a range [0, max]", rf.path);
+      const double r0 = rf.at(size_t(0)).num(), r1 = rf.at(size_t(1)).num();
+      if (!(r0 == 0.0 && r1 > 0.0 && std::isfinite(r1)))
+        throw lawerr("the range of an effective curve must be [0, b] with b > 0", rf.path, "", Cc::law_parameter_invalid,
+                     {{"parameter", "range"}, {"value", json::array({r0, r1})}, {"valid", "[0, b] with b > 0"}});
+      doc["range"] = {{"B_mag", json::array({0.0, r1})}};
+    } else if (!std::isfinite((sub.law ? sub.law->range().B_max_T : sub.data_end_T))) {
+      throw Ee::range_missing("bh", "B_mag", P + "/range");
+    }
+    doc["method"] = me;
+    doc["sinusoidal"] = si;
+    doc["out_of_range"] = oor;
+    c.out_of_range = oor;
+    c.members.push_back(std::move(sub));
+  }
+  c.kind = kind;
+  c.doc = doc;
+  c.where = P;
+  c.object = true;
+  c.model = "object_table";
+  c.source = doc["source"];
+}
+
+void parse_law_node(const Node& b, spec::BHCurve& c, std::vector<Error>& warns, int role) {
+  if (!b.has("law")) throw Error("missing required field 'law'", b.path);
+  const std::string kind = b.at("law").str();
+  const std::vector<std::string> kinds = magnetic_law_kinds();
+  if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end()) throw Ee::magnetic_unknown_kind(kind, b.path + "/law", kinds);
+  if (role != 0 && kind == "plugin")
+    throw lawerr("a plug-in law is a material's whole law: it cannot be a member of a temperature family or the base of an "
+                 "effective curve",
+                 b.path + "/law", "Give the family or the curve to the plug-in itself, or use another kind of law here.",
+                 Cc::law_not_applicable);
+  if (role == 1 && (kind == "temperature" || kind == "effective"))
+    throw lawerr("a member of a temperature family is a single law: a '" + kind + "' law is not allowed here", b.path + "/law",
+                 "Use any other kind of law.", Cc::law_not_applicable);
+  if (role == 2 && kind == "effective")
+    throw lawerr("the base of an effective curve is a single law or a temperature family: an 'effective' law is not allowed here",
+                 b.path + "/law", "Use any other kind of law.", Cc::law_not_applicable);
+  if (kind == "table") {
+    check_at_T_K(b, role == 1);
+    const json empty = json::object();
+    const Node parent{empty, b.path, b.params};
+    Material scratch;
+    parse_magnetic_law(parent, scratch, &b);
+    c = scratch.bh;
+    c.where = b.path;
+    for (const Error& w : scratch.bh.warnings) warns.push_back(w);
+    c.warnings.clear();
+    return;
+  }
+  if (kind == "temperature" || kind == "effective") parse_composite(b, c, warns, role, kind);
+  else parse_analytic(b, c, warns, role, kind);
+  std::vector<Error> own;
+  c.law = bhlaws::build(c, own);
+  for (const Error& w : own) warns.push_back(w);
+  const json det = c.law->report().details;
+  if (det.contains("out_of_range") && det.at("out_of_range").is_string()) c.out_of_range = det.at("out_of_range").get<std::string>();
+  // a plausibility limit of the initial permeability or the saturation polarization (not for an effective curve, whose
+  // polarization is the energy methods' definition; its base law is checked)
+  const double mu_r_i = 1.0 / (units::mu0 * c.law->nu0());
+  const double Jsat = det.at("J_saturation_T").get<double>();
+  if (kind != "effective" && (mu_r_i > 2e6 || Jsat > 4.0)) {
+    json ex = json::array();
+    if (mu_r_i > 2e6) ex.push_back("mu_r_initial");
+    if (Jsat > 4.0) ex.push_back("J_saturation_T");
+    warns.push_back(Ee::magnetic_units_suspect({{"mu_r_initial", mu_r_i}, {"J_saturation_T", Jsat}, {"exceeded", ex},
+                                                {"limits", {{"mu_r_initial", 2e6}, {"J_max_T", 4.0}}}},
+                                               b.path, "law"));
+  }
+}
+
+}  // namespace
+
+namespace {
+
+// "bh": {"law": "plugin", "library": ..., "parameters": {...}, "sha256": ..., "source": ...}. Records and loads nothing: the
+// library is loaded and checked by a solve with plug-ins enabled (decided there, as is the material's mu_r).
+void parse_plugin_law(const Node& n, Material& m, const Node& b) {
+  namespace E = axmp::model::msg;
+  for (const char* k : {"B", "H", "B_sat"})
+    if (n.has(k))
+      throw E::magnetic_not_applicable(std::string("'") + k + "' belongs to the string forms of 'bh'; an object 'bh' holds its own data",
+                                       n.path + "/" + k, "Remove it: the plug-in defines the material's law.");
+  b.only({"law", "library", "parameters", "sha256", "curve", "source", "small_signal"});
+  if (!b.has("library")) throw Error("missing required field 'library'", b.path, "Give the path of the plug-in's shared library.");
+  const Node lib = b.at("library");
+  if (!lib.j.is_string()) throw Error("'library' must be a string: the path of the plug-in's shared library", lib.path);
+  const std::string library = lib.j.get<std::string>();
+  if (library.empty()) throw Error("'library' is empty: give the path of the plug-in's shared library", lib.path);
+  json params = json::object();
+  if (b.has("parameters")) {
+    const Node P = b.at("parameters");
+    if (!P.j.is_object())
+      throw Error("'parameters' must be an object: the plug-in law's parameters, passed to it as given", P.path);
+    params = P.j;
+  }
+  json doc = {{"law", "plugin"}, {"library", library}, {"parameters", params}};
+  json summary = doc;
+  if (b.has("sha256")) {
+    const Node S = b.at("sha256");
+    std::string sha = S.j.is_string() ? S.j.get<std::string>() : std::string();
+    bool ok = sha.size() == 64;
+    for (char& c : sha) {
+      ok = ok && std::isxdigit(static_cast<unsigned char>(c));
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (!ok)
+      throw Error("'sha256' must be the library's SHA-256: 64 hexadecimal digits", S.path,
+                  "Give the digest of the library file (sha256sum), or remove the key.");
+    doc["sha256"] = sha;
+    summary["sha256"] = sha;
+  }
+  // what the data are (the same key and meaning as for every object law; the small-signal model reads it)
+  const std::string curve = b.str("curve", "unknown");
+  if (curve != "anhysteretic" && curve != "initial" && curve != "normal" && curve != "unknown")
+    throw axmp::model::msg::law_unknown_option("curve", curve, b.path + "/curve",
+                                               "Use \"anhysteretic\", \"initial\", \"normal\" or \"unknown\".");
+  doc["curve"] = curve;
+  summary["curve"] = curve;
+  std::string source;
+  if (b.has("source")) {
+    source = b.at("source").str();
+    doc["source"] = source;
+    summary["source"] = source;
+  }
+  summary["status"] = "deferred";
+  m.bh = BHCurve{};
+  m.bh.curve = curve;
+  m.bh.kind = "plugin";
+  m.bh.model = "plugin";
+  m.bh.object = true;
+  m.bh.doc = doc;
+  m.bh.where = b.path;
+  m.bh.source = source;
+  m.bh.summary = summary;
+  m.bh.data_end_T = std::numeric_limits<double>::infinity();
+  m.bh.plugin_mu_r = n.has("mu_r") ? n.at("mu_r").num() : std::numeric_limits<double>::quiet_NaN();
+}
+
+}  // namespace
+
+void parse_magnetic_law(const Node& n, Material& m, const Node* bnode) {
+  namespace C = axmp::model::codes;
+  namespace E = axmp::model::msg;
+  const Node b = bnode ? *bnode : n.at("bh");
+  if (!bnode && b.has("law") && b.j.at("law").is_string() && b.j.at("law").get<std::string>() == "plugin") {
+    parse_plugin_law(n, m, b);
+    return;
+  }
+  const std::vector<std::string> kinds = magnetic_law_kinds();
+  // the analytic, expression, temperature and effective kinds are read by their own parser
+  if (b.has("law") && b.j.at("law").is_string()) {
+    const std::string k0 = b.j.at("law").get<std::string>();
+    if (k0 != "table" && std::find(kinds.begin(), kinds.end(), k0) != kinds.end()) {
+      if (!bnode)
+        for (const char* k : {"B", "H", "B_sat"})
+          if (n.has(k))
+            throw E::magnetic_not_applicable(std::string("'") + k + "' belongs to the string forms of 'bh'; an object 'bh' holds its own data",
+                                             n.path + "/" + k, "Remove it: the law's data are in the object.");
+      std::vector<Error> warns;
+      parse_law_node(b, m.bh, warns, 0);
+      const bhlaws::ObjectLaw* unused = nullptr;
+      (void)unused;
+      const BHLaw& law = *m.bh.law;
+      const double mu_r_initial = 1.0 / (units::mu0 * law.nu0());
+      if (n.has("mu_r")) {
+        const double given = n.at("mu_r").num();
+        const double rel = std::fabs(given / mu_r_initial - 1.0);
+        if (rel > 0.1) throw E::magnetic_initial_slope_mismatch(given, mu_r_initial, rel, n.path + "/mu_r");
+      }
+      m.mu_r = mu_r_initial;
+      m.bh.data_end_T = law.range().B_max_T;
+      const json det = law.report().details;
+      m.bh.summary = json{{"law", k0}};
+      for (auto it = det.begin(); it != det.end(); ++it) m.bh.summary[it.key()] = it.value();
+      m.bh.warnings = warns;
+      return;
+    }
+  }
+  if (bnode) b.only({"law", "H_A_m", "B_T", "M_A_m", "J_T", "resolution", "repair", "curve", "interpolation", "out_of_range",
+                     "Ms_A_m", "T_K", "at_T_K", "source"});
+  else b.only({"law", "H_A_m", "B_T", "M_A_m", "J_T", "resolution", "repair", "curve", "interpolation", "out_of_range",
+               "Ms_A_m", "T_K", "at_T_K", "source", "small_signal"});
+  if (!b.has("law")) throw Error("missing required field 'law'", b.path);
+  const std::string kind = b.at("law").str();
+  if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end())
+    throw E::magnetic_unknown_kind(kind, b.path + "/law", kinds);
+  // the keys of the string forms have no meaning beside an object
+  if (!bnode)
+    for (const char* k : {"B", "H", "B_sat"})
+      if (n.has(k))
+        throw E::magnetic_not_applicable(std::string("'") + k + "' belongs to the string forms of 'bh'; an object 'bh' holds its own data",
+                                         n.path + "/" + k, "Remove it: the table's rows are in the object (H_A_m and B_T, M_A_m or J_T).");
+  if (!bnode) check_at_T_K(b, false);
+  if (!b.has("H_A_m")) throw Error("missing required field 'H_A_m'", b.path);
+  std::vector<std::string> cols;
+  for (const char* k : {"B_T", "M_A_m", "J_T"})
+    if (b.has(k)) cols.push_back(k);
+  if (cols.size() != 1)
+    throw E::magnetic_table_invalid(cols.empty() ? "a B-H table needs a second column: B_T, M_A_m or J_T, none is given"
+                                                 : "a B-H table has exactly one second column; this one has " + cols[0] + " and " + cols[1],
+                                    b.path, "Give exactly one of B_T (flux density, T), M_A_m (magnetization, A/m) and J_T (polarization mu0 M, T).");
+  const std::string col = cols[0];
+  auto numbers = [&](const std::string& key) {
+    const Node a = b.at(key);
+    if (!a.j.is_array()) throw Error("'" + key + "' must be a list of numbers", a.path);
+    std::vector<double> v;
+    for (size_t i = 0; i < a.j.size(); ++i) {
+      v.push_back(a.at(i).num());
+      if (!std::isfinite(v.back())) throw E::magnetic_table_invalid("not a finite number", a.at(i).path);
+    }
+    return v;
+  };
+  std::vector<double> H = numbers("H_A_m"), V = numbers(col);
+  if (H.size() != V.size())
+    throw E::magnetic_table_invalid("the table has " + std::to_string(H.size()) + " values of H_A_m and " + std::to_string(V.size()) +
+                                        " of " + col,
+                                    b.path + "/" + col, "The columns of a table have one value per row.");
+  // the options
+  const std::string interpolation = b.str("interpolation", "monotone_cubic");
+  if (interpolation == "linear")
+    throw E::law_unknown_option("interpolation", "linear", b.path + "/interpolation",
+                                "A piecewise-linear table has a differential permeability that jumps at every row, which breaks "
+                                "Newton's quadratic convergence; use \"monotone_cubic\" (the only value).");
+  if (interpolation != "monotone_cubic")
+    throw E::law_unknown_option("interpolation", interpolation, b.path + "/interpolation", "Use \"monotone_cubic\".");
+  const std::string out_of_range = b.str("out_of_range", "saturation");
+  if (out_of_range == "clamp")
+    throw E::law_unknown_option("out_of_range", "clamp", b.path + "/out_of_range",
+                                "Constant H beyond the data makes the tangent dH/dB zero, so the Newton matrix is singular wherever the "
+                                "field exceeds the table; use \"saturation\", \"approach_to_saturation\" or \"error\".");
+  if (out_of_range != "saturation" && out_of_range != "approach_to_saturation" && out_of_range != "error")
+    throw E::law_unknown_option("out_of_range", out_of_range, b.path + "/out_of_range",
+                                "Use \"saturation\", \"approach_to_saturation\" or \"error\".");
+  const std::string repair = b.str("repair", "");
+  if (b.has("repair") && repair != "monotone_fit")
+    throw E::law_unknown_option("repair", repair, b.path + "/repair", "Use \"monotone_fit\".");
+  const std::string curve = b.str("curve", "unknown");
+  if (curve != "anhysteretic" && curve != "initial" && curve != "normal" && curve != "unknown")
+    throw E::law_unknown_option("curve", curve, b.path + "/curve", "Use \"anhysteretic\", \"initial\", \"normal\" or \"unknown\".");
+  double Ms = 0.0;
+  if (b.has("Ms_A_m")) {
+    if (out_of_range != "approach_to_saturation")
+      throw E::magnetic_not_applicable("Ms_A_m is the saturation magnetization of out_of_range \"approach_to_saturation\"",
+                                       b.path + "/Ms_A_m", "Give out_of_range \"approach_to_saturation\", or remove Ms_A_m.");
+    Ms = b.at("Ms_A_m").num();
+    if (!(Ms > 0.0)) throw E::magnetic_table_invalid("Ms_A_m must be > 0 (A/m)", b.path + "/Ms_A_m");
+  }
+  double T_K = 0.0;
+  if (b.has("T_K")) {
+    T_K = b.at("T_K").num();
+    if (!(T_K > 0.0)) throw Error("T_K must be > 0", b.path + "/T_K");
+  }
+  // the resolution of each column: the absolute size below which a difference is noise
+  double resH = 0.0, resV = 0.0;
+  for (double h : H) resH = std::max(resH, std::fabs(h));
+  for (double v : V) resV = std::max(resV, std::fabs(v));
+  resH *= 1e-3;
+  resV *= 1e-3;
+  if (b.has("resolution")) {
+    const Node r = b.at("resolution");
+    if (!r.j.is_object()) throw Error("expected an object", r.path);
+    for (auto it = r.j.begin(); it != r.j.end(); ++it) {
+      if (it.key() != "H_A_m" && it.key() != col)
+        throw E::magnetic_table_invalid("'resolution' names '" + it.key() + "', which is not a column of this table", r.path + "/" + it.key(),
+                                        "The columns of this table are H_A_m and " + col + ".");
+      const double x = r.at(it.key()).num();
+      if (!(x >= 0.0)) throw E::magnetic_table_invalid("a resolution must be >= 0", r.path + "/" + it.key());
+      (it.key() == "H_A_m" ? resH : resV) = x;
+    }
+  }
+  // the rows: the first quadrant, at least two rows above H = 0
+  for (size_t i = 0; i < H.size(); ++i)
+    if (H[i] < 0.0)
+      throw E::magnetic_table_invalid("a B-H table is the first quadrant: H_A_m must be >= 0 (the law is odd, H(-B) = -H(B))",
+                                      b.path + "/H_A_m/" + std::to_string(i));
+  int npos = 0;
+  for (double h : H) npos += h > 0.0;
+  if (npos < 2) throw E::magnetic_table_invalid("a B-H table needs at least two rows with H > 0", b.path + "/H_A_m", "Add rows.");
+  if (H[0] == 0.0) {
+    if (std::fabs(V[0]) > resV)
+      throw E::magnetic_table_invalid("a soft-magnetic law passes through the origin; the table gives " + col + " = " + E::jnum(V[0]) +
+                                          " at H = 0 (remanence is not modelled by a single-valued soft law)",
+                                      b.path + "/" + col + "/0", "Start the table at (0, 0), or at the first row with H > 0.");
+    V[0] = 0.0;
+  }
+  json rows = json::array();
+  for (size_t i = 1; i < H.size(); ++i)
+    if (!(H[i] > H[i - 1])) rows.push_back(i);
+  if (!rows.empty()) throw E::magnetic_not_monotone("H_A_m", rows, b.path + "/H_A_m");
+  if (col == "B_T" && repair.empty()) {  // with "repair" the check of M decides
+    double run = V[0], fall = 0.0;
+    for (size_t i = 1; i < V.size(); ++i) {
+      if (V[i] < run - resV) rows.push_back(i);
+      fall = std::max(fall, run - V[i]);
+      run = std::max(run, V[i]);
+    }
+    if (!rows.empty()) throw E::magnetic_not_monotone("B_T", rows, b.path + "/B_T", fall);
+  }
+  // the magnetization M of every row, and its resolution
+  const double mu0 = units::mu0;
+  std::vector<double> M(H.size());
+  for (size_t i = 0; i < H.size(); ++i) M[i] = col == "B_T" ? V[i] / mu0 - H[i] : (col == "M_A_m" ? V[i] : V[i] / mu0);
+  const double resM = col == "B_T" ? resV / mu0 + resH : (col == "M_A_m" ? resV : resV / mu0);
+  const bool origin_added = H[0] != 0.0;
+  if (origin_added) {
+    H.insert(H.begin(), 0.0);
+    M.insert(M.begin(), 0.0);
+  }
+  const int off = origin_added ? 1 : 0;  // the user's row j is the table's row j + off
+  // below vacuum: the fall of M below its running maximum
+  double running = -std::numeric_limits<double>::infinity(), D = 0.0;
+  json fall_rows = json::array(), fall_values = json::array(), any_fall = json::array();
+  for (size_t j = 0; j < M.size(); ++j) {
+    const double dj = running - M[j];
+    if (dj > 0.0) any_fall.push_back(static_cast<int>(j) - off);
+    if (dj > resM * (1.0 + 1e-12)) {
+      fall_rows.push_back(static_cast<int>(j) - off);
+      fall_values.push_back(dj);
+    }
+    D = std::max(D, dj);
+    running = std::max(running, M[j]);
+  }
+  int flat0 = 0;
+  for (size_t j = 0; j + 1 < M.size(); ++j) flat0 += M[j + 1] == M[j];
+  json below = {{"result", "passed"}, {"largest_drop_A_m", D}, {"resolution_A_m", resM}, {"rows_changed", 0}, {"flat_segments", flat0}};
+  // the smallest resolution of the second column that accepts the table at this resolution of H
+  const double needed = col == "B_T" ? mu0 * (D - resH) : (col == "M_A_m" ? D : mu0 * D);
+  const bool beyond = D > resM * (1.0 + 1e-12);
+  if (beyond && repair.empty())
+    throw E::magnetic_below_vacuum(D, fall_rows, fall_values, resM, col, needed, b.path);
+  if (D > 0.0) {
+    std::vector<double> fit = isotonic_fit(M);
+    double change = 0.0;
+    for (size_t j = 0; j < M.size(); ++j) {
+      fit[j] = std::max(fit[j], 0.0);
+      change = std::max(change, std::fabs(fit[j] - M[j]));
+    }
+    int changed = 0;
+    for (size_t j = static_cast<size_t>(off); j < M.size(); ++j) changed += fit[j] != M[j];
+    int flat = 0;
+    for (size_t j = 0; j + 1 < fit.size(); ++j) flat += fit[j + 1] == fit[j];
+    M = fit;
+    below["result"] = beyond ? "repaired" : "within_resolution";
+    below["largest_change_A_m"] = change;
+    below["rows"] = beyond ? fall_rows : any_fall;
+    below["rows_changed"] = changed;
+    below["flat_segments"] = flat;
+    if (beyond)
+      m.bh.warnings.push_back(E::magnetic_below_vacuum_repaired(D, change, fall_rows, resM, col, needed, b.path));
+    else if (changed > std::max(3.0, 0.1 * static_cast<double>(V.size())))
+      m.bh.warnings.push_back(E::magnetic_fit_changed_many(changed, static_cast<int>(V.size()), flat, change, resM, b.path));
+  }
+  if (!(M.back() > resM))
+    throw E::magnetic_table_invalid("the table has no magnetization (B = mu0 H within its resolution)", b.path + "/" + col,
+                                    "Use kind \"linear\" with mu_r 1 for a material without magnetization.");
+  m.bh.model = "object_table";
+  m.bh.object = true;
+  m.bh.input = col;
+  m.bh.rows_H = H;
+  m.bh.rows_M = M;
+  m.bh.origin_added = origin_added;
+  m.bh.user_rows = static_cast<int>(V.size());
+  m.bh.out_of_range = out_of_range;
+  m.bh.curve = curve;
+  m.bh.source = b.str("source", "");
+  m.bh.Ms_A_m = Ms;
+  m.bh.T_K = T_K;
+  if (b.has("at_T_K")) m.bh.at_T_K = b.at("at_T_K").num();
+  m.bh.below_vacuum = below;
+  // the law, built once here for the checks, mu_r and the report (every engine builds the same bits from the same rows)
+  const MagnetizationTableBH law(m.bh);
+  if (!law.resampled())
+    throw E::magnetic_table_invalid("the table could not be resampled: its interpolant cannot be followed by a monotone cubic of H "
+                                    "against B within the bound",
+                                    b.path, "Thin or smooth the table, or give its noise as 'resolution'.");
+  if (!law.tail_admissible()) {
+    const json det = {{"Ms_A_m", law.tail_Ms()}, {"M_last_A_m", law.last_magnetization()}, {"a_A_m", law.tail_a()}, {"b_A2_m2", law.tail_b()}};
+    if (Ms > 0.0)
+      throw E::magnetic_table_invalid("the approach-to-saturation tail cannot be matched to the last row with this Ms_A_m (it needs Ms_A_m "
+                                      "above the last magnetization and a non-negative a, so that M stays non-decreasing)",
+                                      b.path + "/Ms_A_m", "Give a larger Ms_A_m, or use out_of_range \"saturation\".", det);
+    throw E::magnetic_table_invalid("the approach-to-saturation tail fitted to the last rows is not admissible (its saturation magnetization is "
+                                    "below the last row's, or its 1/H term is negative)",
+                                    b.path + "/out_of_range", "Give Ms_A_m, or use out_of_range \"saturation\".", det);
+  }
+  const double mu_r_initial = 1.0 / (mu0 * law.nu0());
+  if (n.has("mu_r")) {
+    const double given = n.at("mu_r").num();
+    const double rel = std::fabs(given / mu_r_initial - 1.0);
+    if (rel > 0.1) throw E::magnetic_initial_slope_mismatch(given, mu_r_initial, rel, n.path + "/mu_r");
+  }
+  m.mu_r = mu_r_initial;
+  m.bh.data_end_T = law.range().B_max_T;
+  const json det = law.report().details;
+  m.bh.summary = json{{"law", "table"}};
+  for (auto it = det.begin(); it != det.end(); ++it) m.bh.summary[it.key()] = it.value();
+  // the warnings of the finished law
+  const json& us = det.at("checks").at("units_suspect");
+  if (us.at("result") == "warning") {
+    json d = {{"mu_r_initial", us.at("mu_r_initial")}, {"J_max_T", us.at("J_max_T")}, {"limits", us.at("limits")}, {"exceeded", us.at("exceeded")}};
+    if (!us.at("J_saturation_T").is_null()) d["J_saturation_T"] = us.at("J_saturation_T");
+    m.bh.warnings.push_back(E::magnetic_units_suspect(d, b.path));
+  }
+  const json& eb = det.at("checks").at("ends_before_saturation");
+  if (eb.at("result") == "warning") {
+    json d = {{"mu_r_differential_last", eb.at("mu_r_differential_last")}, {"log_slope_last", eb.at("log_slope_last")},
+              {"limits", eb.at("limits")}, {"exceeded", eb.at("exceeded")}, {"B_data_max_T", law.range().B_max_T},
+              {"H_data_max_A_m", H.back()}, {"out_of_range", out_of_range}};
+    std::string how;
+    if (out_of_range == "approach_to_saturation") {
+      how = "M = Ms (1 - a/H - b/H^2) with Ms = " + E::jnum(law.tail_Ms()) + " A/m";
+    } else {
+      d["J_continued_T"] = law.J_continued_T();
+      how = "M held at a polarization of " + E::jnum(law.J_continued_T()) + " T";
+    }
+    m.bh.warnings.push_back(E::magnetic_ends_before_saturation(law.range().B_max_T, eb.at("mu_r_differential_last").get<double>(),
+                                                               eb.at("log_slope_last").get<double>(), how, d, b.path));
+  }
+  const bool zero_slope = det.at("zero_initial_slope").get<bool>();
+  const double fraction = det.at("first_row_fraction").get<double>();
+  if (zero_slope || fraction > 0.1)
+    m.bh.warnings.push_back(E::magnetic_initial_slope_undetermined(
+        {{"mu_r_initial", mu_r_initial}, {"mu_r_first_row", det.at("mu_r_first_row")}, {"first_row_fraction", fraction}, {"limit", 0.1},
+         {"reason", zero_slope ? "zero_initial_slope" : "first_row_beyond_linear_range"}},
+        b.path));
+}
+
+namespace {
+
+// One table of reversible permeability data (bh.small_signal.mu_r_parallel or mu_r_transverse): its shape, its axes
+// (frequencies > 0 and fields >= 0, both increasing), passivity (im >= 0 in the engines' e^{-i omega t} convention) and a
+// positive real part in the lowest-frequency row, which the quasi-static pickup problems use.
+PermeabilityTable parse_permeability_table(const Node& t) {
+  namespace E = axmp::model::msg;
+  t.only({"f_Hz", "B_T", "re", "im"});
+  for (const char* k : {"f_Hz", "B_T", "re", "im"})
+    if (!t.has(k))
+      throw Error(std::string("missing required field '") + k + "'", t.path,
+                  "A table of reversible permeability has rows f_Hz (Hz), columns B_T (the static |B|, T) and the "
+                  "relative permeability re + i im at each (row, column).");
+  auto axis = [&](const char* key, bool positive) {
+    const Node a = t.at(key);
+    if (!a.j.is_array() || a.j.empty()) throw E::magnetic_table_invalid(std::string("'") + key + "' must be a non-empty list of numbers", a.path);
+    std::vector<double> v;
+    for (size_t i = 0; i < a.j.size(); ++i) {
+      v.push_back(a.at(i).num());
+      if (!std::isfinite(v.back()) || (positive ? !(v.back() > 0.0) : !(v.back() >= 0.0)))
+        throw E::magnetic_table_invalid(positive ? "a frequency must be a finite number > 0 (Hz)" : "a field must be a finite number >= 0 (T)",
+                                        a.at(i).path);
+      if (i > 0 && !(v[i] > v[i - 1]))
+        throw E::magnetic_table_invalid(std::string("the values of '") + key + "' must increase", a.at(i).path);
+    }
+    return v;
+  };
+  PermeabilityTable out;
+  out.f_Hz = axis("f_Hz", true);
+  out.B_T = axis("B_T", false);
+  auto values = [&](const char* key) {
+    const Node a = t.at(key);
+    const std::string shape = std::to_string(out.f_Hz.size()) + " rows (one per f_Hz) of " + std::to_string(out.B_T.size()) +
+                              " values (one per B_T)";
+    if (!a.j.is_array() || a.j.size() != out.f_Hz.size())
+      throw E::magnetic_table_invalid(std::string("'") + key + "' must be a list of " + shape, a.path);
+    std::vector<std::vector<double>> v(out.f_Hz.size());
+    for (size_t i = 0; i < a.j.size(); ++i) {
+      const Node row = a.at(i);
+      if (!row.j.is_array() || row.j.size() != out.B_T.size())
+        throw E::magnetic_table_invalid(std::string("'") + key + "' must be a list of " + shape, row.path);
+      for (size_t k = 0; k < row.j.size(); ++k) {
+        v[i].push_back(row.at(k).num());
+        if (!std::isfinite(v[i].back())) throw E::magnetic_table_invalid("not a finite number", row.at(k).path);
+      }
+    }
+    return v;
+  };
+  out.re = values("re");
+  out.im = values("im");
+  json gain = json::array(), low = json::array();
+  for (size_t i = 0; i < out.im.size(); ++i)
+    for (size_t k = 0; k < out.im[i].size(); ++k)
+      if (out.im[i][k] < 0.0) gain.push_back({i, k});
+  if (!gain.empty())
+    throw E::magnetic_table_invalid(
+        "reversible permeability data with a negative imaginary part at (row, column) " + gain.dump() +
+            ": an active material (a gain); in the engines' time convention e^{-i omega t} a passive material has im >= 0",
+        t.path + "/im",
+        "Data written for e^{+j omega t} as mu' - j mu'' are entered as re = mu', im = mu'' (>= 0).",
+        json{{"rows", gain}});
+  // lossless data whose real part changes sign (or is zero) between neighbouring rows or columns: the interpolant passes
+  // through mu = 0 there, where the full-wave operator is singular
+  json crossing = json::array();
+  for (size_t i = 0; i < out.re.size() && crossing.empty(); ++i)
+    for (size_t k = 0; k < out.re[i].size() && crossing.empty(); ++k) {
+      auto lossless_pair = [&](size_t i2, size_t k2) {
+        return out.im[i][k] == 0.0 && out.im[i2][k2] == 0.0 && out.re[i][k] * out.re[i2][k2] <= 0.0;
+      };
+      if (lossless_pair(i, k)) crossing = {{i, k}};  // mu = 0 at a row
+      else if (i + 1 < out.re.size() && lossless_pair(i + 1, k)) crossing = {{i, k}, {i + 1, k}};
+      else if (k + 1 < out.re[i].size() && lossless_pair(i, k + 1)) crossing = {{i, k}, {i, k + 1}};
+    }
+  if (!crossing.empty())
+    throw E::magnetic_table_invalid(
+        "lossless reversible permeability data whose real part changes sign (or is zero) between the (row, column) "
+        "entries " + crossing.dump() + ": their interpolant passes through mu = 0 there, where the full-wave operator is "
+        "singular",
+        t.path + "/re",
+        "Give the loss (im > 0) at those rows, as measured data near a resonance have, or rows that resolve the "
+        "crossing with its loss.",
+        json{{"rows", crossing}});
+  for (size_t k = 0; k < out.re[0].size(); ++k)
+    if (!(out.re[0][k] > 0.0)) low.push_back({0, k});
+  if (!low.empty())
+    throw E::magnetic_table_invalid(
+        "the real part of the reversible permeability must be > 0 in the lowest-frequency row, which the quasi-static "
+        "pickup problems use; it is not at (row, column) " + low.dump(),
+        t.path + "/re", "Give the relative permeability (dimensionless, about 1 and above), not mu' in H/m.",
+        json{{"rows", low}});
+  return out;
+}
+
+// bh.small_signal of an object law: the model of the quasi-static pickup problems and, for "reversible", its data.
+// Fills c.small_signal_*, c.mu_r_parallel/transverse and the summary that `resolve` shows.
+void parse_small_signal(const Node& bh, BHCurve& c) {
+  namespace E = axmp::model::msg;
+  if (bh.has("small_signal")) {
+    const Node s = bh.at("small_signal");
+    s.only({"model", "mu_r_parallel", "mu_r_transverse"});
+    if (s.has("model")) {
+      const std::string model = s.at("model").str();
+      const std::vector<std::string> valid = E::small_signal_models();
+      if (std::find(valid.begin(), valid.end(), model) == valid.end())
+        throw E::small_signal_unknown_model(model, s.path + "/model");
+      c.small_signal_model = model;
+      c.small_signal_given = true;
+    }
+    const bool reversible = c.small_signal_model == "reversible";
+    for (const char* k : {"mu_r_parallel", "mu_r_transverse"}) {
+      if (!reversible && s.has(k))
+        throw E::magnetic_not_applicable(std::string("reversible permeability data (") + k + ") apply to the small-signal model "
+                                         "\"reversible\" only; this law's model is \"" + c.small_signal_model + "\"",
+                                         s.path + "/" + k, "Give \"model\": \"reversible\", or remove mu_r_parallel and mu_r_transverse.");
+      if (reversible && !s.has(k))
+        throw Error(std::string("missing required field '") + k + "'", s.path,
+                    "The model \"reversible\" needs the relative permeability along (mu_r_parallel) and across "
+                    "(mu_r_transverse) the static field.");
+    }
+    if (reversible) {
+      c.mu_r_parallel = parse_permeability_table(s.at("mu_r_parallel"));
+      c.mu_r_transverse = parse_permeability_table(s.at("mu_r_transverse"));
+      // at zero bias an isotropic material has no direction: the two tables agree there (the first column, which also
+      // holds below it), at every frequency of either table (linear in f between rows, constant beyond them)
+      auto at_zero = [](const PermeabilityTable& t, double f, bool im) {
+        const std::vector<std::vector<double>>& v = im ? t.im : t.re;
+        const std::vector<double>& x = t.f_Hz;
+        if (x.size() == 1 || f <= x.front()) return v.front()[0];
+        if (f >= x.back()) return v.back()[0];
+        const size_t k = static_cast<size_t>(std::upper_bound(x.begin(), x.end(), f) - x.begin());
+        const double w = (f - x[k - 1]) / (x[k] - x[k - 1]);
+        return v[k - 1][0] + w * (v[k][0] - v[k - 1][0]);
+      };
+      std::vector<double> fs = c.mu_r_parallel.f_Hz;
+      fs.insert(fs.end(), c.mu_r_transverse.f_Hz.begin(), c.mu_r_transverse.f_Hz.end());
+      std::sort(fs.begin(), fs.end());
+      for (double f : fs) {
+        const double pr = at_zero(c.mu_r_parallel, f, false), pi = at_zero(c.mu_r_parallel, f, true);
+        const double tr = at_zero(c.mu_r_transverse, f, false), ti = at_zero(c.mu_r_transverse, f, true);
+        if (std::hypot(pr - tr, pi - ti) > 1e-6 * std::max(std::hypot(pr, pi), std::hypot(tr, ti)))
+          throw E::reversible_zero_bias(f, pr, tr, s.path + "/mu_r_transverse/re");
+      }
+    }
+  }
+  c.summary["small_signal"] = {{"model", c.small_signal_model}, {"source", c.small_signal_given ? "given" : "default"}};
+}
+
+}  // namespace
+
 Material parse_material(const std::string& name, const Node& n) {
   n.only({"kind", "mu_r", "eps_r", "tan_delta", "sigma_S_m", "bh", "B_sat", "B", "H", "density", "warm", "cost_per_kg",
           "rf", "mechanical", "thermal"});
   Material m;
   m.name = name;
-  std::string k = n.req_str("kind");
-  if (k == "vacuum") m.kind = MaterialKind::Vacuum;
-  else if (k == "linear") m.kind = MaterialKind::Linear;
-  else if (k == "iron") m.kind = MaterialKind::Iron;
-  else if (k == "superconductor") m.kind = MaterialKind::Superconductor;
-  else if (k == "conductor") m.kind = MaterialKind::Conductor;
-  else throw Error("unknown material kind '" + k + "'", n.path + "/kind",
-                   "Use vacuum, linear, iron, superconductor or conductor.");
+  const std::string k = n.req_str("kind");
+  const std::optional<MaterialKind> kind = material_kind_of(k);
+  if (!kind)
+    throw Error("unknown material kind '" + k + "'", n.path + "/kind",
+                "Use vacuum, linear, soft_magnetic (a nonlinear B-H law; its older name iron is accepted too), "
+                "superconductor or conductor.");
+  m.kind = *kind;
+  m.kind_spelling = k;
   m.mu_r = n.num("mu_r", m.kind == MaterialKind::Iron ? 1000.0 : 1.0);
   if (!(m.mu_r >= 1.0)) throw Error("mu_r must be >= 1", n.path + "/mu_r");
   m.eps_r = n.num("eps_r", 1.0);
@@ -508,7 +1421,7 @@ Material parse_material(const std::string& name, const Node& n) {
   m.sigma_S_m = n.num("sigma_S_m", 0.0);
   if (!(m.sigma_S_m >= 0.0)) throw Error("sigma_S_m must be >= 0", n.path + "/sigma_S_m");
   if (m.sigma_S_m > 0 && (m.kind == MaterialKind::Superconductor || m.kind == MaterialKind::Conductor))
-    throw Error("sigma_S_m applies to non-PEC media (vacuum, linear, iron)", n.path + "/sigma_S_m",
+    throw Error("sigma_S_m applies to non-PEC media (vacuum, linear, soft_magnetic)", n.path + "/sigma_S_m",
                 "'conductor' and 'superconductor' are perfect conductors at RF; use kind 'linear' (mu_r 1) for a "
                 "resistive metal whose eddy currents the full-wave solver should resolve.");
   if (m.kind == MaterialKind::Linear && n.has("B_sat")) {
@@ -517,7 +1430,17 @@ Material parse_material(const std::string& name, const Node& n) {
     m.bh.model = "given";
     if (!(m.bh.B_sat > 0)) throw Error("B_sat must be > 0 (T)", n.path + "/B_sat");
   }
-  if (m.kind == MaterialKind::Iron) {
+  const bool object_bh = n.has("bh") && n.j.at("bh").is_object();
+  if (object_bh && m.kind != MaterialKind::Iron)
+    throw axmp::model::msg::magnetic_not_applicable(
+        "an object 'bh' (a magnetic law) applies to kind \"soft_magnetic\" (or its older name \"iron\") only",
+        n.path + "/bh", "Give the material kind \"soft_magnetic\", or remove 'bh'.");
+  if (object_bh) {
+    parse_magnetic_law(n, m);
+    parse_small_signal(n.at("bh"), m.bh);
+    m.density = n.num("density", 7874.0);
+    m.warm = n.boolean("warm", true);
+  } else if (m.kind == MaterialKind::Iron) {
     m.bh.model = n.str("bh", "knee");
     m.bh.mu_r = m.mu_r;
     m.bh.B_sat = n.num("B_sat", 2.0);
@@ -903,6 +1826,30 @@ Conductor parse_conductor(const std::string& name, const Node& n, const Conducto
 
 using namespace detail;
 
+std::optional<MaterialKind> material_kind_of(const std::string& name) {
+  if (name == "vacuum") return MaterialKind::Vacuum;
+  if (name == "linear") return MaterialKind::Linear;
+  if (name == "soft_magnetic" || name == "iron") return MaterialKind::Iron;  // "iron": the kind's older name
+  if (name == "superconductor") return MaterialKind::Superconductor;
+  if (name == "conductor") return MaterialKind::Conductor;
+  return std::nullopt;
+}
+
+const char* material_kind_name(MaterialKind k) {
+  switch (k) {
+    case MaterialKind::Vacuum: return "vacuum";
+    case MaterialKind::Linear: return "linear";
+    case MaterialKind::Iron: return "soft_magnetic";
+    case MaterialKind::Superconductor: return "superconductor";
+    case MaterialKind::Conductor: return "conductor";
+  }
+  return "vacuum";
+}
+
+std::string material_kind_label(const Material& m) {
+  return m.kind_spelling.empty() ? std::string(material_kind_name(m.kind)) : m.kind_spelling;
+}
+
 double RFLoss::Rs_flux_flow(double f, double B, double s) const {
   if (!flux_flow) return 0.0;
   if (std::isnan(B)) B = ff_B;
@@ -1079,6 +2026,7 @@ std::map<std::string, Material> builtin_materials() {
     therm(cu, 600.0, "OFHC copper, RRR ~ 100, near 4 K");
   }
   auto* fe = add("iron", MaterialKind::Iron);
+  fe->kind_spelling = "iron";  // the resolved design shows the built-in iron materials' kind by its older name
   fe->mu_r = 1000.0;
   fe->bh.model = "knee";
   fe->bh.mu_r = 1000.0;
@@ -1460,6 +2408,610 @@ static void parse_cavity_3d(const Node& n, Design& d) {
   }
 }
 
+// ---- the background field (docs/design_format.md, "Background field") ----
+namespace {
+
+const char* const kBackgroundKinds = "'uniform', 'grid', 'loop', 'dipole', 'grid_A' or 'sum'";
+constexpr size_t kGridABytesLimit = size_t(1) << 28;  // 256 MiB per rank
+
+// a vector of three numbers at n (a direction is checked non-zero by the caller)
+void bg_vec3(const Node& n, double v[3]) {
+  if (!n.j.is_array() || n.j.size() != 3) throw Error("expected a vector of three numbers [x, y, z]", n.path);
+  for (size_t i = 0; i < 3; ++i) v[i] = n.at(i).num();
+}
+void bg_nonzero(const double v[3], const std::string& path, const char* what) {
+  if (!(v[0] != 0 || v[1] != 0 || v[2] != 0) || !std::isfinite(v[0] + v[1] + v[2]))
+    throw Error(strcat(what, " must be a non-zero finite vector"), path);
+}
+// an array of numbers; plain JSON numbers are read directly (a grid_A carries millions of them)
+std::vector<double> bg_numbers(const Node& n) {
+  if (!n.j.is_array()) throw Error("expected an array of numbers", n.path);
+  std::vector<double> v;
+  v.reserve(n.j.size());
+  for (size_t i = 0; i < n.j.size(); ++i) {
+    const json& e = n.j[i];
+    v.push_back(e.is_number() ? e.get<double>() : n.at(i).num());
+  }
+  return v;
+}
+
+// Canonical spellings of the default path (the same potential as the legacy uniform field or grid about the z axis
+// through the origin): reduced to the legacy keys so that they run the legacy code.
+void canonicalize_background(Background& b) {
+  if (b.type == "uniform") {
+    if (b.has_B && b.B[0] == 0.0 && b.B[1] == 0.0) {
+      b.Bz = b.B[2];
+      b.has_B = false;
+      b.B[2] = 0.0;
+    }
+    if (!b.has_B && b.has_axis && b.axis[0] == 0.0 && b.axis[1] == 0.0 && b.axis[2] > 0) {
+      b.has_axis = false;
+      b.axis[2] = 1.0;
+    }
+    // B x (x - p)/2 does not depend on the component of p along B: a centre on the z axis is the origin's potential
+    if (!b.has_B && !b.has_axis && b.has_center && b.center[0] == 0.0 && b.center[1] == 0.0) {
+      b.has_center = false;
+      b.center[2] = 0.0;
+    }
+  } else if (b.type == "grid") {
+    if (b.has_axis && b.axis[0] == 0.0 && b.axis[1] == 0.0 && b.axis[2] > 0) {
+      b.has_axis = false;
+      b.axis[2] = 1.0;
+    }
+    if (b.has_center && b.center[0] == 0.0 && b.center[1] == 0.0 && b.center[2] == 0.0) b.has_center = false;
+  }
+}
+
+// The node checks, the arrays' lengths and the size limit of a grid_A, in this order, from the node vectors and the
+// lengths of the three potential arrays (before any of them is converted). `where` is the block's (or file's) path.
+void check_grid_A_shape(const Background& b, const size_t len[3], const std::string& where) {
+  const char* axes[3] = {"x", "y", "z"};
+  const std::vector<double>* nodes[3] = {&b.x, &b.y, &b.z};
+  for (int d = 0; d < 3; ++d) {
+    const std::vector<double>& v = *nodes[d];
+    if (v.size() < 2)
+      throw Error(strcat("grid_A needs at least 2 nodes along ", axes[d], " (got ", v.size(), ")"),
+                  strcat(where, "/", axes[d]));
+    for (size_t i = 1; i < v.size(); ++i)
+      if (!(v[i] > v[i - 1]))
+        throw Error(strcat("the grid_A nodes along ", axes[d], " must increase strictly (node ", i, ")"),
+                    strcat(where, "/", axes[d]));
+  }
+  const size_t nn = b.x.size() * b.y.size() * b.z.size();
+  const char* comps[3] = {"Ax", "Ay", "Az"};
+  for (int c = 0; c < 3; ++c)
+    if (len[c] != nn)
+      throw Error(strcat("grid_A ", comps[c], " has ", len[c], " values; nx ny nz = ", b.x.size(), " x ", b.y.size(),
+                         " x ", b.z.size(), " = ", nn, " are needed (index (iz ny + iy) nx + ix)"),
+                  strcat(where, "/", comps[c]));
+  const size_t bytes = 24 * nn;
+  if (bytes > kGridABytesLimit)
+    throw Error(strcat("the grid_A background needs ", bytes, " bytes per MPI rank (24 per node, ", nn,
+                       " nodes), above the limit of ", kGridABytesLimit, " bytes"),
+                where, "Coarsen the grid or restrict its box to the region the design needs.",
+                model::codes::background_grid_too_large,
+                json{{"bytes_needed", bytes}, {"bytes_limit", kGridABytesLimit}, {"nodes", nn}}.dump());
+}
+
+// Inline arrays: the shape and the size are checked from the arrays' lengths before the potential is converted.
+void read_grid_A_arrays(const Node& n, Background& b) {
+  b.x = bg_numbers(n.at("x"));
+  b.y = bg_numbers(n.at("y"));
+  b.z = bg_numbers(n.at("z"));
+  const char* comps[3] = {"Ax", "Ay", "Az"};
+  size_t len[3];
+  for (int c = 0; c < 3; ++c) {
+    const Node a = n.at(comps[c]);
+    if (!a.j.is_array()) throw Error("expected an array of numbers", a.path);
+    len[c] = a.j.size();
+  }
+  check_grid_A_shape(b, len, n.path);
+  std::shared_ptr<const std::vector<double>>* out[3] = {&b.Ax, &b.Ay, &b.Az};
+  for (int c = 0; c < 3; ++c) *out[c] = std::make_shared<std::vector<double>>(bg_numbers(n.at(comps[c])));
+}
+
+// A grid_A file read as a stream (no JSON document in memory): exactly the keys x, y, z, Ax, Ay, Az, each an array
+// of numbers. Values are stored only while they can fit in the size limit; beyond it they are counted, so that the
+// refusal states the size without holding the file: a node axis keeps at most kAxisCap values (more cannot fit the
+// limit when the other two axes have their 2 nodes), and the potential at most limit/8 values in all. When the node
+// arrays come before the potential (as the Python helper writes them), each potential array is reserved at its exact
+// length nx ny nz and never reallocated; otherwise it grows by doubling, whose unused capacity is never touched (not
+// resident). Measured, 8e6 nodes (183 MiB of potential): peak resident memory 204 MiB and 210 MiB.
+class GridAFileReader : public nlohmann::json_sax<json> {
+ public:
+  static constexpr size_t kAxisCap = kGridABytesLimit / 96 + 1;
+  std::vector<double> arr[6];  // x, y, z, Ax, Ay, Az
+  size_t count[6] = {0, 0, 0, 0, 0, 0};
+  bool seen[6] = {false, false, false, false, false, false};
+  std::string error;  // the first problem (empty: none)
+  bool number_integer(number_integer_t v) override { return value(static_cast<double>(v)); }
+  bool number_unsigned(number_unsigned_t v) override { return value(static_cast<double>(v)); }
+  bool number_float(number_float_t v, const string_t&) override { return value(v); }
+  bool null() override { return fail("a value of a grid_A file is null"); }
+  bool boolean(bool) override { return fail("a value of a grid_A file is a boolean"); }
+  bool string(string_t&) override { return fail("a value of a grid_A file is a string (numbers only)"); }
+  bool binary(binary_t&) override { return fail("binary data in a grid_A file"); }
+  bool start_object(std::size_t) override {
+    if (++depth == 1) return true;
+    return fail("a grid_A file holds one object of arrays of numbers");
+  }
+  bool end_object() override {
+    --depth;
+    return true;
+  }
+  bool key(string_t& k) override {
+    static const char* names[6] = {"x", "y", "z", "Ax", "Ay", "Az"};
+    cur = -1;
+    for (int i = 0; i < 6; ++i)
+      if (k == names[i]) cur = i;
+    if (cur < 0) return fail("unknown field '" + k + "'");
+    seen[cur] = true;
+    return true;
+  }
+  bool start_array(std::size_t) override {
+    if (depth != 1 || cur < 0 || in_array) return fail("a grid_A file holds one object of arrays of numbers");
+    in_array = true;
+    cap[cur] = 0;
+    if (cur >= 3 && seen[0] && seen[1] && seen[2] && arr[cur].empty()) {
+      const double nn = double(count[0]) * double(count[1]) * double(count[2]);
+      if (nn > 0 && 24 * nn <= double(kGridABytesLimit)) {
+        cap[cur] = count[0] * count[1] * count[2];
+        arr[cur].reserve(cap[cur]);
+      }
+    }
+    return true;
+  }
+  bool end_array() override {
+    in_array = false;
+    cur = -1;
+    return true;
+  }
+  bool parse_error(std::size_t pos, const std::string&, const nlohmann::detail::exception& e) override {
+    return fail(strcat("not valid JSON at byte ", pos, ": ", e.what()));
+  }
+
+ private:
+  int depth = 0, cur = -1;
+  bool in_array = false;
+  size_t stored = 0;                    // doubles of the potential stored
+  size_t cap[6] = {0, 0, 0, 0, 0, 0};  // a potential array's reserved length (0: none)
+  bool fail(const std::string& what) {
+    if (error.empty()) error = what;
+    return false;
+  }
+  bool value(double v) {
+    if (!in_array || cur < 0) return fail("a grid_A file holds one object of arrays of numbers");
+    ++count[cur];
+    if (cur < 3) {
+      if (arr[cur].size() < kAxisCap) arr[cur].push_back(v);
+    } else if (stored < kGridABytesLimit / 8 && (cap[cur] == 0 || arr[cur].size() < cap[cur])) {
+      arr[cur].push_back(v);  // past the limit (or the reserved length) the potential is counted, not stored
+      ++stored;
+    }
+    return true;
+  }
+};
+
+void read_grid_A_file(const std::string& file, const std::string& where, Background& b) {
+  std::ifstream in(file, std::ios::binary);
+  if (!in)
+    throw Error(strcat("cannot read the grid_A file '", file, "'"), where,
+                "Give an absolute path, or one relative to the working directory (as mesh.file).");
+  GridAFileReader r;
+  const bool ok = json::sax_parse(in, &r);
+  if (!ok || !r.error.empty())
+    throw Error(strcat("the grid_A file '", file, "': ", r.error.empty() ? "not valid JSON" : r.error), where,
+                "The file holds exactly the keys x, y, z, Ax, Ay, Az, each an array of numbers.");
+  static const char* names[6] = {"x", "y", "z", "Ax", "Ay", "Az"};
+  for (int i = 0; i < 6; ++i)
+    if (!r.seen[i]) throw Error(strcat("the grid_A file lacks '", names[i], "'"), where);
+  if (r.count[0] > r.arr[0].size() || r.count[1] > r.arr[1].size() || r.count[2] > r.arr[2].size()) {
+    // a node axis longer than the reader keeps: too large unless another axis lacks its 2 nodes
+    for (int d = 0; d < 3; ++d)
+      if (r.count[d] < 2)
+        throw Error(strcat("grid_A needs at least 2 nodes along ", names[d], " (got ", r.count[d], ")"),
+                    strcat(where, "/", names[d]));
+    const double nn = double(r.count[0]) * double(r.count[1]) * double(r.count[2]);
+    throw Error(strcat("the grid_A background needs ", 24 * nn, " bytes per MPI rank (24 per node, ", nn,
+                       " nodes), above the limit of ", kGridABytesLimit, " bytes"),
+                where, "Coarsen the grid or restrict its box to the region the design needs.",
+                model::codes::background_grid_too_large,
+                json{{"bytes_needed", 24 * nn}, {"bytes_limit", kGridABytesLimit}, {"nodes", nn}}.dump());
+  }
+  b.x = std::move(r.arr[0]);
+  b.y = std::move(r.arr[1]);
+  b.z = std::move(r.arr[2]);
+  const size_t len[3] = {r.count[3], r.count[4], r.count[5]};
+  check_grid_A_shape(b, len, where);
+  b.Ax = std::make_shared<std::vector<double>>(std::move(r.arr[3]));
+  b.Ay = std::make_shared<std::vector<double>>(std::move(r.arr[4]));
+  b.Az = std::make_shared<std::vector<double>>(std::move(r.arr[5]));
+}
+
+Background parse_background(const Node& n, bool in_sum) {
+  if (!n.j.is_object()) throw Error("expected an object", n.path);
+  Background b;
+  b.path = n.path;
+  auto is_kind = [](const std::string& k) {
+    return k == "uniform" || k == "grid" || k == "loop" || k == "dipole" || k == "grid_A" || k == "sum";
+  };
+  // without a known kind, an unknown key is reported first (against every kind's keys), then the type
+  if (!(n.has("type") && n.j.at("type").is_string() && is_kind(n.j.at("type").get<std::string>())))
+    n.only({"type", "scale", "psi", "source", "notes", "Bz", "B", "axis", "center", "r", "z", "Br", "Bz_grid",
+            "interpolation", "radius", "ampere_turns", "moment_A_m2", "x", "y", "Ax", "Ay", "Az", "file", "gauge",
+            "terms"});
+  b.type = n.req_str("type");
+  const std::string& t = b.type;
+  if (!is_kind(t))
+    throw Error(strcat("background type must be ", kBackgroundKinds, " (got '", t, "')"), n.path + "/type");
+  if (t == "uniform")
+    n.only({"type", "scale", "psi", "source", "notes", "Bz", "B", "axis", "center"});
+  else if (t == "grid")
+    n.only({"type", "scale", "psi", "source", "notes", "r", "z", "Br", "Bz_grid", "interpolation", "center", "axis"});
+  else if (t == "loop")
+    n.only({"type", "scale", "psi", "source", "notes", "center", "axis", "radius", "ampere_turns"});
+  else if (t == "dipole")
+    n.only({"type", "scale", "psi", "source", "notes", "center", "moment_A_m2"});
+  else if (t == "grid_A")
+    n.only({"type", "scale", "psi", "source", "notes", "x", "y", "z", "Ax", "Ay", "Az", "file", "gauge"});
+  else
+    n.only({"type", "scale", "psi", "source", "notes", "terms"});
+  b.scale = n.num("scale", 1.0);
+  b.psi = n.boolean("psi", true);
+  if (n.has("center")) {
+    bg_vec3(n.at("center"), b.center);
+    b.has_center = true;
+  }
+  if (n.has("axis")) {
+    bg_vec3(n.at("axis"), b.axis);
+    bg_nonzero(b.axis, n.path + "/axis", "axis");
+    b.has_axis = true;
+  }
+  if (t == "uniform") {
+    if (n.has("Bz") && n.has("B"))
+      throw Error("a uniform background takes either Bz (the field along `axis`) or B (the field vector), not both",
+                  n.path);
+    if (n.has("B")) {
+      if (n.has("axis"))
+        throw Error("a uniform background given by the vector B takes no axis: its axis is the direction of B",
+                    n.path + "/axis", "Drop `axis`, or give the field as Bz along `axis`.");
+      bg_vec3(n.at("B"), b.B);
+      bg_nonzero(b.B, n.path + "/B", "B");
+      b.has_B = true;
+    } else {
+      b.Bz = n.req_num("Bz");
+    }
+  } else if (t == "grid") {
+    b.interpolation = n.str("interpolation", "hermite");
+    if (b.interpolation != "hermite" && b.interpolation != "bilinear")
+      throw Error("background.interpolation must be \"hermite\" or \"bilinear\"", n.path + "/interpolation");
+    b.r = bg_numbers(n.at("r"));
+    b.z = bg_numbers(n.at("z"));
+    b.Br = bg_numbers(n.at("Br"));
+    b.Bz_grid = bg_numbers(n.at("Bz_grid"));
+    const size_t nr = b.r.size(), nz = b.z.size();
+    if (nr < 2 || nz < 2 || b.Br.size() != nr * nz || b.Bz_grid.size() != nr * nz)
+      throw Error("background grid needs r (nr >= 2), z (nz >= 2) and Br, Bz_grid with nr*nz values (row-major, z outer)",
+                  n.path, "axionmultiphysics.background.from_comsol_table() builds this from a COMSOL (r, z, Br, Bz) export.");
+    if (std::fabs(b.r[0]) > 1e-12) throw Error("background grid must start at r = 0", n.path + "/r");
+    for (size_t i = 1; i < nr; ++i) if (!(b.r[i] > b.r[i - 1])) throw Error("r must increase", n.path + "/r");
+    for (size_t i = 1; i < nz; ++i) if (!(b.z[i] > b.z[i - 1])) throw Error("z must increase", n.path + "/z");
+  } else if (t == "loop") {
+    if (!n.has("center")) throw Error("missing required field 'center'", n.path);
+    b.radius = n.req_num("radius");
+    if (!(b.radius > 0) || !std::isfinite(b.radius))
+      throw Error(strcat("the loop's radius must be positive (got ", b.radius, ")"), n.path + "/radius");
+    b.ampere_turns = n.req_num("ampere_turns");
+    if (!(b.ampere_turns != 0) || !std::isfinite(b.ampere_turns))
+      throw Error("the loop's ampere_turns must be a non-zero number (its sign is the current's sense, right-handed "
+                  "about `axis`)", n.path + "/ampere_turns");
+  } else if (t == "dipole") {
+    if (!n.has("center")) throw Error("missing required field 'center'", n.path);
+    if (!n.has("moment_A_m2")) throw Error("missing required field 'moment_A_m2'", n.path);
+    bg_vec3(n.at("moment_A_m2"), b.moment);
+    bg_nonzero(b.moment, n.path + "/moment_A_m2", "moment_A_m2");
+  } else if (t == "grid_A") {
+    b.gauge = n.str("gauge", "unspecified");
+    if (b.gauge == "coulomb")
+      throw Error("grid_A gauge \"coulomb\" is not accepted: div A = 0 leaves the harmonic gradients free, and those "
+                  "change the pickup flux",
+                  n.path + "/gauge",
+                  "Declare \"free_space\" only for the potential mu0/(4 pi) int J/|x - x'| of all the currents and "
+                  "magnetization that make the field, with no boundary and zero at infinity (a solver with a finite "
+                  "outer boundary does not give it, whatever its gauge); otherwise leave \"unspecified\" and set "
+                  "\"psi\": false on the term, or remove the pickup.");
+    if (b.gauge != "unspecified" && b.gauge != "free_space")
+      throw Error("grid_A gauge must be \"unspecified\" or \"free_space\"", n.path + "/gauge");
+    const bool inline_arrays = n.has("x") || n.has("y") || n.has("z") || n.has("Ax") || n.has("Ay") || n.has("Az");
+    if (n.has("file")) {
+      if (inline_arrays)
+        throw Error("grid_A takes either the arrays x, y, z, Ax, Ay, Az or a `file` with them, not both", n.path);
+      b.file = n.at("file").str();
+      read_grid_A_file(b.file, n.path + "/file", b);
+    } else {
+      for (const char* k : {"x", "y", "z", "Ax", "Ay", "Az"})
+        if (!n.has(k)) throw Error(strcat("missing required field '", k, "' (or give `file`)"), n.path);
+      read_grid_A_arrays(n, b);
+    }
+  } else {  // sum
+    if (in_sum)
+      throw Error("a background sum cannot contain a sum", n.path, "Write its terms into the enclosing sum.",
+                  model::codes::background_sum_unsupported, json{{"term", n.path}}.dump());
+    Node ts = n.at("terms");
+    if (!ts.j.is_array() || ts.j.empty()) throw Error("terms must be a non-empty array of background objects", ts.path);
+    if (ts.j.size() > 256)
+      throw Error(strcat("a background sum takes at most 256 terms (got ", ts.j.size(), ")"), ts.path,
+                  "Give a coil of many turns as an (r, z) grid, or fewer loops at quadrature points of its section "
+                  "(axionmultiphysics.background.coil_loops).",
+                  model::codes::background_sum_unsupported, json{{"term", ts.path}, {"terms", ts.j.size()}}.dump());
+    int grids = 0;
+    for (size_t i = 0; i < ts.j.size(); ++i) {
+      const Node tn = ts.at(i);
+      if (tn.j.is_object() && tn.j.contains("type") && tn.j["type"] == "sum")
+        throw Error("a background sum cannot contain a sum", tn.path, "Write its terms into the enclosing sum.",
+                    model::codes::background_sum_unsupported, json{{"term", tn.path}}.dump());
+      Background term = parse_background(tn, true);
+      if (term.type == "grid" || term.type == "grid_A") {
+        if (++grids > 1)
+          throw Error("a background sum takes at most one grid term (grid or grid_A)", tn.path,
+                      "Combine the tabulated fields into one grid, or give the other sources analytically.",
+                      model::codes::background_sum_unsupported, json{{"term", tn.path}}.dump());
+      }
+      b.terms.push_back(std::move(term));
+    }
+  }
+  canonicalize_background(b);
+  // the legacy bilinear scheme (B not the curl of its A) is kept for the legacy grid alone: not placed, not in a sum
+  if (t == "grid" && b.interpolation == "bilinear" && (b.has_center || b.has_axis || in_sum))
+    throw Error(strcat("a bilinear background grid cannot be ", in_sum ? "a term of a sum" : "placed (center, axis)",
+                       ": the legacy bilinear scheme is kept for the grid about the z axis through the origin only, "
+                       "given alone"),
+                n.path + "/interpolation", "Use \"interpolation\": \"hermite\" (the default).");
+  return b;
+}
+
+}  // namespace
+
+Background parse_background_block(const json& block) {
+  static const ParamMap none;
+  return parse_background(Node{block, "/background", &none}, false);
+}
+
+// The background against the rest of the document (after it is parsed): the designs and analyses that take only the
+// default path, the axisymmetric engine's admissibility, and when the pickup flux is offered (decided here when the
+// document fixes the domain sphere: a generated 3D mesh is centred at the origin with radius mesh.domain_radius).
+static void check_background(Design& d) {
+  const Background& b = d.background;
+  if (b.type.empty() || b.legacy()) return;
+  const BackgroundField bg(b);
+  if (d.symmetry == "xsec" || d.symmetry == "planar")
+    throw Error(strcat("a ", d.symmetry == "xsec" ? "cross-section" : "planar", " design takes only a uniform axial "
+                       "background ({\"type\": \"uniform\", \"Bz\": ...})"),
+                "/background");
+  if (d.fullwave.enabled)
+    throw Error("the full-wave background coupling has an exterior term for a uniform or grid background about the z "
+                "axis only",
+                "/fullwave",
+                "Give the background as a uniform field (Bz) or an (r, z) grid about the z axis through the origin, or "
+                "drop the 'fullwave' section to solve the static problem with this background.",
+                model::codes::route_not_implemented, json{{"background", bg.describe()}}.dump());
+  if (d.symmetry == "axisymmetric") {
+    for (int k = 0; k < bg.n_terms(); ++k) {
+      if (bg.term_axisymmetric_about_z(k)) continue;
+      const std::string kind = bg.kind(k);
+      json det = {{"kind", kind}};
+      if (kind != "grid_A") {
+        const BackgroundField::AxisInfo ax = bg.axis(k);
+        det["center"] = {ax.point[0], ax.point[1], ax.point[2]};
+        det["axis"] = {ax.dir[0], ax.dir[1], ax.dir[2]};
+      }
+      throw Error(strcat("the axisymmetric engine takes a background that is axisymmetric about the z axis, and this ",
+                         kind, " is not",
+                         kind == "grid_A" ? " (a grid of the vector potential never is)" : ""),
+                  bg.term_path(k),
+                  "Align the source with the z axis (its center on the axis, its axis, moment or field along z), or "
+                  "solve the design in 3D (\"symmetry\": \"3d\").",
+                  model::codes::background_not_axisymmetric, det.dump());
+    }
+  }
+  // a point dipole inside the meshed domain, whatever the analysis (decided here when the document fixes the domain:
+  // a generated mesh, centred at the origin in 3D and at (0, mesh.domain_center_z) in the axisymmetric engine)
+  if (d.mesh.file.empty() && d.mesh.domain_radius > 0) {
+    const double c0[3] = {0.0, 0.0, d.symmetry == "3d" ? 0.0 : d.mesh.domain_center_z};
+    check_dipoles_outside(bg, c0, d.mesh.domain_radius);
+  }
+  if (!d.pickup) return;
+  std::vector<std::string> excluded;
+  for (int k = 0; k < bg.n_terms(); ++k)
+    if (!bg.psi_enabled(k)) excluded.push_back(bg.term_path(k));
+  if (!excluded.empty()) {
+    std::string list;
+    for (const std::string& p : excluded) list += (list.empty() ? "" : ", ") + p;
+    append_finding(d, {EmFinding::Kind::warning,
+                       Error(strcat("background term(s) ", list, " carry \"psi\": false: they act on the static problem "
+                                    "and are left out of the pickup flux"),
+                             "/background", "", model::codes::background_psi_term_excluded,
+                             json{{"terms", excluded}}.dump())});
+  }
+  if (d.symmetry != "3d") return;
+  const double c[3] = {0.0, 0.0, 0.0};
+  const double R1 = d.mesh.file.empty() ? d.mesh.domain_radius : 0.0;
+  std::vector<Error> warnings;
+  check_psi_offered(b, bg, c, R1, warnings);
+  for (Error& w : warnings) append_finding(d, {EmFinding::Kind::warning, std::move(w)});
+}
+
+// "solver": {"static": {...}}: the options of the static nonlinear solves (docs/design_format.md, "Solver options").
+// Called after the background and the symmetry are known (two values depend on them).
+static void parse_solver(const Node& n, Design& d) {
+  n.only({"static"});
+  d.solver.given = true;
+  if (!n.has("static")) return;
+  const Node s = n.at("static");
+  s.only({"initial_guess", "continuation", "newton_rtol", "max_iterations", "gauge_refresh", "linear"});
+  StaticSolverSpec& o = d.solver.statics;
+  const bool is3d = d.symmetry == "3d";
+  // an integer in [lo, hi] (a number or an expression over the parameters)
+  auto integer = [&](const char* key, int lo, int hi, const std::string& what) {
+    const Node v = s.at(key);
+    double x = 0;
+    try {
+      x = v.num();
+    } catch (const Error&) {
+      x = std::nan("");
+    }
+    if (!(std::isfinite(x) && x == std::floor(x) && x >= lo && x <= hi))
+      throw Error(strcat("solver.static.", key, " must be an integer from ", lo, " to ", hi, " (", what, ")"), v.path);
+    return static_cast<int>(x);
+  };
+  if (s.has("initial_guess")) {
+    const Node v = s.at("initial_guess");
+    const std::string g = v.j.is_string() ? v.j.get<std::string>() : std::string();
+    if (g != "zero" && g != "transparent" && g != "linear" && g != "secant_background")
+      throw Error("solver.static.initial_guess must be \"zero\", \"transparent\", \"linear\" or \"secant_background\"",
+                  v.path,
+                  "\"zero\": the axisymmetric engine's start (its default); \"transparent\": iron at the vacuum "
+                  "permeability; \"linear\": iron at its initial permeability; \"secant_background\": iron at its "
+                  "secant permeability at the background field.");
+    if (g == "zero" && is3d)
+      throw Error("solver.static.initial_guess \"zero\" is the axisymmetric engine's start; a 3D solve starts from a "
+                  "linear solve that keeps the superconducting bodies' offsets",
+                  v.path, "Use \"transparent\", \"linear\" or \"secant_background\" in a 3D design.");
+    if (g == "secant_background" && d.background.type.empty())
+      throw Error("solver.static.initial_guess \"secant_background\" needs a background field: it is the linear solve "
+                  "with iron at its secant permeability at the background",
+                  v.path, "Add a 'background', or use \"linear\" or \"transparent\".");
+    o.initial_guess = g;
+  }
+  if (s.has("continuation")) {
+    const Node c = s.at("continuation");
+    o.continuation_given = true;
+    if (c.j.is_string()) {
+      if (c.j.get<std::string>() != "auto")
+        throw Error("solver.static.continuation must be \"auto\" or an explicit schedule "
+                    "{\"scale\": \"sources\", \"factors\": [...]}",
+                    c.path, "\"auto\" (the default) continues in the drive only after an iteration cap; "
+                            "{\"scale\": \"sources\", \"factors\": [1]} switches continuation off.");
+      o.continuation_auto = true;
+    } else if (c.j.is_object()) {
+      c.only({"scale", "factors"});
+      if (!c.has("scale"))
+        throw Error("solver.static.continuation needs \"scale\": \"sources\" (every drive of the design is scaled by "
+                    "the factors)",
+                    c.path, "Example: {\"scale\": \"sources\", \"factors\": [0.25, 0.5, 1]}.");
+      const Node sc = c.at("scale");
+      if (!sc.j.is_string() || sc.j.get<std::string>() != "sources")
+        throw Error("solver.static.continuation.scale must be \"sources\" (every drive of the design: windings, "
+                    "background, superconductors' fluxoids and net currents, circuit targets)",
+                    sc.path);
+      const std::string fp = c.path + "/factors";
+      if (!c.has("factors") || !c.j.at("factors").is_array() || c.j.at("factors").empty())
+        throw Error("solver.static.continuation.factors must be a non-empty list of drive factors in (0, 1], strictly "
+                    "increasing, the last exactly 1",
+                    fp, "Example: [0.25, 0.5, 1]; [1] is a single stage at the full drive (continuation off).");
+      const Node fa = c.at("factors");
+      std::vector<double> f;
+      for (size_t i = 0; i < fa.j.size(); ++i) {
+        const double x = fa.at(i).num();
+        if (!(x > 0.0 && x <= 1.0) || (!f.empty() && !(x > f.back())))
+          throw Error(strcat("solver.static.continuation.factors must be strictly increasing in (0, 1] (factor ", i,
+                             " is ", x, ")"),
+                      fp, "Example: [0.25, 0.5, 1].");
+        f.push_back(x);
+      }
+      if (f.back() != 1.0)
+        throw Error(strcat("solver.static.continuation.factors must end at the full drive, exactly 1 (the last is ",
+                           f.back(), ")"),
+                    fp, "Example: [0.25, 0.5, 1].");
+      o.continuation_auto = false;
+      o.factors = f;
+    } else {
+      throw Error("solver.static.continuation must be \"auto\" or an object {\"scale\": \"sources\", \"factors\": [...]}",
+                  c.path);
+    }
+  }
+  if (s.has("newton_rtol")) {
+    const Node v = s.at("newton_rtol");
+    double x = 0;
+    try {
+      x = v.num();
+    } catch (const Error&) {
+      x = std::nan("");
+    }
+    if (!(x > 0.0 && x <= 1e-3))
+      throw Error("solver.static.newton_rtol must be a number in (0, 1e-3]: the relative residual at which a Newton "
+                  "stage converges",
+                  v.path, "Leave it out for each engine's own stopping rule.");
+    o.newton_rtol = x;
+  }
+  if (s.has("max_iterations")) o.max_iterations = integer("max_iterations", 1, 1000, "the Newton iterations per stage");
+  if (s.has("gauge_refresh")) {
+    if (!is3d)
+      throw Error("solver.static.gauge_refresh applies to 3D designs only (the axisymmetric engine has no gauge mass)",
+                  s.path + "/gauge_refresh", "Remove it from this design.");
+    o.gauge_refresh = integer("gauge_refresh", 0, 3,
+                              "the most proximal gauge-refresh stages, forced; 0 forbids them (default: automatic)");
+  }
+  if (s.has("linear")) {
+    const Node l = s.at("linear");
+    if (!is3d)
+      throw Error("solver.static.linear applies to 3D designs only (the axisymmetric engine factorizes its Newton "
+                  "tangent directly: its linear solves have no tolerance, preconditioner or Krylov method to choose)",
+                  l.path, "Remove it from this design.");
+    if (!l.j.is_object())
+      throw Error("solver.static.linear must be an object {\"tolerance\", \"preconditioner\", \"krylov\", "
+                  "\"lagging\"} (each optional)",
+                  l.path, "Example: {\"tolerance\": \"eisenstat_walker\", \"lagging\": 3}; {} keeps every default and "
+                          "records the cost of the linear solves.");
+    l.only({"tolerance", "preconditioner", "krylov", "lagging", "eta_max"});
+    LinearSolveSpec& ls = o.linear;
+    ls.given = true;
+    // one of two names
+    auto choice = [&](const char* key, const char* a, const char* b, const std::string& what) {
+      const Node v = l.at(key);
+      const std::string x = v.j.is_string() ? v.j.get<std::string>() : std::string();
+      if (x != a && x != b)
+        throw Error(strcat("solver.static.linear.", key, " must be \"", a, "\" or \"", b, "\""), v.path, what);
+      return x;
+    };
+    ls.tolerance_given = l.has("tolerance");
+    if (l.has("tolerance"))
+      ls.tolerance = choice("tolerance", "fixed", "eisenstat_walker",
+                            "\"fixed\" (the default): every Newton step solved to the solver's tolerance (1e-11); "
+                            "\"eisenstat_walker\": loose early steps, tighter as the residual falls (inexact Newton).");
+    if (l.has("preconditioner"))
+      ls.preconditioner = choice("preconditioner", "tangent", "secant",
+                                 "\"tangent\" (the default): AMS built on the Newton tangent being solved; \"secant\": "
+                                 "AMS built on the isotropic secant operator at the same iterate.");
+    ls.krylov_given = l.has("krylov");
+    if (l.has("krylov"))
+      ls.krylov = choice("krylov", "pcg", "fgmres",
+                         "\"pcg\" (the default): conjugate gradients; \"fgmres\": flexible GMRES (restart 50).");
+    if (l.has("lagging")) {
+      const Node v = l.at("lagging");
+      const double x = v.j.is_number() ? v.j.get<double>() : std::nan("");
+      if (!(std::isfinite(x) && (x == 0.0 || (x >= 1.0 && x <= 100.0))))
+        throw Error("solver.static.linear.lagging must be 0 (an AMS hierarchy built for every Newton step) or a number "
+                    "from 1 to 100 (the lagging factor)",
+                    v.path,
+                    "With lagging f the hierarchy is kept while a step's Krylov iterations per requested decade stay at "
+                    "or below f times those of the step that built it; 3 is a common choice.");
+      ls.lagging = x;
+    }
+    if (l.has("eta_max")) {
+      const Node v = l.at("eta_max");
+      const double x = v.j.is_number() ? v.j.get<double>() : std::nan("");
+      if (!(std::isfinite(x) && x > 0.0 && x < 1.0))
+        throw Error("solver.static.linear.eta_max must be a number in (0, 1): the largest forcing term of the inexact "
+                    "Newton steps (and the first)",
+                    v.path,
+                    "1e-2 (the default) was measured to converge where Eisenstat and Walker's 0.9 does not (a sharp "
+                    "knee); docs/validation/ams_robustness.md, \"Nonlinear static solves\".");
+      ls.eta_max = x;
+    }
+  }
+}
+
 Design parse_design(const json& doc) {
   // The switch between the two parsers (design note 3.2): a model document never reaches the electromagnetic parser.
   // The entry points that take one, or refuse one by name, test it before they call this; this is the backstop, which
@@ -1473,7 +3025,7 @@ Design parse_design(const json& doc) {
   Node root{doc, "", &none};
   root.only({"schema", "name", "description", "symmetry", "parameters", "materials", "conductors", "regions",
              "curves", "windings", "circuits", "superconductors", "pickup", "background", "fullwave", "cavity", "hts",
-             "electrostatics", "benchmarks", "scan", "cost", "mesh", "mechanics", "thermal", "notes"});
+             "electrostatics", "benchmarks", "scan", "cost", "mesh", "mechanics", "thermal", "solver", "notes"});
   d.schema = root.str("schema", d.schema);
   if (d.schema != "axionmultiphysics.design/1") {
     throw Error("unsupported schema '" + d.schema + "'", "/schema", "This version reads \"axionmultiphysics.design/1\".");
@@ -1494,7 +3046,7 @@ Design parse_design(const json& doc) {
   PlanarGuard planar_guard(isxs);
   if (isxs) {
     for (const char* key : {"windings", "circuits", "superconductors", "pickup", "hts", "electrostatics", "mechanics",
-                            "thermal", "benchmarks", "scan", "cost"}) {
+                            "thermal", "benchmarks", "scan", "cost", "solver"}) {
       if (root.has(key))
         throw Error(strcat("'", key, "' is not supported in a cross-section (\"symmetry\": \"xsec\") design"),
                     strcat("/", key),
@@ -1538,6 +3090,7 @@ Design parse_design(const json& doc) {
     if (!m.j.is_object()) throw Error("materials must be an object of name: definition", m.path);
     for (auto it = m.j.begin(); it != m.j.end(); ++it) {
       d.materials[it.key()] = parse_material(it.key(), m.at(it.key()));
+      for (const Error& w : d.materials[it.key()].bh.warnings) append_finding(d, {EmFinding::Kind::warning, w});
     }
   }
 
@@ -1618,7 +3171,9 @@ Design parse_design(const json& doc) {
       g.material = n.str("material", "vacuum");
       known_material(g.material, n.path + "/material");
       if (isxs && d.materials.at(g.material).kind == MaterialKind::Iron)
-        throw Error("iron is not supported in a cross-section (xsec) cavity design", n.path + "/material",
+        throw Error("a material of kind soft_magnetic (or iron) is not supported in a cross-section (xsec) cavity "
+                    "design",
+                    n.path + "/material",
                     "Use a conductor (PEC rod or wall), or a linear material (eps_r, mu_r, tan_delta).");
       g.mesh_size = n.num("mesh_size", 0.0);
       if (g.mesh_size < 0) throw Error("mesh_size must be > 0 (or absent for automatic)", n.path + "/mesh_size");
@@ -1654,10 +3209,12 @@ Design parse_design(const json& doc) {
                       "Give the layer's physical thickness d, e.g. \"thickness\": 0.002 for a 2 mm shield.");
         if (k == MaterialKind::Iron)
           throw Error(strcat("curve '", c.name, "': a thin magnetic layer must be a linear material; '", c.material,
-                             "' is iron with a B-H law, and saturating layers are not modelled"),
+                             "' is of kind ", material_kind_label(cm),
+                             " (a B-H law), and saturating layers are not modelled"),
                       n.path + "/material",
                       "Use a material {\"kind\": \"linear\", \"mu_r\": ...} (the engine reports the layer's "
-                      "peak B for a saturation check), or mesh the shield through its thickness as an iron region.");
+                      "peak B for a saturation check), or mesh the shield through its thickness as a soft_magnetic "
+                      "region.");
         if (k != MaterialKind::Linear)
           throw Error(strcat("curve '", c.name, "' has a thickness, so it is a thin magnetic layer, but its material '",
                              c.material, "' is not a linear magnetic material"),
@@ -1885,43 +3442,10 @@ Design parse_design(const json& doc) {
   }
 
   // background field
-  if (r.has("background")) {
-    Node n = r.at("background");
-    n.only({"type", "Bz", "r", "z", "Br", "Bz_grid", "scale", "interpolation", "source", "notes"});
-    auto& b = d.background;
-    b.type = n.req_str("type");
-    b.scale = n.num("scale", 1.0);
-    b.interpolation = n.str("interpolation", "hermite");
-    if (b.interpolation != "hermite" && b.interpolation != "bilinear") {
-      throw Error("background.interpolation must be \"hermite\" or \"bilinear\"", n.path + "/interpolation");
-    }
-    if (b.type == "uniform") {
-      b.Bz = n.req_num("Bz");
-    } else if (b.type == "grid") {
-      auto vec = [&](const char* key) {
-        std::vector<double> v;
-        Node a = n.at(key);
-        if (!a.j.is_array()) throw Error(std::string(key) + " must be an array", a.path);
-        for (size_t i = 0; i < a.j.size(); ++i) v.push_back(a.at(i).num());
-        return v;
-      };
-      b.r = vec("r");
-      b.z = vec("z");
-      b.Br = vec("Br");
-      b.Bz_grid = vec("Bz_grid");
-      const size_t nr = b.r.size(), nz = b.z.size();
-      if (nr < 2 || nz < 2 || b.Br.size() != nr * nz || b.Bz_grid.size() != nr * nz) {
-        throw Error("background grid needs r (nr >= 2), z (nz >= 2) and Br, Bz_grid with nr*nz values (row-major, z outer)",
-                    n.path, "axionmultiphysics.background.from_comsol_table() builds this from a COMSOL (r, z, Br, Bz) export.");
-      }
-      if (std::fabs(b.r[0]) > 1e-12) throw Error("background grid must start at r = 0", n.path + "/r");
-      for (size_t i = 1; i < nr; ++i) if (!(b.r[i] > b.r[i - 1])) throw Error("r must increase", n.path + "/r");
-      for (size_t i = 1; i < nz; ++i) if (!(b.z[i] > b.z[i - 1])) throw Error("z must increase", n.path + "/z");
-    } else {
-      throw Error("background type must be 'uniform' or 'grid'", n.path + "/type");
-    }
-    // 3D designs: the background is axisymmetric about the z axis through the origin
-  }
+  if (r.has("background")) d.background = parse_background(r.at("background"), false);
+
+  // options of the static nonlinear solves
+  if (r.has("solver")) parse_solver(r.at("solver"), d);
 
   // benchmarks
   if (r.has("benchmarks")) {
@@ -2458,9 +3982,15 @@ Design parse_design(const json& doc) {
   // ---- mechanics and thermal analyses ----
   if (r.has("mechanics")) {
     Node n = r.at("mechanics");
-    n.only({"supports", "pressures", "cooldown", "symmetry_planes", "probes", "external_field", "notes"});
+    n.only({"supports", "pressures", "cooldown", "magnetic_stress_form", "symmetry_planes", "probes", "external_field",
+            "notes"});
     auto& mm = d.mechanics;
     mm.enabled = true;
+    mm.magnetic_stress_form = n.str("magnetic_stress_form", "dipole");
+    if (mm.magnetic_stress_form != "dipole" && mm.magnetic_stress_form != "minkowski")
+      throw Error("mechanics.magnetic_stress_form must be \"dipole\" or \"minkowski\"", n.path + "/magnetic_stress_form",
+                  "\"dipole\" (the default): the interior magnetic stress sym(H B^T) - mu0 |H|^2/2 I; \"minkowski\": "
+                  "sym(H B^T) - (H . B - w) I (docs/physics/forces.md, \"Magnetic loads for the mechanics\").");
     if (d.fullwave.rf_only) throw Error("mechanics needs the static solve, which fullwave.rf_only skips", n.path);
     for (const char* k : {"symmetry_planes", "probes", "external_field"})
       if (n.has(k) && d.symmetry != "3d") throw Error(std::string("mechanics.") + k + " is for 3D designs", n.path + "/" + k);
@@ -2507,6 +4037,22 @@ Design parse_design(const json& doc) {
         if (pl.on == pl.from) throw Error("a pressure load needs two different sides", q.path);
         mm.pressures.push_back(pl);
       }
+    }
+    // A structural region that is magnetic and carries current: the divergence of the interior magnetic stress already
+    // contains the force on the current (mu0 J x H), so the Lorentz load and the magnetic loads would count it twice.
+    for (const Winding& w : d.windings) {
+      const Material& mt = d.material_of_region(w.region);
+      const bool magnetic = mt.kind == MaterialKind::Iron || (mt.kind == MaterialKind::Linear && mt.mu_r != 1.0);
+      if (!magnetic || !mt.mech.given) continue;
+      throw Error(strcat("the winding region '", w.region, "' is magnetic (material '",
+                         mt.name, "', mu_r ", mt.mu_r,
+                         ") and part of the structure: the mechanics cannot load a region that is magnetic and carries "
+                         "current (its interior magnetic stress already contains the force on the current, which the "
+                         "Lorentz load would add again)"),
+                  "/mechanics",
+                  "Model the winding as a non-magnetic region (mu_r 1) next to the magnetic part, or drop the "
+                  "material's \"mechanical\" block so that the winding is not part of the structure.",
+                  model::codes::mechanics_magnetic_current_region);
     }
   }
   if (r.has("thermal")) {
@@ -2622,6 +4168,7 @@ Design parse_design(const json& doc) {
       a.only({"cycles", "tol", "reduction", "max_elements", "watch"});
       m.adapt.cycles = static_cast<int>(a.num("cycles", 4.0));
       if (a.has("watch")) {
+        m.adapt.watch_given = true;
         Node w = a.at("watch");
         if (!w.j.is_array() || w.j.empty())
           throw Error("adapt.watch must be a non-empty array of \"Psi\", \"L_p\", \"W_mag\", \"Gamma\"", w.path);
@@ -2708,6 +4255,128 @@ Design parse_design(const json& doc) {
                     "the 'hts' section.");
     }
   }
+  // Combinations with a region of kind soft_magnetic (a nonlinear magnetic law) that the document alone decides:
+  // refused here, so that validate, resolve, mesh and Design(...) refuse them before a solve (the engines keep their
+  // checks as backstops); what only the mesh decides stays in the engines (validate lists it as a deferred finding).
+  {
+    std::vector<std::string> law_regions, magnetic_regions;
+    for (const Region& g : d.regions) {
+      const Material& m = d.materials.at(g.material);
+      const bool law = m.kind == MaterialKind::Iron;
+      if (law && std::find(law_regions.begin(), law_regions.end(), g.name) == law_regions.end())
+        law_regions.push_back(g.name);
+      if ((law || (m.kind == MaterialKind::Linear && m.mu_r != 1.0)) &&
+          std::find(magnetic_regions.begin(), magnetic_regions.end(), g.name) == magnetic_regions.end())
+        magnetic_regions.push_back(g.name);
+    }
+    auto quoted = [](const std::vector<std::string>& names) {
+      std::string s;
+      for (size_t i = 0; i < names.size(); ++i)
+        s += (i == 0 ? "" : (i + 1 == names.size() ? " and " : ", ")) + ("'" + names[i] + "'");
+      return s;
+    };
+    if (!law_regions.empty() && d.background.type == "grid" && d.background.interpolation == "bilinear")
+      throw Error("a bilinear background grid (interpolation \"bilinear\") with magnetic material (" +
+                      quoted(magnetic_regions) +
+                      "): the bilinear interpolant of B has kinks along the grid lines, so it is not curl-free, and "
+                      "inside magnetic material its curl acts as currents; a nonlinear magnetic law needs a curl-free "
+                      "background",
+                  "/background/interpolation",
+                  "Use \"interpolation\": \"hermite\" (the default: a bicubic flux function, whose B is "
+                  "divergence-free, consistent with the flux and without kinks; its curl is the interpolation error, "
+                  "which falls with the grid spacing).",
+                  model::codes::background_bilinear_grid, json{{"regions", magnetic_regions}}.dump());
+    if (!law_regions.empty() && is3d) {
+      bool persistent = false;
+      for (const Winding& w : d.windings)
+        for (const Circuit& c : d.circuits)
+          if (c.name == w.circuit && c.kind == Circuit::Kind::Persistent) persistent = true;
+      if (persistent)
+        throw Error("persistent circuits with nonlinear iron are not available in 3D yet", "/circuits",
+                    "Use the axisymmetric engine, or linear iron (material kind 'linear').",
+                    model::codes::route_not_implemented);
+    }
+    if (!law_regions.empty() && d.hts.enabled && !d.background.type.empty())
+      throw Error(strcat("the critical-state ('hts') analysis is not available with a background field and a "
+                         "nonlinear magnetic law (region", law_regions.size() > 1 ? "s " : " ", quoted(law_regions),
+                         "): it linearizes iron at its mu_r and does not include a background field's drive of "
+                         "magnetic regions, so it would disagree with the static solve, which evaluates the law at "
+                         "the total field"),
+                  "/hts",
+                  "Give the background's magnet as windings instead of a 'background', or drop the 'hts' section "
+                  "(the static solve then takes the background with the nonlinear law).",
+                  model::codes::route_not_implemented);
+  }
+  // Full-wave analyses through a region of an object magnetic law. The static law's tangent and secant hold only well
+  // below the material's relaxation and gyromagnetic frequencies, which full-wave sweeps reach, so a sweep needs the
+  // reversible data of bh.small_signal whose frequency rows (of both tables) cover every swept frequency: the list, the
+  // points of f_min/f_max, or the ends of a 3D adaptive band. With frequency-dependent data the eigenproblem would be
+  // nonlinear in the frequency: eigenmodes through such a region are refused. Decided by the document, so that
+  // validate, resolve, mesh and Design(...) refuse alike.
+  if (d.fullwave.enabled) {
+    std::map<std::string, std::vector<std::string>> object_regions;  // material -> its regions
+    for (const Region& g : d.regions) {
+      const Material& m = d.materials.at(g.material);
+      if (m.kind == MaterialKind::Iron && m.bh.object) object_regions[g.material].push_back(g.name);
+    }
+    const FullWaveSpec& fw = d.fullwave;
+    if (!object_regions.empty() && fw.modes > 0) {
+      std::vector<std::string> mats;
+      for (const auto& [name, regs] : object_regions) mats.push_back(name);
+      throw model::msg::coded(
+          "full-wave eigenmodes through a region of an object magnetic law (material " +
+              model::msg::quoted_and(mats) + ") are not implemented: the reversible permeability depends on the "
+              "frequency, so the eigenproblem is nonlinear in it",
+          "/fullwave/modes",
+          "Sweep the frequency instead (fullwave.frequencies, with reversible data covering them) and read the "
+          "resonances from Z, or give the material a linear permeability for the eigenmode search.",
+          model::codes::route_not_implemented,
+          json{{"materials", mats}, {"operation", "fullwave.modes"}, {"implemented", false}});
+    }
+    // a 3D PML layer stretches one complex scalar reluctivity per element, not an object law's bias tensor
+    if (d.symmetry == "3d")
+      for (size_t i = 0; i < fw.pml.size(); ++i)
+        for (size_t k = 0; k < fw.pml[i].at("regions").size(); ++k) {
+          const std::string rn = fw.pml[i].at("regions").at(k).get<std::string>();
+          const Region* g = d.find_region(rn);
+          if (g && object_regions.count(g->material))
+            throw model::msg::coded(
+                "the PML layer region '" + rn + "' is of the object magnetic law of the material '" + g->material +
+                    "': a 3D PML layer stretches one scalar reluctivity per element, not the law's bias tensor; not "
+                    "implemented",
+                strcat("/fullwave/pml/", i, "/regions/", k),
+                "Give the PML layer a linear (or vacuum) material: the layer absorbs the outgoing wave and need not "
+                "be the magnetic material.",
+                model::codes::route_not_implemented,
+                json{{"region", rn}, {"material", g->material}, {"implemented", false}});
+        }
+    std::vector<double> swept = fw.frequencies;
+    if (fw.adaptive.enabled) swept.insert(swept.end(), {fw.adaptive.f_min_Hz, fw.adaptive.f_max_Hz});
+    for (const auto& [name, regs] : object_regions) {
+      if (swept.empty()) break;
+      const Material& m = d.materials.at(name);
+      const std::string where = "/materials/" + name + "/bh";
+      json det = {{"material", name}, {"regions", regs}, {"model", m.bh.small_signal_model},
+                  {"swept_f_min_Hz", *std::min_element(swept.begin(), swept.end())},
+                  {"swept_f_max_Hz", *std::max_element(swept.begin(), swept.end())}};
+      if (m.bh.small_signal_model != "reversible")
+        throw model::msg::reversible_data_required(name, m.bh.small_signal_model, {}, det, where);
+      const PermeabilityTable& p = m.bh.mu_r_parallel;
+      const PermeabilityTable& t = m.bh.mu_r_transverse;
+      const double lo = std::max(p.f_Hz.front(), t.f_Hz.front()), hi = std::min(p.f_Hz.back(), t.f_Hz.back());
+      std::vector<double> uncovered;
+      for (double f : swept)  // the rows' own ends are covered (relative 1e-9: f_min/f_max points are computed)
+        if ((f < lo * (1 - 1e-9) || f > hi * (1 + 1e-9)) &&
+            std::find(uncovered.begin(), uncovered.end(), f) == uncovered.end())
+          uncovered.push_back(f);
+      if (!uncovered.empty()) {
+        det["rows_f_min_Hz"] = lo;
+        det["rows_f_max_Hz"] = hi;
+        det["uncovered_f_Hz"] = uncovered;
+        throw model::msg::reversible_data_required(name, m.bh.small_signal_model, uncovered, det, where + "/small_signal");
+      }
+    }
+  }
   // thin magnetic layers: the axisymmetric magnetostatic (A_phi) problems only
   for (size_t i = 0; i < d.curves.size(); ++i) {
     const Curve& c = d.curves[i];
@@ -2716,7 +4385,7 @@ Design parse_design(const json& doc) {
     if (d.symmetry != "axisymmetric")
       throw Error(strcat("curve '", c.name, "' is a thin magnetic layer, which only axisymmetric designs support (this "
                          "design is '", d.symmetry, "')"),
-                  where, "Mesh the shield through its thickness as a region with a linear or iron material.");
+                  where, "Mesh the shield through its thickness as a region with a linear or soft_magnetic material.");
     if (d.mesh.adapt.cycles > 0)
       throw Error(strcat("curve '", c.name, "' is a thin magnetic layer, and mesh.adapt cannot be used with thin "
                          "layers: its error indicator counts the layer's jump in B_n as error and refines the mesh "
@@ -2736,6 +4405,7 @@ Design parse_design(const json& doc) {
                   strcat("Remove the '", other, "' section, or mesh the shield through its thickness as a region "
                          "(docs/physics/thin_magnetic_layer.md, \"Not modelled\")."));
   }
+  check_background(d);
   return d;
 }
 
@@ -2800,6 +4470,7 @@ static json em_design_schema() {
                           {"items", obj({{"on", str}, {"from", str}, {"p_Pa", num}, {"notes", str}},
                                         {"on", "p_Pa"})}}},
            {"cooldown", {{"type", "boolean"}}},
+           {"magnetic_stress_form", {{"enum", {"dipole", "minkowski"}}}},
            {"notes", str}});
   json thermal_spec =
       obj({{"fixed", {{"type", "array"},
@@ -2810,8 +4481,89 @@ static json em_design_schema() {
            {"notes", str}},
           {"fixed"});
   // ---- end mechanical / thermal blocks ----
-  json material = obj({{"kind", {{"enum", {"vacuum", "linear", "iron", "superconductor", "conductor"}}}},
-                       {"mu_r", num}, {"eps_r", num}, {"tan_delta", num}, {"sigma_S_m", num}, {"bh", {{"enum", {"knee", "table"}}}}, {"B_sat", num}, {"B", arr}, {"H", arr},
+  const json bh_column = {{"type", "array"}, {"items", {{"anyOf", json::array({{{"type", "number"}}, {{"type", "string"}}})}}}};
+  const json bh_rows = {{"type", "array"}, {"items", bh_column}};
+  const json permeability_table = {{"type", "object"}, {"additionalProperties", false},
+                                   {"required", {"f_Hz", "B_T", "re", "im"}},
+                                   {"properties", {{"f_Hz", bh_column}, {"B_T", bh_column}, {"re", bh_rows}, {"im", bh_rows}}}};
+  const json small_signal = {{"type", "object"}, {"additionalProperties", false},
+                             {"properties", {{"model", {{"enum", model::msg::small_signal_models()}}},
+                                             {"mu_r_parallel", permeability_table},
+                                             {"mu_r_transverse", permeability_table}}}};
+  const json curve_enum = {{"enum", {"anhysteretic", "initial", "normal", "unknown"}}};
+  const json bh_table = {
+      {"type", "object"}, {"additionalProperties", false}, {"required", {"law", "H_A_m"}},
+      {"properties", {{"law", {{"const", "table"}}}, {"H_A_m", bh_column}, {"B_T", bh_column}, {"M_A_m", bh_column}, {"J_T", bh_column},
+                      {"resolution", {{"type", "object"}, {"additionalProperties", false},
+                                      {"properties", {{"H_A_m", num}, {"B_T", num}, {"M_A_m", num}, {"J_T", num}}}}},
+                      {"repair", {{"enum", {"monotone_fit"}}}},
+                      {"curve", curve_enum},
+                      {"interpolation", {{"enum", {"monotone_cubic"}}}},
+                      {"out_of_range", {{"enum", {"saturation", "approach_to_saturation", "error"}}}},
+                      {"Ms_A_m", num}, {"T_K", num}, {"at_T_K", num}, {"source", str}}},
+      {"oneOf", json::array({{{"required", {"B_T"}}}, {{"required", {"M_A_m"}}}, {{"required", {"J_T"}}}})}};
+  // a single law of an analytic, expression or knee kind: its own keys, with the common ones (curve, T_K, at_T_K, source)
+  auto bh_kind = [&](const std::string& kind, json props, json required) {
+    props["law"] = {{"const", kind}};
+    props["curve"] = curve_enum;
+    props["T_K"] = num;
+    props["at_T_K"] = num;
+    props["source"] = str;
+    json o = obj(props, required);
+    return o;
+  };
+  json bh_singles = json::array({bh_table});
+  for (const char* fam : {"langevin", "brillouin", "tanh", "froehlich_kennelly", "arctan"}) {
+    json props = {{"Ms_A_m", num}, {"Js_T", num}, {"a_A_m", num}, {"mu_r_initial", num}};
+    json req = {"law"};
+    if (std::string(fam) == "brillouin") {
+      props["J"] = num;
+      req = {"law", "J"};
+    }
+    json o = bh_kind(fam, props, req);
+    o["allOf"] = json::array({{{"oneOf", json::array({{{"required", {"Ms_A_m"}}}, {{"required", {"Js_T"}}}})}},
+                              {{"oneOf", json::array({{{"required", {"a_A_m"}}}, {{"required", {"mu_r_initial"}}}})}}});
+    bh_singles.push_back(o);
+  }
+  bh_singles.push_back(bh_kind("brauer", {{"k1_m_H", num}, {"k2_1_T2", num}, {"k3_m_H", num}}, {"law", "k1_m_H", "k2_1_T2", "k3_m_H"}));
+  bh_singles.push_back(bh_kind("marrocco", {{"alpha", num}, {"tau", num}, {"c", num}, {"epsilon", num}}, {"law", "alpha", "tau", "c", "epsilon"}));
+  bh_singles.push_back(bh_kind("smooth_knee", {{"mu_r", num}, {"B_sat_T", num}, {"knee_width_T", num}}, {"law", "mu_r", "B_sat_T"}));
+  bh_singles.push_back(bh_kind("knee", {{"mu_r", num}, {"B_sat_T", num}, {"allow_c0", {{"type", "boolean"}}}}, {"law", "mu_r", "B_sat_T"}));
+  bh_singles.push_back(bh_kind("expression",
+                               {{"of", {{"type", "array"}, {"items", str}, {"minItems", 1}, {"maxItems", 1}}}, {"gives", str}, {"expr", str},
+                                {"range", {{"type", "object"}}}, {"parameters", {{"type", "object"}, {"additionalProperties", num}}},
+                                {"out_of_range", {{"enum", {"saturation", "error"}}}}},
+                               {"law", "of", "gives", "expr", "range"}));
+  const json bh_temperature = {
+      {"type", "object"}, {"additionalProperties", false}, {"required", {"law", "at_T_K", "curves"}},
+      {"properties", {{"law", {{"const", "temperature"}}}, {"at_T_K", num}, {"interpolation", {{"enum", {"linear_in_T"}}}}, {"source", str},
+                      {"curves", {{"type", "array"}, {"minItems", 1},
+                                  {"items", {{"allOf", json::array({{{"oneOf", bh_singles}}, {{"required", {"T_K"}}}})}}}}}}}};
+  json bh_of_law = bh_singles;
+  bh_of_law.push_back(bh_temperature);
+  const json bh_effective = {
+      {"type", "object"}, {"additionalProperties", false}, {"required", {"law", "of_law", "method", "sinusoidal"}},
+      {"properties", {{"law", {{"const", "effective"}}}, {"of_law", {{"oneOf", bh_of_law}}},
+                      {"method", {{"enum", {"simple_energy", "average_energy", "first_harmonic"}}}},
+                      {"sinusoidal", {{"enum", {"H", "B"}}}}, {"range", {{"type", "object"}}},
+                      {"out_of_range", {{"enum", {"saturation", "error"}}}}, {"source", str}}}};
+  const json bh_plugin = {
+      {"type", "object"}, {"additionalProperties", false}, {"required", {"law", "library"}},
+      {"properties", {{"law", {{"const", "plugin"}}}, {"library", {{"type", "string"}, {"minLength", 1}}},
+                      {"parameters", {{"type", "object"}}}, {"sha256", {{"type", "string"}, {"pattern", "^[0-9a-fA-F]{64}$"}}},
+                      {"curve", curve_enum}, {"source", str}}}};
+  json bh_all = bh_singles;
+  bh_all.push_back(bh_temperature);
+  bh_all.push_back(bh_effective);
+  bh_all.push_back(bh_plugin);
+  // the material's own law (not a member of a family or an effective curve's base) takes bh.small_signal; a plug-in is
+  // an object law too
+  for (json& o : bh_all) o["properties"]["small_signal"] = small_signal;
+  json bh_one = {{"enum", {"knee", "table"}}};
+  bh_all.insert(bh_all.begin(), bh_one);
+  const json bh_schema = {{"oneOf", bh_all}};
+  json material = obj({{"kind", {{"enum", {"vacuum", "linear", "soft_magnetic", "iron", "superconductor", "conductor"}}}},
+                       {"mu_r", num}, {"eps_r", num}, {"tan_delta", num}, {"sigma_S_m", num}, {"bh", bh_schema}, {"B_sat", num}, {"B", arr}, {"H", arr},
                        {"density", num}, {"warm", {{"type", "boolean"}}}, {"cost_per_kg", num},
                        {"rf", {{"type", "object"}}},
                        {"mechanical", mechanical}, {"thermal", thermal_mat}},
@@ -2860,10 +4612,33 @@ static json em_design_schema() {
                         {"port_boundary", str},
                         {"inside_point", pt}, {"toward", pt3}, {"notes", str}},
                        {"type"})},
-        {"background", obj({{"type", {{"enum", {"uniform", "grid"}}}}, {"Bz", num}, {"r", arr}, {"z", arr},
-                            {"Br", arr}, {"Bz_grid", arr}, {"scale", num},
-                            {"interpolation", {{"enum", {"hermite", "bilinear"}}}}, {"source", str}, {"notes", str}},
-                           {"type"})},
+        {"background", [&] {
+           // the kinds' keys (each kind takes its own subset: docs/design_format.md, "Background field"); a sum's
+           // terms are background objects of the other kinds
+           json bg = obj({{"type", {{"enum", {"uniform", "grid", "loop", "dipole", "grid_A", "sum"}}}}, {"Bz", num},
+                          {"B", arr}, {"axis", arr}, {"center", arr}, {"r", arr}, {"z", arr}, {"Br", arr},
+                          {"Bz_grid", arr}, {"radius", num}, {"ampere_turns", num}, {"moment_A_m2", arr},
+                          {"x", arr}, {"y", arr}, {"Ax", arr}, {"Ay", arr}, {"Az", arr}, {"file", str},
+                          {"gauge", {{"enum", {"unspecified", "free_space"}}}}, {"psi", {{"type", "boolean"}}},
+                          {"scale", num}, {"interpolation", {{"enum", {"hermite", "bilinear"}}}}, {"source", str},
+                          {"notes", str}},
+                         {"type"});
+           bg["properties"]["terms"] = {{"type", "array"}, {"items", {{"type", "object"}}}, {"minItems", 1},
+                                        {"maxItems", 256}};
+           return bg;
+         }()},
+        {"solver", obj({{"static", obj({{"initial_guess", {{"enum", {"zero", "transparent", "linear",
+                                                                       "secant_background"}}}},
+                                         {"continuation", {{"oneOf", json::array({
+                                             json{{"enum", {"auto"}}},
+                                             obj({{"scale", {{"enum", {"sources"}}}},
+                                                  {"factors", {{"type", "array"}, {"items", num}, {"minItems", 1}}}},
+                                                 {"scale", "factors"})})}}},
+                                         {"newton_rtol", num}, {"max_iterations", num}, {"gauge_refresh", num},
+                                         {"linear", obj({{"tolerance", {{"enum", {"fixed", "eisenstat_walker"}}}},
+                                                         {"preconditioner", {{"enum", {"tangent", "secant"}}}},
+                                                         {"krylov", {{"enum", {"pcg", "fgmres"}}}},
+                                                         {"lagging", num}, {"eta_max", num}})}})}})},
         {"fullwave", obj({{"frequencies", {{"type", "array"}, {"items", num}}}, {"f_min", num}, {"f_max", num},
                           {"points", num},
                           {"adaptive", obj({{"f_min_Hz", num}, {"f_max_Hz", num}, {"tolerance", num},
@@ -2940,21 +4715,11 @@ static json em_design_schema() {
 json design_schema() { return model::add_model_branch(em_design_schema()); }
 
 json resolved_geometry(const Design& d) {
-  auto kind_name = [](MaterialKind k) -> const char* {
-    switch (k) {
-      case MaterialKind::Vacuum: return "vacuum";
-      case MaterialKind::Linear: return "linear";
-      case MaterialKind::Iron: return "iron";
-      case MaterialKind::Superconductor: return "superconductor";
-      case MaterialKind::Conductor: return "conductor";
-    }
-    return "vacuum";
-  };
   const bool is3d = d.symmetry == "3d";
   json regions = json::array(), curves = json::array(), materials = json::object();
   for (const auto& g : d.regions) {
     const Material& m = d.materials.at(g.material);
-    json r = {{"name", g.name}, {"material", g.material}, {"kind", kind_name(m.kind)}};
+    json r = {{"name", g.name}, {"material", g.material}, {"kind", material_kind_label(m)}};
     if (is3d) r["solid"] = g.solid.resolved();
     else r["shape"] = g.shape.resolved();
     if (g.mesh_size > 0) r["mesh_size"] = g.mesh_size;
@@ -2963,11 +4728,16 @@ json resolved_geometry(const Design& d) {
   }
   for (const auto& c : d.curves) {
     const Material& m = d.materials.at(c.material);
-    curves.push_back({{"name", c.name}, {"material", c.material}, {"kind", kind_name(m.kind)}, {"path", c.path.resolved()}});
+    curves.push_back({{"name", c.name}, {"material", c.material}, {"kind", material_kind_label(m)}, {"path", c.path.resolved()}});
   }
   for (const auto& [name, m] : d.materials)
-    materials[name] = {{"kind", kind_name(m.kind)}, {"mu_r", m.mu_r}, {"eps_r", m.eps_r}, {"tan_delta", m.tan_delta},
+    materials[name] = {{"kind", material_kind_label(m)}, {"mu_r", m.mu_r}, {"eps_r", m.eps_r}, {"tan_delta", m.tan_delta},
                        {"sigma_S_m", m.sigma_S_m}, {"rf_model", m.rf.model}};
+  for (const auto& [name, m] : d.materials)
+    if (m.bh.object) materials[name]["bh"] = m.bh.summary;
+  for (const auto& [name, m] : d.materials)
+    if (m.bh.kind == "plugin" && m.kind == MaterialKind::Iron)
+      materials[name]["mu_r"] = std::isfinite(m.bh.plugin_mu_r) ? json(m.bh.plugin_mu_r) : json(nullptr);
   json mesh = {{"order", d.mesh.order}, {"size", d.mesh.size}, {"surface_size", d.mesh.surface_size},
                {"domain_radius", d.mesh.domain_radius}, {"domain_center_z", d.mesh.domain_center_z},
                {"symmetry", d.mesh.symmetry}, {"remove_pec", d.mesh.remove_pec}};
@@ -2980,6 +4750,71 @@ json resolved_geometry(const Design& d) {
     out["pickup"] = {{"type", k}, {"conductor", p.conductor}, {"port", p.port}};
     if (!p.port_boundary.empty()) out["pickup"]["port_boundary"] = p.port_boundary;
   }
+  write_findings(out, d.findings);
+  return out;
+}
+
+json finding_json(const EmFinding& f) {
+  json j = error_json(f.error);
+  j.erase("ok");
+  switch (f.kind) {
+    case EmFinding::Kind::error: j["kind"] = "error"; break;
+    case EmFinding::Kind::unavailable: j["kind"] = "unavailable"; break;
+    case EmFinding::Kind::deferred: j["kind"] = "deferred"; break;
+    case EmFinding::Kind::warning: j["kind"] = "warning"; break;
+    case EmFinding::Kind::info: j["kind"] = "info"; break;
+  }
+  return j;
+}
+
+void write_findings(json& out, const std::vector<EmFinding>& findings) {
+  if (findings.empty()) return;
+  json list = json::array();
+  for (const EmFinding& f : findings) list.push_back(finding_json(f));
+  out["findings"] = std::move(list);
+}
+
+void append_finding(Design& d, EmFinding f) {
+  AXMP_REQUIRE(f.kind == EmFinding::Kind::deferred || f.kind == EmFinding::Kind::warning ||
+                   f.kind == EmFinding::Kind::info,
+               "internal: a finding of kind \"" + finding_json(f).value("kind", std::string()) +
+                   "\" is a refusal and is thrown, never listed (" +
+                   (f.error.code().empty() ? std::string("no code") : f.error.code()) + ": " + f.error.message() + ")");
+  d.findings.push_back(std::move(f));
+}
+
+json validate_json(const Design& d, bool command_line) {
+  json out = command_line ? json{{"ok", true}, {"name", d.name}, {"regions", d.regions.size()},
+                                 {"curves", d.curves.size()}, {"windings", d.windings.size()}}
+                          : json{{"ok", true}, {"name", d.name}, {"parameters", d.parameters}};
+  // What only the mesh decides is listed as deferred (decided at `mesh` and `solve`), for the designs where it can
+  // refuse: a grid background with a nonlinear magnetic law (its edge across that material). Listed here only, never
+  // in the design's findings, so it does not reach results.json.
+  std::vector<EmFinding> listed = d.findings;
+  bool law = false;
+  for (const Region& g : d.regions) law = law || d.materials.at(g.material).kind == MaterialKind::Iron;
+  bool grid = d.background.type == "grid" || d.background.type == "grid_A";
+  for (const Background& t : d.background.terms) grid = grid || t.type == "grid" || t.type == "grid_A";
+  if (law && grid)
+    listed.push_back({EmFinding::Kind::deferred,
+                      Error("whether the edge of the background grid crosses magnetic material with a nonlinear law "
+                            "(refused: the background jumps to zero at the edge, a current sheet inside that "
+                            "material) is decided on the mesh, at `mesh` and `solve`",
+                            "/background",
+                            "Make the grid's r and z ranges cover the magnetic material with a margin.",
+                            model::codes::background_grid_edge)});
+  // A plug-in law is loaded and checked only by a solve with plug-ins enabled: whether it loads is decided there.
+  for (const auto& [name, m] : d.materials)
+    if (m.kind == MaterialKind::Iron && m.bh.kind == "plugin")
+      listed.push_back({EmFinding::Kind::deferred,
+                        Error("the magnetic-law plug-in '" + m.bh.doc.value("library", std::string()) + "' of the material '" + name +
+                                  "' is loaded and checked only by a solve with plug-ins enabled; whether it loads (and the "
+                                  "material's mu_r, its initial slope) is decided there",
+                              "/materials/" + name + "/bh",
+                              "Solve with `axmp solve --allow-plugins` or `Design.solve(allow_plugins=True)`: loading a plug-in "
+                              "runs its code. Validation, resolve, meshing and the MCP server never load one.",
+                              model::codes::law_plugin_refused)});
+  write_findings(out, listed);
   return out;
 }
 

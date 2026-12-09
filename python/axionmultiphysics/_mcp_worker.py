@@ -23,6 +23,7 @@ from typing import Any
 
 import axionmultiphysics as axmp
 from axionmultiphysics._error_payload import error_payload
+from axionmultiphysics.results import ENERGY_UNDEFINED, energy_undefined
 
 # Fractions of a single solve reached when the C++ engine logs these messages.  Progress is
 # clamped to be monotone, so an unrecognised line just repeats the last fraction with a new message.
@@ -59,6 +60,11 @@ def compact(res: "axmp.Results") -> dict:
            "benchmarks": data.get("benchmarks"),
            "mesh": {"elements": data["mesh"]["elements"], "dofs": data["mesh"]["dofs"], "order": data["mesh"]["order"]},
            "timing": data.get("timing")}
+    from .results import solve_status
+
+    status, reason = solve_status(data)
+    if status != "converged":   # the results are written and marked: say why they are not trustworthy
+        out["status"], out["reason"] = status, reason
     forces = out.get("forces")
     if isinstance(forces, dict) and "distributions" in forces:
         # the sample arrays can be large: summarise them and point at the full results file
@@ -154,9 +160,23 @@ def mqs_validity(sweep: list[dict], tolerances=(0.01, 0.05, 0.10)) -> dict | Non
     return out
 
 
+class MetricRefused(ValueError):
+    """A metric the design cannot have (the same at every point of a search): raised with its `code`."""
+
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+
+
 def metric(res: "axmp.Results", which: str, benchmark: str) -> float:
     """Objective value; designs that exceed cost.sc_wall_cap / cost.B_peak_cap are penalised by
-    (1 + 10 * violation), violation = max(field/cap - 1, 0) at the size the metric refers to."""
+    (1 + 10 * violation), violation = max(field/cap - 1, 0) at the size the metric refers to. Every metric is built
+    from the stored energy: for a design whose energy is not defined (a background field with a nonlinear magnetic
+    law) it is refused with a ValueError whose ``code`` is ``static.energy_undefined``."""
+    if which in ("cost", "cost_optimal", "W", "minus_g") and energy_undefined(res.data):
+        raise MetricRefused(f"the metric {which!r} is built from the stored magnetic energy, which is not defined for "
+                            "a design with a background field and a nonlinear magnetic law (static.energy_undefined)",
+                            ENERGY_UNDEFINED)
     b = res.benchmark(benchmark)
     opt = b.get("cost_optimal_size")
     if which == "cost":
@@ -216,8 +236,13 @@ def job_sweep(job: dict) -> dict:
                      "F_over_F_req": b.get("F_over_F_req"), "W_at_req_J": b.get("W_mag_at_req_J"),
                      "B_max_at_req_T": b.get("B_max_at_req_T"),
                      "sc_surface_at_req_T": b.get("superconductor_surface_at_req_T"),
-                     "cost_MCHF": b.get("cost", {}).get("total_MCHF"),
+                     "cost_MCHF": (b.get("cost") or {}).get("total_MCHF"),
                      "cost_optimal_MCHF": (b.get("cost_optimal_size") or {}).get("cost", {}).get("total_MCHF")})
+        from .results import solve_status
+
+        status, reason = solve_status(res.data)
+        if status != "converged":
+            rows[-1]["status"], rows[-1]["reason"] = status, reason
     return {"ok": True, "benchmark": bench, "rows": rows}
 
 
@@ -243,7 +268,15 @@ def job_optimize(job: dict) -> dict:
         try:
             # the objective does not use forces, and the run directory is reused every evaluation
             res = d.solve(workdir=root / "current", verbose=1, self_force=False, force_samples=0)
+            from .results import solve_status
+            status, reason = solve_status(res.data)
+            if status != "converged":   # a non-converged solve is a failed evaluation, never a value
+                hist.append({"x": dict(zip(keys, x.tolist())), "status": status,
+                             "error": f"the static nonlinear solve did not converge ({reason})"})
+                return 1e30
             val = metric(res, job["metric"], job["benchmark"])
+        except MetricRefused:
+            raise   # the same at every point: stop now, with the code, instead of spending the budget
         except Exception as e:  # noqa: BLE001
             hist.append({"x": dict(zip(keys, x.tolist())), "error": str(e)})
             return 1e30

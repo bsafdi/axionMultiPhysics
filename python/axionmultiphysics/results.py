@@ -87,12 +87,56 @@ def _fmt_location(loc) -> str:
     return "  at " + ", ".join(xs) + (f" ({reg})" if reg else "") if xs or reg else ""
 
 
+ENERGY_UNDEFINED = "static.energy_undefined"
+
+
+def energy_undefined(data: dict) -> bool:
+    """True when results data say that the stored magnetic energy is not defined: ``coupling.W_mag_J`` present and
+    null, which both static engines write for a design with a background field and a nonlinear magnetic law (the
+    energy, ``g_factor`` and the benchmarks' energy and cost at the requirement are then null, with the finding
+    ``static.energy_undefined``). An absent key is not this case."""
+    c = (data or {}).get("coupling") or {}
+    return "W_mag_J" in c and c["W_mag_J"] is None
+
+
+def _fmt_defined(d: dict, key: str, unit: str = "", inner: str | None = None) -> str:
+    """_fmt of d[key] (or d[key][inner]), "not defined" when the key is present and null."""
+    if key in d and d[key] is None:
+        return "not defined"
+    v = d.get(key)
+    if inner is not None:
+        v = (v or {}).get(inner)
+    return _fmt(v, unit)
+
+
 def _fmt(x: float, unit: str = "", digits: int = 4) -> str:
     if x is None:
         return "-"
     if x == 0:
         return f"0 {unit}".strip()
     return f"{x:.{digits}g} {unit}".strip()
+
+
+NOT_CONVERGED_STATUSES = ("not_converged", "law_out_of_range")
+
+
+def solve_status(data: dict) -> tuple[str, str | None]:
+    """(status, reason) of a results document: status "converged", or "not_converged" (a static nonlinear solve ended
+    without converging) or "law_out_of_range" (it converged on a state outside a law declared "error" beyond its
+    range); reason: ``static.nonlinear.reason``, else the static toroidal secant iteration's
+    (``static.toroidal.solver.reason``), else None."""
+    status = data.get("status") or "converged"
+    static = data.get("static") if isinstance(data.get("static"), dict) else {}
+    reason = None
+    nl = static.get("nonlinear")
+    if isinstance(nl, dict) and nl.get("reason"):
+        reason = nl["reason"]
+    else:
+        tor = static.get("toroidal")
+        sv = tor.get("solver") if isinstance(tor, dict) else None
+        if isinstance(sv, dict) and sv.get("reason"):
+            reason = sv["reason"]
+    return status, reason
 
 
 class Results:
@@ -111,6 +155,26 @@ class Results:
         self.workdir.mkdir(parents=True, exist_ok=True)
         (self.workdir / "results.json").write_text(json.dumps(self.data, indent=2))
 
+    # ------------------------------------------------------------ status
+    @property
+    def status(self) -> str:
+        """"converged", or "not_converged" when a static nonlinear solve ended without converging (the results are
+        written and every derived output carries ``"status": "not_converged"``; :attr:`reason` says why), or
+        "law_out_of_range"."""
+        return solve_status(self.data)[0]
+
+    @property
+    def converged(self) -> bool:
+        """True unless :attr:`status` says otherwise."""
+        return self.status == "converged"
+
+    @property
+    def reason(self) -> str | None:
+        """Why the static nonlinear solve did not converge (``static.nonlinear.reason``, or the toroidal secant
+        iteration's): "iteration_cap", "line_search_collapsed", "linear_solve_failed", "law_not_finite",
+        "continuation_step_underflow" or "law_out_of_range"; None for a converged solve."""
+        return solve_status(self.data)[1]
+
     # ------------------------------------------------------------ numbers
     @property
     def coupling(self) -> dict:
@@ -123,8 +187,13 @@ class Results:
         Per winding: ``Fz_N`` and ``radial_force_per_radian_N`` (the hoop load); for a powered
         azimuthal winding also ``Fz_self_N`` (the numerical self-force, exactly zero in theory, so
         the error bar on ``Fz_N``) and ``Fz_excluding_self_N`` (the force from all other sources --
-        the number to quote for a linear design).  Per body: ``superconductor:<name>`` /
-        ``iron:<name>`` Maxwell pressure forces.  ``closure`` is the Newton's-third-law sum over all
+        the number to quote for a linear design).  Per body: ``superconductor:<name>`` (the volume form of the
+        Maxwell stress over a vacuum layer around the body, ``method`` says which form;
+        docs/physics/forces.md) and ``iron:<name>`` / ``magnetic:<name>`` (the same volume form for an isolated
+        body, ``Fz_surface_N`` the surface traction; for a body in contact with another magnetic body the surface
+        traction with the virtual-gap traction on the contact faces, the gap-opening force, with ``contact`` per
+        neighbour; ``method`` says which).
+        ``closure`` is the Newton's-third-law sum over all
         bodies, which must vanish.  ``distributions`` holds the distributed load of each body; plot
         it with :func:`axionmultiphysics.plots.force_distribution`.
         """
@@ -146,13 +215,14 @@ class Results:
         return self.coupling.get("F_SI_T4_H2_m8", 0.0)
 
     @property
-    def W(self) -> float:
-        """Stored magnetic energy [J]."""
+    def W(self) -> float | None:
+        """Stored magnetic energy [J]; None when it is not defined (a background field with a nonlinear magnetic law:
+        the finding ``static.energy_undefined``)."""
         return self.coupling.get("W_mag_J", 0.0)
 
     @property
-    def g(self) -> float:
-        """Geometric factor g = Psi^2/(L_p W R^2) (natural units)."""
+    def g(self) -> float | None:
+        """Geometric factor g = Psi^2/(L_p W R^2) (natural units); None when the stored energy is not defined."""
         return self.coupling.get("g_factor", 0.0)
 
     @property
@@ -454,19 +524,23 @@ class Results:
     # ------------------------------------------------------------ text
     def summary(self) -> str:
         c, f = self.coupling, self.data.get("fields", {})
-        lines = [f"design {self.design.name!r}",
+        head = f"design {self.design.name!r}"
+        if not self.converged:
+            head += (f": NOT CONVERGED ({self.reason or self.status}); the static nonlinear solve did not converge, "
+                     "every derived output is marked (see the warnings)")
+        lines = [head,
                  f"  Psi      = {_fmt(c.get('Psi_SI_H_T_m2'), 'H T m^2')}  ({_fmt(c.get('Psi_natural_T_m3'), 'T m^3')} natural)",
                  f"  L_p      = {_fmt(c.get('L_p_H'), 'H')}",
-                 f"  W_mag    = {_fmt(c.get('W_mag_J'), 'J')}",
+                 f"  W_mag    = {_fmt_defined(c, 'W_mag_J', 'J')}",
                  f"  F        = {_fmt(c.get('F_SI_T4_H2_m8'), 'T^4 H^2 m^8')}",
-                 f"  g        = {_fmt(c.get('g_factor'))}",
+                 f"  g        = {_fmt_defined(c, 'g_factor')}",
                  f"  |B|max   = {_fmt(f.get('B_max_T'), 'T')}{_fmt_location(f.get('B_max_location'))}"]
         for k, v in f.get("superconductor_surface_T", {}).items():
             lines.append(f"  SC surface peak [{k}] = {_fmt(v, 'T')}")
         for b in self.data.get("benchmarks", []):
             lines.append(f"  benchmark {b['name']}: F/F_req = {_fmt(b.get('F_over_F_req'))}, "
-                         f"amplitude x{_fmt(b.get('amplitude_scale'))}, W_req = {_fmt(b.get('W_mag_at_req_J'), 'J')}, "
-                         f"B_max = {_fmt(b.get('B_max_at_req_T'), 'T')}, cost = {_fmt(b.get('cost', {}).get('total_MCHF'), 'MCHF')}")
+                         f"amplitude x{_fmt(b.get('amplitude_scale'))}, W_req = {_fmt_defined(b, 'W_mag_at_req_J', 'J')}, "
+                         f"B_max = {_fmt(b.get('B_max_at_req_T'), 'T')}, cost = {_fmt_defined(b, 'cost', 'MCHF', 'total_MCHF')}")
             opt = b.get("cost_optimal_size")
             if opt:
                 lines.append(f"      cost-optimal size: x{_fmt(opt['length_scale'])} -> R = {_fmt(opt['device_radius_m'], 'm')}, "
@@ -532,7 +606,9 @@ class Results:
         ``params`` defaults to every entry of the design's ``parameters``, ``objectives`` to
         Psi, L_p, W_mag, F and the cost of the first benchmark
         (:func:`axionmultiphysics.objectives` lists them all; cost quantities accept a benchmark,
-        e.g. ``"cost:optimistic"``).  ``method``: "adjoint" (discrete adjoint on a morphed
+        e.g. ``"cost:optimistic"``).  When the stored energy is not defined (a background field with a nonlinear
+        magnetic law) the default is Psi, L_p and F, and an objective built from the energy (W_mag, g_factor,
+        W_at_req, cost, cost_optimal) is refused with the code ``static.energy_undefined``.  ``method``: "adjoint" (discrete adjoint on a morphed
         mesh, the default), "fd_morph" (central differences with mesh morphing) or
         "fd_remesh" (central differences with a new mesh per evaluation; the only method for
         nonlinear iron or for parameters that change the mesh topology).  ``step`` is the
@@ -695,7 +771,9 @@ class Results:
 
     def sample_mech(self, r: Sequence[float], z: Sequence[float]) -> dict:
         """Displacement (u_r, u_z [m]), stress (sigma_rr, sigma_zz, sigma_hoop, sigma_rz,
-        von_mises [Pa]) and temperature (T_K) at points (r, z) [m]. `in_structure` /
+        von_mises [Pa]) and temperature (T_K) at points (r, z) [m]. The stress is the total stress: inside
+        magnetic material it includes the interior magnetic stress tau = sym(H B^T) - pi I, which tau_rr,
+        tau_zz, tau_hoop and tau_rz give alone (0 elsewhere in the structure). `in_structure` /
         `in_thermal_domain` flag the points that lie inside each analysis domain."""
         return self._model.sample_mech(list(map(float, r)), list(map(float, z)))
     # ---- end mechanics / thermal ----
@@ -835,7 +913,8 @@ class Results3D(Results):
     :class:`Results`; fields are sampled at (x, y, z) and scenes carry region surfaces plus a slice."""
 
     def sample(self, x: Sequence[float], y: Sequence[float], z: Sequence[float]) -> dict:  # type: ignore[override]
-        """Static field Bx, By, Bz [T] and pickup field per ampere at points (x, y, z) [m]; NaN outside."""
+        """Static field Bx, By, Bz [T] and pickup field per ampere at points (x, y, z) [m]; zero inside superconductors,
+        NaN outside the mesh. ``region_attr`` is the attribute of the element that holds each point."""
         return self._model.sample(list(map(float, x)), list(map(float, y)), list(map(float, z)))
 
     def scene(self, fields: bool = True, **_ignored) -> dict:  # type: ignore[override]

@@ -199,7 +199,10 @@ def test_native_azimuthal_pickup_and_reproducible_mesh(tmp_path):
     assert abs(ra["checks"]["Psi_reciprocity_rel_diff"]) < 1e-10
     assert ra["coupling"]["Psi_SI_H_T_m2"] == pytest.approx(r2.coupling["Psi_SI_H_T_m2"], rel=0.08)  # ND1, coarse
     assert ra["coupling"]["L_p_H"] == pytest.approx(r2.coupling["L_p_H"], rel=0.06)
-    assert not ra["warnings"]
+    # the toroid's superconducting sheath lies 0.04 m from the winding, far below this coarse mesh (0.18 m at the
+    # surfaces): its force layer is squeezed to about 0.1 element heights, a forces.layer_squeezed warning; the test is
+    # about the pickup and the mesh, so it asserts that no other warning is raised
+    assert not [w for w in ra["warnings"] if not w.startswith("forces.")], ra["warnings"]
 
 
 @pytest.mark.skipif(not os.environ.get("AXMP_SLOW"), reason="slow (ND2, about 7 min); set AXMP_SLOW=1")
@@ -233,6 +236,13 @@ def test_background_field_superconducting_sphere_and_ring_3d(tmp_path):
     assert peak == pytest.approx(1.5 * B0, rel=0.05)
     s = r.sample([0.0, 0.0], [0.0, 0.0], [0.6, 0.21])
     assert s["Bz"][0] == pytest.approx(B0 * (1 - (0.2 / 0.6) ** 3), rel=0.01)  # on the axis: B0 (1 - a^3/r^3)
+    # inside the superconductor sample gives exactly zero (the discrete field there is the background's interpolation
+    # error), from the centre to one element below its surface
+    pts = [(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, -0.12, 0.05), (0.07, 0.07, -0.07), (0.0, 0.0, 0.18)]
+    s = r.sample(*zip(*pts))
+    for k in ("Bx", "By", "Bz", "pickup_Bx", "pickup_By", "pickup_Bz"):
+        assert s[k] == [0.0] * len(pts), k
+    assert s["region_attr"] == [2] * len(pts)   # the ball (regions are numbered from 2)
     # ring with zero fluxoid in the background (zero-field cooled, field applied): 3D vs 2D net current
     ring2 = {"name": "ring", "shape": {"rect": {"r": [0.3, 0.34], "z": [-0.02, 0.02]}}, "material": "superconductor"}
     d2 = axmp.Design({"schema": "axionmultiphysics.design/1", "name": "ringbg", "regions": [ring2],

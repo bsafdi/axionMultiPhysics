@@ -1605,17 +1605,20 @@ nlohmann::json error_codes() {
   std::vector<CodeInfo> table = code_table();
   std::sort(table.begin(), table.end(), [](const CodeInfo& a, const CodeInfo& b) { return std::string(a.code) < std::string(b.code); });
   json out = json::array();
-  for (const CodeInfo& c : table) {
-    json kinds = json::array();
-    const std::string all = c.kinds;
+  // "a b c" -> ["a", "b", "c"]
+  auto words = [](const std::string& all) {
+    json list = json::array();
     size_t from = 0;
     while (from < all.size()) {
       const size_t to = all.find(' ', from);
-      kinds.push_back(all.substr(from, to == std::string::npos ? std::string::npos : to - from));
+      list.push_back(all.substr(from, to == std::string::npos ? std::string::npos : to - from));
       from = to == std::string::npos ? all.size() : to + 1;
     }
-    out.push_back({{"code", c.code}, {"kinds", kinds}, {"summary", c.summary}, {"status", c.reserved ? "reserved" : "raised"}});
-  }
+    return list;
+  };
+  for (const CodeInfo& c : table)
+    out.push_back({{"code", c.code}, {"kinds", words(c.kinds)}, {"paths", words(c.paths)}, {"summary", c.summary},
+                   {"status", c.reserved ? "reserved" : "raised"}});
   return out;
 }
 

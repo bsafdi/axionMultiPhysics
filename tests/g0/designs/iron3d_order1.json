@@ -1,0 +1,105 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_iron3d_order1",
+ "symmetry": "3d",
+ "description": "G0 gate: a solid iron cylinder driven deep into saturation by a winding ring (3D Newton at element order 1), with a superconducting pickup ring and a copper ring on its surface (azimuthal pickup, surface losses on an iron field side).",
+ "regions": [
+  {
+   "name": "core",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.0,
+        0.4
+       ],
+       "z": [
+        -0.3,
+        0.3
+       ]
+      }
+     }
+    }
+   },
+   "material": "iron"
+  },
+  {
+   "name": "coil",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.5,
+        0.6
+       ],
+       "z": [
+        -0.2,
+        0.2
+       ]
+      }
+     }
+    }
+   },
+   "material": "winding"
+  },
+  {
+   "name": "pickup_ring",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.4,
+        0.43
+       ],
+       "z": [
+        -0.05,
+        0.05
+       ]
+      }
+     }
+    }
+   },
+   "material": "nb"
+  },
+  {
+   "name": "cu_ring",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.4,
+        0.43
+       ],
+       "z": [
+        0.12,
+        0.18
+       ]
+      }
+     }
+    }
+   },
+   "material": "copper"
+  }
+ ],
+ "windings": [
+  {
+   "name": "w",
+   "region": "coil",
+   "type": "azimuthal",
+   "ampere_turns": 3000000.0
+  }
+ ],
+ "pickup": {
+  "type": "azimuthal",
+  "conductor": "pickup_ring"
+ },
+ "mesh": {
+  "size": 0.3,
+  "surface_size": 0.12,
+  "order": 1
+ }
+}

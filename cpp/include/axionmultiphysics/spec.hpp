@@ -9,13 +9,20 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "axionmultiphysics/core.hpp"
 #include "axionmultiphysics/expr.hpp"
+
+namespace axmp {
+class BHLaw;
+class MagneticLaw;
+}
 
 namespace axmp::spec {
 
@@ -100,21 +107,78 @@ struct Solid {
 };
 
 // ---------------------------------------------------------------- materials
+// Reversible (small-signal) relative permeability data of a magnetic law, bh.small_signal.mu_r_parallel or
+// mu_r_transverse: rows f_Hz (frequency, increasing), columns B_T (|B| of the static field, increasing), complex values
+// re + i im with the engines' e^{-i omega t} convention (a passive material has im >= 0).
+struct PermeabilityTable {
+  std::vector<double> f_Hz, B_T;
+  std::vector<std::vector<double>> re, im;  // [row f][column B]
+};
+
 struct BHCurve {
   // Either tabulated (B, H) pairs or the simple "knee" model:
   // H = B/(mu0 mu_r) for B <= B_sat, then slope 1/mu0.
   std::string model = "knee";  // "knee" | "table"
   double mu_r = 1000.0, B_sat = 2.0;
   std::vector<double> B, H;
+
+  // The object form, "bh": {"law": "table", ...}: set by the parser (parse_magnetic_law), read by make_bh, which builds
+  // the same law, bit for bit, wherever it is called. `model` stays "object_table".
+  bool object = false;
+  std::string input;                         // the table's second column: "B_T", "M_A_m" or "J_T"
+  std::vector<double> rows_H, rows_M;        // the processed rows (A/m), origin included, M after the monotone fit
+  bool origin_added = false;                 // the row (0, 0) was not in the table
+  int user_rows = 0;                         // rows of the user's arrays
+  std::string out_of_range = "saturation";   // "saturation" | "approach_to_saturation" | "error"
+  std::string curve = "unknown";
+  std::string source;
+  double Ms_A_m = 0.0;                       // given saturation magnetization of the tail; 0: fitted
+  double T_K = 0.0;                          // the temperature of the data; 0: not given
+  double at_T_K = 0.0;                       // the operating temperature of a table that gives it (equal to T_K); 0: not given
+  double data_end_T = 0.0;                   // B at the last row
+  json below_vacuum;                         // the report's check of the magnetization
+  json summary;                              // the law's report, as `resolve` shows it
+  std::vector<Error> warnings;               // parse-time warning findings (coded), in order
+  // The small-signal model of an object law in the quasi-static pickup problems (bh.small_signal.model):
+  // "differential" (the default: the law's tangent dH/dB at the static field), "secant" (nu(|B|) I) or "reversible"
+  // (the data below). small_signal_given: the document names the model.
+  std::string small_signal_model = "differential";
+  bool small_signal_given = false;
+  PermeabilityTable mu_r_parallel, mu_r_transverse;  // reversible data along and across the static field
+
+  // The analytic, expression, temperature and effective kinds of the object form (everything but "table"): the law's
+  // own keys as the parser accepted them (a temperature law's `curves` and an effective law's `of_law` are in
+  // `members`), the JSON pointer of the law, the expression parameters (the design's, then the law's own), and the law
+  // itself, built once by the parser, which `make_bh` hands out through a delegating view. For "table" these stay empty.
+  std::string kind;                          // the law's kind; empty for the string forms
+  json doc;
+  std::string where;
+  ParamMap params;
+  std::vector<BHCurve> members;
+  std::shared_ptr<const BHLaw> law;
+
+  // The plug-in kind ("bh": {"law": "plugin", ...}): `kind` is "plugin", `doc` holds the library (as given), the
+  // parameters, the pinned SHA-256 (lowercase; absent when not given) and the source. The parser loads nothing; the
+  // material-level mu_r beside the law is kept here (NaN: none) and checked against the loaded law at solve. A solve
+  // with plug-ins enabled loads the library before meshing and sets `plugin`, the law every engine then evaluates.
+  double plugin_mu_r = std::numeric_limits<double>::quiet_NaN();
+  std::shared_ptr<const MagneticLaw> plugin;
 };
 
 enum class MaterialKind {
   Vacuum,          // mu0
   Linear,          // constant mu_r
-  Iron,            // nonlinear B-H; warm by default
+  Iron,            // "soft_magnetic" (older name "iron"): a nonlinear B-H law; warm by default
   Superconductor,  // ideal Meissner: excludes static and RF fields
   Conductor,       // normal metal: transparent to static field, perfect conductor at RF (ideal)
 };
+
+// The material kind a design's "kind" string names, or nullopt. "soft_magnetic" and its older name "iron" name the
+// same kind (MaterialKind::Iron): every consumer compares the kind, never the string.
+std::optional<MaterialKind> material_kind_of(const std::string& name);
+
+// The documented name of a kind: vacuum, linear, soft_magnetic, superconductor, conductor.
+const char* material_kind_name(MaterialKind k);
 
 // RF surface loss of a conductor surface (models: docs/design_format.md, physics: docs/physics/surface_resistance.md;
 // the formulas live in surface_resistance.hpp so that every engine evaluates the same R_s(f)):
@@ -196,6 +260,10 @@ struct ThermalProps {
 struct Material {
   std::string name;
   MaterialKind kind = MaterialKind::Vacuum;
+  // The "kind" string as the design wrote it ("soft_magnetic" or "iron" for MaterialKind::Iron); the outputs that
+  // repeat a material's kind (the resolved design, the scene's region roles) repeat this spelling, so that a design
+  // written with either name shows the name it was written with. Empty: the documented name.
+  std::string kind_spelling;
   RFLoss rf;
   double mu_r = 1.0;
   double eps_r = 1.0;        // relative permittivity (full-wave problems)
@@ -208,6 +276,9 @@ struct Material {
   MechanicalProps mech;      // structural properties
   ThermalProps therm;        // thermal properties
 };
+
+// The kind of a material as its design spelled it (Material::kind_spelling), else the kind's documented name.
+std::string material_kind_label(const Material& m);
 
 // ---------------------------------------------------------------- conductors
 // A technical superconductor: its critical surface Jc(B, T), the fraction of the winding (or tape
@@ -369,6 +440,7 @@ struct MeshSpec {
     double reduction = 0.5;      // targeted reduction of the estimated error per cycle
     long max_elements = 2000000;
     std::vector<std::string> watch = {"Psi", "L_p", "W_mag"};  // quantities whose change stops the loop (+ "Gamma")
+    bool watch_given = false;    // the document lists `watch` (else the default list above)
   } adapt;
 };
 
@@ -519,6 +591,9 @@ struct MechanicsSpec {
   std::vector<Support> supports;
   std::vector<PressureLoad> pressures;
   bool cooldown = false;
+  // the pressure of the interior magnetic stress tau = sym(H B^T) - pi I in magnetic material: "dipole"
+  // (pi = mu0 |H|^2 / 2, the default) or "minkowski" (pi = H . B - w)
+  std::string magnetic_stress_form = "dipole";
   // 3D only (parsed from the source document by cpp/src/model3d_mech.cpp): symmetry_planes, probes,
   // external_field
 };
@@ -550,15 +625,82 @@ struct ElectroSpec {
 };
 // -----------------------------------------------------------------------------
 
+// Options of the linear solves inside the 3D static Newton iteration ("solver": {"static": {"linear": {...}}};
+// docs/design_format.md, "Solver options"). Absent: every Newton step's solve as the other solves (AMS built on the
+// tangent for every step, PCG at the fixed tolerance), and no record of the cost.
+struct LinearSolveSpec {
+  bool given = false;                      // the document wrote solver.static.linear
+  std::string tolerance = "fixed";         // "fixed" | "eisenstat_walker" (the forcing term of the step solves)
+  bool tolerance_given = false;            // written (else the engine's default for the design)
+  double eta_max = 1e-2;                   // the largest (and the first) forcing term, in (0, 1)
+  std::string preconditioner = "tangent";  // "tangent" | "secant": the operator AMS is built on
+  std::string krylov = "pcg";              // "pcg" | "fgmres"
+  bool krylov_given = false;               // written: it governs the Newton stages' solves (else AXMP_SOLVER_FGMRES)
+  double lagging = 0;                      // 0: a hierarchy for every step; f in [1, 100]: kept while the iterations
+                                           // per decade stay at or below f times those of the step that built it
+};
+
+// Options of the static nonlinear solves ("solver": {"static": {...}}; docs/design_format.md, "Solver options"). An
+// absent key leaves the engine's own default.
+struct StaticSolverSpec {
+  std::string initial_guess;          // "", "zero" (axisymmetric only), "transparent", "linear", "secant_background"
+  bool continuation_given = false;    // the document wrote solver.static.continuation
+  bool continuation_auto = true;      // "auto" (the default): continuation in the drive after an iteration cap
+  std::vector<double> factors;        // an explicit schedule: strictly increasing in (0, 1], the last exactly 1
+  double newton_rtol = 0;             // > 0: a stage converges at this relative residual after a step >= 1/4
+  int max_iterations = 0;             // > 0: the cap per stage (the toroidal secant iteration: on its passes)
+  int gauge_refresh = -1;  // 3D: n > 0 forces up to n proximal gauge-refresh stages, 0 forbids them; -1 (the
+                           // default): automatic, up to 3 when the gauge-bias estimate exceeds its threshold
+  LinearSolveSpec linear;  // 3D only
+};
+
+struct SolverSpec {
+  bool given = false;  // the document has a `solver` key
+  StaticSolverSpec statics;
+};
+
 // Externally given static field (e.g. a magnet modeled elsewhere, a COMSOL export).
 // The solver computes the reaction of superconductors and persistent circuits to it.
 struct Background {
-  std::string type;            // "" (none), "uniform", "grid"
-  double Bz = 0;               // uniform axial field [T]
-  std::vector<double> r, z;    // grid nodes (r[0] must be 0), metres
+  std::string type;            // "" (none), "uniform", "grid", "loop", "dipole", "grid_A", "sum"
+  double Bz = 0;               // uniform field along `axis` [T] (the legacy uniform field: along z)
+  std::vector<double> r, z;    // grid nodes (r[0] must be 0), metres; grid_A: z nodes
   std::vector<double> Br, Bz_grid;  // row-major [iz * nr + ir], tesla
   double scale = 1.0;
   std::string interpolation = "hermite";  // "hermite" (bicubic psi, default) or "bilinear" (legacy)
+  // Kinds off the default path (absent for a legacy uniform or grid background about the z axis through the origin).
+  bool has_B = false;          // uniform: given as the vector B
+  double B[3] = {0, 0, 0};     // uniform: the field vector [T]
+  bool has_center = false;     // uniform, grid: `center` written in the document (after canonicalization)
+  double center[3] = {0, 0, 0};  // uniform, grid, loop, dipole: a point on the axis / the dipole's position [m]
+  bool has_axis = false;       // uniform (with Bz), grid, loop: `axis` written in the document
+  double axis[3] = {0, 0, 1};  // the axis direction (not normalized)
+  double radius = 0;           // loop radius [m]
+  double ampere_turns = 0;     // loop current [A], right-handed about `axis`
+  double moment[3] = {0, 0, 0};  // dipole moment [A m^2]
+  std::vector<double> x, y;    // grid_A nodes (z in `z`)
+  // grid_A: the nodal potential [T m], index (iz ny + iy) nx + ix; shared so that the field does not copy it
+  std::shared_ptr<const std::vector<double>> Ax, Ay, Az;
+  std::string gauge = "unspecified";  // grid_A: "unspecified" or "free_space"
+  std::string file;            // grid_A: the file the arrays were read from (the path as written), or ""
+  bool psi = true;             // false: kept out of the pickup flux (the static problem still sees it)
+  std::vector<Background> terms;  // sum
+  std::string path = "/background";  // the JSON pointer of this object (errors at solve start)
+  // A legacy background: uniform or grid about the z axis through the origin, nothing beyond today's keys.
+  bool legacy() const {
+    return (type == "uniform" || type == "grid") && !has_B && !has_center && !has_axis && psi;
+  }
+};
+
+// A finding about an electromagnetic design that is not a refusal (refusals are thrown as Error): the error object of
+// a finding (message, where, hint, code, details) and its kind. The list of a design holds `deferred` and `warning`
+// findings only (append_finding enforces it): what makes a design invalid or unsolvable is thrown, so that
+// validate_json's "ok": true never sits beside an `error` or `unavailable` element.
+struct EmFinding {
+  // info: a fact about how a result was computed (a fallback of method), listed in findings only, never in warnings
+  enum class Kind { error, unavailable, deferred, warning, info };
+  Kind kind = Kind::warning;
+  Error error = Error("");
 };
 
 struct Design {
@@ -577,6 +719,7 @@ struct Design {
   std::vector<Superconductor> superconductors;
   std::optional<Pickup> pickup;
   Background background;
+  SolverSpec solver;
   FullWaveSpec fullwave;
   CavitySpec cavity;
   Cavity3DSpec cavity3d;  // the "cavity" section of a 3D design
@@ -589,6 +732,9 @@ struct Design {
   CostSpec cost;
   MeshSpec mesh;
   json source;  // the input document, unchanged
+  // Findings about the design, in the order found: filled by parse_design and, during a solve, by the engines on
+  // their own copy. Written by write_findings, only when there is one.
+  std::vector<EmFinding> findings;
 
   const Material& material_of_region(const std::string& region) const;
   const Region* find_region(const std::string& name) const;
@@ -596,6 +742,30 @@ struct Design {
 };
 
 Design parse_design(const json& doc);
+
+// One finding as JSON: {"kind": "error"|"unavailable"|"deferred"|"warning", "error": message, "where", "hint"}, plus
+// "code" when the error has one and "details" when its details are a JSON object (the error object that the command
+// line prints for an Error, without "ok").
+json finding_json(const EmFinding& f);
+
+// out["findings"] = the findings as JSON, in order, when there is at least one; otherwise `out` is left untouched (no
+// key, not an empty list). Every output of an electromagnetic design that carries findings writes them through this.
+void write_findings(json& out, const std::vector<EmFinding>& findings);
+
+// Appends `f` to d.findings: the way every producer (parse functions, engines on their own copy of the design) lists a
+// finding. Only `deferred` and `warning` findings are listed; a refusal (`error`, `unavailable`) is thrown, never
+// listed, so passing one here is a programming error and throws an internal Error, leaving the list unchanged.
+void append_finding(Design& d, EmFinding f);
+
+// A background block parsed and checked as the `background` of a design (its JSON pointers start at /background),
+// without the rest of a design (no checks against the regions, the symmetry or the pickup): for evaluating a block on
+// its own (axionmultiphysics.background.evaluate_background).
+Background parse_background_block(const json& block);
+
+// The output of validating an electromagnetic design: with `command_line`, the object `axmp validate` prints
+// ({"ok": true, "name", "regions", "curves", "windings"}: counts); otherwise the one Design.validate() returns
+// ({"ok": true, "name", "parameters"}); then write_findings.
+json validate_json(const Design& d, bool command_line);
 
 // Built-in materials available to every design ("vacuum", "air", "winding",
 // "superconductor", "nb", "copper", "copper_classical", "iron", "iron_knee").
@@ -611,7 +781,8 @@ Benchmark builtin_benchmark(const std::string& name);
 // The geometry of a parsed design with every expression evaluated: parameters (numbers), regions in
 // painting order with their material and material kind and the resolved `shape` (axisymmetric) or `solid`
 // (3D) exactly as the mesher receives them, curves, disabled regions, the mesh section and the pickup.
-// Consumed by the COMSOL exporter (python/axionmultiphysics/comsol.py, docs/comsol_export.md).
+// Consumed by the COMSOL exporter (python/axionmultiphysics/comsol.py, docs/comsol_export.md). Ends with the design's
+// findings (write_findings).
 json resolved_geometry(const Design& d);
 
 // Machine-readable JSON Schema of the design document (for agents/editors).

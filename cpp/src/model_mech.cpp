@@ -33,8 +33,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -43,6 +45,8 @@
 #include "axionmultiphysics/core.hpp"
 #include "axionmultiphysics/mech.hpp"
 #include "axionmultiphysics/units.hpp"
+#include "magnetic_kernels.hpp"
+#include "model_errors.hpp"
 
 namespace axmp {
 
@@ -86,6 +90,17 @@ struct Extreme {
 // `PressureFace::load` tags below zero: the Maxwell traction computed from the solved field.
 constexpr int kMaxwellSurface = -1;  // face of a superconductor REGION (the field vanishes inside)
 constexpr int kMaxwellSheet = -2;    // zero-thickness superconducting sheet (a field on both sides)
+
+// "code: message" (as in results.json's warnings), and "'a', 'b' and 'c'"
+std::string coded_text(const spec::EmFinding& f) {
+  return f.error.code().empty() ? f.error.message() : f.error.code() + ": " + f.error.message();
+}
+std::string names_text(const std::vector<std::string>& names) {
+  std::string s;
+  for (size_t i = 0; i < names.size(); ++i)
+    s += (i == 0 ? "" : (i + 1 == names.size() ? " and " : ", ")) + ("'" + names[i] + "'");
+  return s;
+}
 
 struct PeakAt {
   double value = -1, r = 0, z = 0;
@@ -167,8 +182,10 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
   };
 
   // ============================================================ elasticity
-  if (d_.mechanics.enabled) {
+  // (in a lambda called at once, so that an elasticity whose loads are not finite stops before its outputs)
+  if (d_.mechanics.enabled) [&] {
     const auto& ms = d_.mechanics;
+    const size_t findings_before = d_.findings.size(), warnings_before = warnings.size();
     std::vector<ElasticRole> roles(ne);
     std::set<std::string> skipped, solid_regions;
     for (int e = 0; e < ne; ++e) {
@@ -251,6 +268,56 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
       groups.push_back(g);
     }
 
+    // ---- magnetic loads on magnetic bodies (docs/physics/forces.md, "Magnetic loads for the mechanics"): the total
+    // stress t is divergence-free and its traction is continuous with the vacuum Maxwell stress; inside magnetic
+    // material the field carries tau = sym(H B^T) - pi I of it, and the elastic law acts on t - tau. Every structural
+    // magnetic region (iron, or linear with mu_r != 1) receives
+    //   1. the Maxwell traction on each of its faces whose other side is not the same region (magnetic_face_traction:
+    //      the vacuum traction of the other side's field, the virtual-gap traction on a face shared with another
+    //      magnetic region, equal and opposite on the two sides of a bonded contact, the stress of a vanishing gap
+    //      on a face shared with a superconductor), and
+    //   2. the interior stress as the volume load -int tau : eps(v) dV, which has no resultant and no moment.
+    // pi = mu0 |H|^2 / 2 (the dipole, or Kelvin, form) by default, H . B - w with magnetic_stress_form "minkowski".
+    // A surface traction alone is not offered: it would strain a weakly magnetic body by the free-space Maxwell stress.
+    // Where the body's force is the layer's volume form (an isolated body), the difference between that force and the
+    // traction's resultant (the surface form's discretization error) is added as a uniform body force, so that the
+    // applied net load is the reported force.
+    auto magnetic_e = [&](int e) {
+      return mat[e]->kind == spec::MaterialKind::Iron ||
+             (mat[e]->kind == spec::MaterialKind::Linear && mat[e]->mu_r != 1.0);
+    };
+    const char* no_tau_env = std::getenv("AXMP_TEST_MECH_NO_MAGNETIC_INTERIOR_STRESS");  // a test-only switch
+    const bool no_tau = no_tau_env && std::string(no_tau_env) == "1";
+    std::set<std::string> mag_loaded, mag_dropped;
+    for (int e = 0; e < ne; ++e) {
+      if (!magnetic_e(e)) continue;
+      if (!roles[e].solid) {
+        mag_dropped.insert(reg[e]);
+        continue;
+      }
+      roles[e].interior_stress = !no_tau;
+      mag_loaded.insert(reg[e]);
+    }
+    std::vector<PressureFace> tfaces;
+    for (int f = 0; f < m.GetNumFaces(); ++f) {
+      int e1 = -1, e2 = -1;
+      m.GetFaceElements(f, &e1, &e2);
+      if (e1 < 0 || e2 < 0) continue;  // the boundary of the mesh carries no load
+      for (int k = 0; k < 2; ++k) {
+        const int sl = k == 0 ? e1 : e2, ot = k == 0 ? e2 : e1;
+        if (!magnetic_e(sl) || !roles[sl].solid || reg[ot] == reg[sl]) continue;
+        tfaces.push_back({f, sl, ot, 0});
+      }
+    }
+    if (!mag_dropped.empty()) {
+      std::string list;
+      for (auto& s2 : mag_dropped) list += (list.empty() ? "" : ", ") + s2;
+      warnings.push_back("the magnetic loads on the magnetic region(s) " + list +
+                         " are not applied: their material has no \"mechanical\" block");
+    }
+    // the net-load correction (a uniform body force per group; computed below, once the surface loads are known)
+    auto corr_fz = std::make_shared<std::vector<double>>(ne, 0.0);
+
     // ---- Lorentz body force
     std::set<std::string> loaded_windings, dropped_windings;
     for (int e = 0; e < ne; ++e) {
@@ -266,10 +333,13 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
                          " is not applied: their material has no \"mechanical\" block");
     }
     // `wind` is copied: the callback outlives this function (the problem is kept for sample_mech).
-    auto body = [this, wind](int e, const PointEval& pe, double& fr, double& fz) {
+    auto body = [this, wind, corr_fz](int e, const PointEval& pe, double& fr, double& fz) {
       fr = fz = 0;
       const spec::Winding* w = wind[e];
-      if (!w) return;
+      if (!w) {
+        fz = (*corr_fz)[e];  // the magnetic net-load correction (uniform over its group)
+        return;
+      }
       Sample s = eval_pe(e, pe);
       if (w->type == spec::WindingType::Azimuthal && a_lab_) {
         const double J = a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]);
@@ -294,7 +364,30 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
     };
 
     // ---- pressure loads: index -1 = Maxwell pressure on a superconductor, >= 0 = prescribed
+    // The net load each superconducting body receives is summed per body (the bodies of `forces`: a region, a group of
+    // touching regions, a sheet) and reported next to the body's force.
+    std::map<std::string, std::string> force_body;  // superconducting region or sheet -> its body in `forces`
+    if (R.contains("forces"))
+      for (auto& [k, v] : R["forces"].items()) {
+        if (k.rfind("superconductor:", 0) != 0) continue;
+        const std::string b = k.substr(15);
+        if (v.contains("regions"))
+          for (auto& r : v["regions"]) force_body[r.get<std::string>()] = b;
+        else
+          force_body[b] = b;
+      }
+    std::vector<std::string> group_body;
+    std::map<std::string, int> group_of;
+    auto group = [&](const std::string& name) {
+      auto it = force_body.find(name);
+      if (it == force_body.end()) return -1;
+      auto g = group_of.find(it->second);
+      if (g != group_of.end()) return g->second;
+      group_body.push_back(it->second);
+      return group_of[it->second] = static_cast<int>(group_body.size()) - 1;
+    };
     std::vector<PressureFace> pfaces;
+    std::vector<int> pface_group;  // per pressure face: its body in group_body, or -1
     std::set<std::string> sc_loaded, sc_dropped;
     for (int f = 0; f < m.GetNumFaces(); ++f) {
       int e1 = -1, e2 = -1;
@@ -303,6 +396,7 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
       const int sc = is_sc(e1) ? e1 : e2, other = is_sc(e1) ? e2 : e1;
       if (!roles[sc].solid) { sc_dropped.insert(reg[sc]); continue; }
       pfaces.push_back({f, sc, other, kMaxwellSurface});
+      pface_group.push_back(group(reg[sc]));
       sc_loaded.insert(reg[sc]);
     }
     if (!sc_dropped.empty()) {
@@ -336,6 +430,7 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
       // it ONCE (applying it to both solids would double it).
       const int sol = s1 ? e1 : e2, oth = s1 ? e2 : e1;
       pfaces.push_back({f, sol, oth, kMaxwellSheet});
+      pface_group.push_back(group(it->second));
       sheet_loaded.insert(it->second);
       sheet_unloaded.erase(it->second);
     }
@@ -364,8 +459,8 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
         int e1 = -1, e2 = -1;
         m.GetFaceElements(f, &e1, &e2);
         if (e1 < 0 || e2 < 0) continue;
-        if (reg[e1] == pl.on && side_is_from(e2)) { pfaces.push_back({f, e1, e2, tag}); ++n; }
-        else if (reg[e2] == pl.on && side_is_from(e1)) { pfaces.push_back({f, e2, e1, tag}); ++n; }
+        if (reg[e1] == pl.on && side_is_from(e2)) { pfaces.push_back({f, e1, e2, tag}); pface_group.push_back(-1); ++n; }
+        else if (reg[e2] == pl.on && side_is_from(e1)) { pfaces.push_back({f, e2, e1, tag}); pface_group.push_back(-1); ++n; }
       }
       if (n == 0) {
         throw Error("pressure load on '" + pl.on + "' from '" + pl.from + "' touches no mesh face",
@@ -376,9 +471,7 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
                   strcat("/mechanics/pressures/", i, "/on"));
     }
 
-    elast_ = std::make_unique<Elasticity>(sp, roles, groups);
-    elast_->set_body_force(body);
-    elast_->set_pressure(pfaces, [this, pvalue](const PressureFace& pf, mfem::FaceElementTransformations& FT) {
+    const PressureFn pressure = [this, pvalue](const PressureFace& pf, mfem::FaceElementTransformations& FT) {
       if (pf.load >= 0) return pvalue[pf.load];
       int e1 = -1, e2 = -1;
       sp_->mesh.GetFaceElements(pf.face, &e1, &e2);
@@ -386,8 +479,16 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
           pf.other_elem == e1 ? FT.GetElement1IntPoint() : FT.GetElement2IntPoint();
       Sample s = eval(pf.other_elem, eip);
       const double B2o = s.Br * s.Br + s.Bz * s.Bz + s.Bphi * s.Bphi;
-      // A superconductor REGION is field free inside, so the pressure is the one-sided B^2/(2 mu0).
-      if (pf.load == kMaxwellSurface) return B2o / (2 * mu0);
+      // A superconductor REGION is field free inside, so the pressure is the one-sided B^2/(2 mu0); on a face shared
+      // with magnetic material, the stress of a vanishing vacuum gap there, mu0 |H_t|^2 / 2 (B . n = 0, H_t from the
+      // material's law), as in the force (and in the traction of a magnetic body's face against a superconductor).
+      if (pf.load == kMaxwellSurface) {
+        if (!magnetic_element(pf.other_elem)) return B2o / (2 * mu0);
+        mfem::Vector nor(2);
+        mfem::CalcOrtho(FT.Jacobian(), nor);
+        const double B[3] = {s.Br, s.Bz, s.Bphi}, n[3] = {nor(0), nor(1), 0.0};
+        return magnetic::gap_pressure(B, secant_nu(pf.other_elem, std::sqrt(B2o)), n);
+      }
       // A zero-thickness SHEET has a field on both sides and the screening current feels the
       // difference; t = -p n with n out of solid_elem, so p = (B_other^2 - B_solid^2)/(2 mu0).
       const mfem::IntegrationPoint& eips =
@@ -395,10 +496,228 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
       Sample t = eval(pf.solid_elem, eips);
       const double B2s = t.Br * t.Br + t.Bz * t.Bz + t.Bphi * t.Bphi;
       return (B2o - B2s) / (2 * mu0);
-    });
+    };
+    const TractionFn traction = [this](const PressureFace& pf, mfem::FaceElementTransformations& FT, double nr,
+                                       double nz, double& tr, double& tz) {
+      const MagneticTraction t = magnetic_face_traction(pf.solid_elem, pf.other_elem, FT, nr, nz);
+      tr = t.tr;
+      tz = t.tz;
+    };
+    // ---- the net magnetic load of each body or bonded cluster whose force is the volume form, corrected to that force
+    // (docs/physics/forces.md, "Magnetic loads for the mechanics"): the surface loads (the traction of magnetic bodies,
+    // the pressure of superconductors) carry the surface form's discretization error in their resultant, which the
+    // difference (force - surface load) applied as a uniform body force over the group removes. Groups: a cluster of
+    // touching bodies (its total), an isolated magnetic body, an isolated superconducting body, each when all its
+    // regions are structural. The surface loads are integrated with the assembly's quadrature and normals.
+    json net_corr = json::array();
+    if (R.contains("forces") && R["forces"].is_object()) {
+      const json& F = R["forces"];
+      struct Group {
+        std::vector<std::string> bodies, regions;
+        double force = 0;
+      };
+      std::vector<Group> ngroups;
+      std::set<std::string> in_cluster;
+      for (const json& c : F.value("clusters", json::array())) {
+        if (!c.contains("Fz_N")) continue;
+        Group g;
+        g.bodies = c["bodies"].get<std::vector<std::string>>();
+        g.regions = c["regions"].get<std::vector<std::string>>();
+        g.force = c["Fz_N"].get<double>();
+        for (auto& b : g.bodies) in_cluster.insert(b);
+        ngroups.push_back(g);
+      }
+      for (auto& [k, v] : F.items()) {
+        if (!v.is_object() || in_cluster.count(k) || v.value("method", "").rfind("volume", 0) != 0) continue;
+        Group g;
+        if (k.rfind("superconductor:", 0) == 0) {
+          const std::string b = k.substr(15);
+          if (!d_.find_region(b)) continue;  // a sheet: no volume to carry a correction
+          g.regions = v.contains("regions") ? v["regions"].get<std::vector<std::string>>() : std::vector<std::string>{b};
+        } else if (k.rfind("iron:", 0) == 0 || k.rfind("magnetic:", 0) == 0) {
+          g.regions = {k.substr(k.find(':') + 1)};
+        } else {
+          continue;
+        }
+        g.bodies = {k};
+        g.force = v["Fz_N"].get<double>();
+        ngroups.push_back(g);
+      }
+      // a cluster only some of whose bodies are structural: the load applied to them is their part of the surface
+      // split, which for a superconductor on magnetic material is not the force through a closing gap; the cluster's
+      // total cannot be applied to a part of it, so their net load is left uncorrected
+      for (const json& c : F.value("clusters", json::array())) {
+        std::vector<std::string> st, other;
+        std::string parts;
+        for (const json& bj : c["bodies"]) {
+          const std::string b = bj.get<std::string>();
+          std::vector<std::string> regs;
+          const json fb = F.value(b, json::object());
+          if (b.rfind("superconductor:", 0) == 0)
+            regs = fb.contains("regions") ? fb["regions"].get<std::vector<std::string>>()
+                                          : std::vector<std::string>{b.substr(15)};
+          else
+            regs = {b.substr(b.find(':') + 1)};
+          bool structural = !regs.empty();
+          for (auto& r : regs) structural = structural && solid_regions.count(r);
+          (structural ? st : other).push_back(b);
+          if (structural) parts += strcat(parts.empty() ? "" : ", ", b, " ", fb.value("Fz_N", 0.0), " N");
+        }
+        if (st.empty() || other.empty()) continue;
+        spec::EmFinding f{
+            spec::EmFinding::Kind::warning,
+            Error(strcat("mechanics: of the touching bodies ", names_text(c["bodies"].get<std::vector<std::string>>()),
+                         " only ", names_text(st), " ", st.size() > 1 ? "are" : "is", " structural: the magnetic load "
+                         "applied there is its part of the surface split (", parts, " axially), which for a "
+                         "superconductor touching magnetic material is not the force through a closing gap; the "
+                         "cluster's total", c.contains("Fz_N") ? strcat(" (", c["Fz_N"].get<double>(), " N)") :
+                                                                std::string(""),
+                         " cannot be applied to a part of it, so this net load is not corrected"),
+                  "/mechanics", "Give every body of the cluster a mechanical block, or resolve a small vacuum gap between "
+                                "the bodies (docs/physics/forces.md, \"Clusters of touching bodies\").",
+                  model::codes::mechanics_cluster_partly_structural,
+                  json{{"bodies", c["bodies"]}, {"structural", st}}.dump())};
+        warnings.push_back(coded_text(f));
+        spec::append_finding(d_, std::move(f));
+      }
+      const mfem::IntegrationRule& irf = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 2 * sp.order + 6);
+      mfem::Vector nor(2), x(2);
+      for (const Group& g : ngroups) {
+        std::set<std::string> regs(g.regions.begin(), g.regions.end());
+        bool structural = true;
+        for (auto& r : regs) structural = structural && solid_regions.count(r);
+        if (!structural) continue;
+        double applied = 0, scale = 0, vol = 0;
+        auto add_faces = [&](const std::vector<PressureFace>& fs, bool is_traction) {
+          for (const PressureFace& pf : fs) {
+            if (!is_traction && pf.load >= 0) continue;  // prescribed pressures are not magnetic loads
+            if (!regs.count(reg[pf.solid_elem])) continue;
+            int e1 = -1, e2 = -1;
+            m.GetFaceElements(pf.face, &e1, &e2);
+            mfem::FaceElementTransformations* FT = m.GetFaceElementTransformations(pf.face);
+            for (int q = 0; q < irf.GetNPoints(); ++q) {
+              const mfem::IntegrationPoint& ip = irf.IntPoint(q);
+              FT->SetAllIntPoints(&ip);
+              mfem::CalcOrtho(FT->Jacobian(), nor);
+              FT->Transform(ip, x);
+              const double len = nor.Norml2();
+              double nr = nor(0) / len, nz = nor(1) / len;
+              if (pf.solid_elem != e1) { nr = -nr; nz = -nz; }
+              double tz = 0;
+              if (is_traction) {
+                double tr = 0;
+                traction(pf, *FT, nr, nz, tr, tz);
+              } else {
+                tz = -pressure(pf, *FT) * nz;
+              }
+              const double wl = 2 * pi * ip.weight * len * x(0);
+              applied += wl * tz;
+              scale += wl * std::fabs(tz);
+            }
+          }
+        };
+        add_faces(pfaces, false);
+        add_faces(tfaces, true);
+        for (auto& r : regs) vol += region_vol[r];
+        if (!(vol > 0)) continue;
+        const double corr = g.force - applied, fz = corr / vol;
+        for (int e = 0; e < ne; ++e)
+          if (roles[e].solid && regs.count(reg[e])) {
+            (*corr_fz)[e] = fz;
+            roles[e].body_force = true;
+          }
+        net_corr.push_back({{"bodies", g.bodies}, {"regions", g.regions}, {"applied_surface_Fz_N", applied},
+                            {"force_Fz_N", g.force}, {"correction_Fz_N", corr}, {"axial_load_scale_N", scale}});
+        const double ratio = scale > 0 ? std::fabs(corr) / scale : 0.0;
+        if (ratio > 1e-3) {
+          // info from 1e-3 to 1e-2 of the load scale (the surface form's error at practical meshes), a warning above
+          const bool warn = ratio > 1e-2;
+          const bool sc = g.bodies.size() == 1 && g.bodies[0].rfind("superconductor:", 0) == 0;
+          const bool with_sc = std::any_of(g.bodies.begin(), g.bodies.end(),
+                                           [](const std::string& b) { return b.rfind("superconductor:", 0) == 0; });
+          const bool cluster = g.bodies.size() > 1;
+          const std::string who = sc ? "superconductor '" + g.bodies[0].substr(15) + "'" : names_text(g.bodies);
+          spec::EmFinding f{
+              warn ? spec::EmFinding::Kind::warning : spec::EmFinding::Kind::info,
+              Error(strcat("mechanics: the magnetic surface load applied to ", who, " adds up to ", applied,
+                           " N axially, where its force (", sc ? "forces[\"" + g.bodies[0] + "\"].Fz_N" :
+                                                               std::string("forces.clusters or forces[...].Fz_N"),
+                           ", the volume form of the Maxwell stress) is ", g.force,
+                           " N: the difference, ", corr, " N, ", ratio, " of the load scale (", scale, " N), is applied "
+                           "as a uniform body force so that the net load is the force",
+                           cluster && with_sc ? "; for touching bodies with a superconductor it is mostly the force "
+                                                "along the contact line that the surface split misses (forces.contact_split)"
+                                              : "; it is the surface form's discretization error"),
+                    "/mechanics",
+                    cluster && with_sc ? "The correction falls only slowly under refinement here (the contact line); the "
+                                         "net load is right, the local load near the contact line is not resolved."
+                                       : "Refine the mesh at the body's surface.",
+                    model::codes::mechanics_net_load_correction,
+                    json{{"bodies", g.bodies}, {"correction_Fz_N", corr}, {"axial_load_scale_N", scale},
+                         {"ratio", ratio}}.dump())};
+          if (warn) warnings.push_back(coded_text(f));
+          spec::append_finding(d_, std::move(f));
+        }
+      }
+    }
+
+    elast_ = std::make_unique<Elasticity>(sp, roles, groups);
+    elast_->set_body_force(body);
+    elast_->set_pressure(pfaces, pressure);
+    if (!tfaces.empty()) elast_->set_traction(tfaces, traction);
+    if (!mag_loaded.empty()) {
+      const bool minkowski = ms.magnetic_stress_form == "minkowski";
+      elast_->set_interior_stress([this, minkowski](int e, const PointEval& pe, double tau[4]) {
+        const Sample sm = eval_pe(e, pe);
+        const double B[3] = {sm.Br, sm.Bz, sm.Bphi};  // (r, z, phi)
+        const double b = magnetic::norm3(B), nu = secant_nu(e, b);
+        const double H[3] = {nu * B[0], nu * B[1], nu * B[2]};
+        double p = 0.5 * mu0 * magnetic::dot3(H, H);
+        if (minkowski) {
+          const BHLaw* law = magnetic_law(e);
+          p = nu * b * b - (law ? law->energy(b) : 0.5 * nu * b * b);
+        }
+        double t[3][3];
+        magnetic::interior_stress(H, B, p, t);
+        tau[0] = t[0][0];
+        tau[1] = t[1][1];
+        tau[2] = t[2][2];
+        tau[3] = t[0][1];
+      });
+    }
     log(1, "solving linear elasticity (Lorentz and surface loads)");
     elast_sol_ = elast_->solve(o.verbose);
     elast_solved_ = true;
+    if (!elast_sol_.loads_finite) {
+      // The magnetic loads evaluate the law at the static field; a static solve that ended with law_not_finite leaves
+      // it not finite there. No output of the elasticity is defined: mechanics is null, its findings and warnings so
+      // far (about loads it does not apply) are dropped, and the rest stays written.
+      d_.findings.erase(d_.findings.begin() + static_cast<long>(findings_before), d_.findings.end());
+      warnings.erase(warnings.begin() + static_cast<long>(warnings_before), warnings.end());
+      const std::vector<std::string> loaded(mag_loaded.begin(), mag_loaded.end());
+      const std::string why =
+          newton_reason_ != "law_not_finite"
+              ? std::string("")
+              : strcat(" (the magnetic loads", loaded.empty() ? std::string("") : " of " + names_text(loaded),
+                       " take the B-H law at the static field, where it is not finite: the static solve ended with "
+                       "law_not_finite)");
+      spec::EmFinding f{
+          spec::EmFinding::Kind::warning,
+          Error(strcat("mechanics: the loads of the elasticity are not finite", why,
+                       "; the elasticity is not solved and mechanics is null"),
+                "/mechanics",
+                "The static field is beyond the range where the law is finite: make the law finite there, or lower the "
+                "drive, so that the static solve converges.",
+                model::codes::mechanics_load_not_finite,
+                json{{"magnetic_traction_bodies", loaded}, {"static_reason", newton_reason_}}.dump())};
+      warnings.push_back(coded_text(f));
+      spec::append_finding(d_, std::move(f));
+      elast_solved_ = false;
+      elast_.reset();
+      elast_sol_ = axi::ElasticSolution{};
+      R["mechanics"] = nullptr;
+      return;
+    }
 
     // The implementation keeps only the pressure part of the Maxwell traction,
     // t = [(B.n) B - B^2 n/2]/mu0 -> -B^2 n/(2 mu0), which is exact when B.n = 0.  On an ideal
@@ -501,16 +820,56 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
                                  "prestress, for instance, is self-balanced and enters assembly_scale_N but not "
                                  "applied_Fz_N. The radial resultant does not balance at all (hoop stress carries it "
                                  "in axisymmetry)."}};
+    // The net magnetic surface load of each superconducting body, next to its force: the load is the surface traction,
+    // whose resultant carries the surface form's discretization error, while the reported force is the volume form
+    // (docs/physics/forces.md). They are compared against the body's axial load scale.
+    // The sums use the assembly's own quadrature and outward normal, so applied_Fz_N is the load the solve received.
+    std::vector<double> group_Fz(group_body.size(), 0.0), group_scale(group_body.size(), 0.0);
+    {
+      const mfem::IntegrationRule& irf = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 2 * sp.order + 6);
+      mfem::Vector nor(2), x(2);
+      for (size_t k = 0; k < pfaces.size(); ++k) {
+        const int g = k < pface_group.size() ? pface_group[k] : -1;
+        if (g < 0) continue;
+        const PressureFace& pf = pfaces[k];
+        int e1 = -1, e2 = -1;
+        m.GetFaceElements(pf.face, &e1, &e2);
+        mfem::FaceElementTransformations* FT = m.GetFaceElementTransformations(pf.face);
+        for (int q = 0; q < irf.GetNPoints(); ++q) {
+          const mfem::IntegrationPoint& ip = irf.IntPoint(q);
+          FT->SetAllIntPoints(&ip);
+          const double pq = pressure(pf, *FT);
+          mfem::CalcOrtho(FT->Jacobian(), nor);
+          FT->Transform(ip, x);
+          const double len = nor.Norml2();
+          const double nz = (pf.solid_elem == e1 ? 1.0 : -1.0) * nor(1) / len;
+          const double wl = ip.weight * len * x(0);
+          group_Fz[g] += 2 * pi * wl * (-pq * nz);
+          group_scale[g] += 2 * pi * wl * std::fabs(pq * nz);
+        }
+      }
+    }
+    json net_loads = json::array();
+    for (size_t g = 0; g < group_body.size(); ++g) {
+      const double applied = group_Fz[g], scale = group_scale[g];
+      const double force = R["forces"]["superconductor:" + group_body[g]].value("Fz_N", 0.0);
+      net_loads.push_back({{"body", group_body[g]}, {"applied_Fz_N", applied}, {"force_Fz_N", force},
+                           {"axial_load_scale_N", scale}});
+    }
+    if (!net_loads.empty()) mech_checks["magnetic_pressure_net_load"] = net_loads;
+    if (!net_corr.empty()) mech_checks["magnetic_net_load"] = net_corr;
     R["mechanics"] = {{"cooldown", ms.cooldown},
                       {"regions", rj},
                       {"supports", sj},
                       {"lorentz_windings", std::vector<std::string>(loaded_windings.begin(), loaded_windings.end())},
                       {"magnetic_pressure_bodies", std::vector<std::string>(sc_loaded.begin(), sc_loaded.end())},
                       {"magnetic_pressure_sheets", std::vector<std::string>(sheet_loaded.begin(), sheet_loaded.end())},
+                      {"magnetic_traction_bodies", std::vector<std::string>(mag_loaded.begin(), mag_loaded.end())},
                       {"prescribed_pressures", static_cast<int>(ms.pressures.size())},
                       {"checks", mech_checks},
                       {"contact", "touching regions share mesh nodes and are bonded (no contact or sliding)"},
                       {"solver", elast_sol_.diagnostics}};
+    if (!mag_loaded.empty()) R["mechanics"]["magnetic_stress_form"] = ms.magnetic_stress_form;
     // ---- warnings
     // The free-assembly test compares an AXIAL resultant, so it must be scaled by the axial load
     // magnitude: load_scale_N mixes |f_r| and |f_z| and hid a real 28 kN net axial load behind a large
@@ -539,7 +898,7 @@ void AxiModel::mechanics_thermal(const SolveOptions& o) {
                          "displacement is reported relative to its own volume-weighted mean) and reports no "
                          "reaction forces");
     }
-  }
+  }();
 
   // ============================================================ conduction
   if (d_.thermal.enabled) {
@@ -803,6 +1162,7 @@ std::vector<AxiModel::MechSample> AxiModel::sample_mech(const std::vector<double
     // zero displacement or a 0 K temperature is a legitimate value elsewhere and would be
     // indistinguishable from "not computed here". `solid` and `thermal` say which fields are defined.
     s.ur = s.uz = s.s_rr = s.s_zz = s.s_tt = s.s_rz = s.von_mises = s.T_K = nan;
+    s.tau_rr = s.tau_zz = s.tau_tt = s.tau_rz = nan;
     if (eid[i] < 0) continue;
     const int e = eid[i];
     s.region = sp_->mesh.GetAttribute(e);
@@ -812,6 +1172,12 @@ std::vector<AxiModel::MechSample> AxiModel::sample_mech(const std::vector<double
       elast_->displacement(elast_sol_, e, pe, s.ur, s.uz);
       elast_->stress(elast_sol_, e, pe, s.s_rr, s.s_zz, s.s_tt, s.s_rz);
       s.von_mises = axi::Elasticity::von_mises(s.s_rr, s.s_zz, s.s_tt, s.s_rz);
+      double tau[4];
+      elast_->interior_stress(e, pe, tau);
+      s.tau_rr = tau[0];
+      s.tau_zz = tau[1];
+      s.tau_tt = tau[2];
+      s.tau_rz = tau[3];
     }
     if (cond_ && cond_->roles()[e].solid) {
       s.thermal = true;

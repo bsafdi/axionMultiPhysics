@@ -57,6 +57,7 @@
 #include "axionmultiphysics/units.hpp"
 #include "fw_error_indicator.hpp"
 #include "model3d_impl.hpp"
+#include "small_signal.hpp"
 #include "surface_losses3d.hpp"
 
 namespace axmp {
@@ -482,17 +483,91 @@ struct FwPml {
   bool active() const { return !layers.empty(); }
 };
 
+// The full-wave reluctivity of object magnetic laws (the reversible data of bh.small_signal) at a point:
+// nu = nu_t (I - e e^T) + nu_p e e^T at the static total field B = curl A_lab + B_bg (e = B/|B|; zero bias without a
+// static solution) and the angular frequency `omega`, complex (small_signal::fullwave_tensor_3d). mat: per local
+// element its object law, or nullptr.
+struct FwObjectNu {
+  std::vector<const spec::Material*> mat;
+  const mfem::ParGridFunction* A = nullptr;  // the static solution (null: zero bias)
+  const Model3D::Impl* P = nullptr;          // its background (bg_at)
+  double omega = 0;
+  bool any_local() const { return std::any_of(mat.begin(), mat.end(), [](auto* m) { return m != nullptr; }); }
+  // the static total field at the transformation's point
+  void bias(mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip, double B[3]) const {
+    B[0] = B[1] = B[2] = 0.0;
+    T.SetIntPoint(&ip);
+    if (A) {
+      mfem::Vector c(3);
+      A->GetCurl(T, c);
+      for (int i = 0; i < 3; ++i) B[i] = c(i);
+    }
+    if (P && P->bg) {
+      mfem::Vector x(3);
+      T.Transform(ip, x);
+      double bb[3];
+      P->bg_at(x, bb);
+      for (int i = 0; i < 3; ++i) B[i] += bb[i];
+    }
+  }
+  // the tensor (row-major), and with dK its derivative in omega; with Km the SPD magnitude tensor
+  // |nu_t| (I - e e^T) + |nu_p| e e^T (the preconditioner's)
+  void at(mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip, cplx K[9], cplx* dK = nullptr,
+          double* Km = nullptr) const {
+    double B[3];
+    bias(T, ip, B);
+    const small_signal::FullwaveNu n =
+        small_signal::fullwave_tensor_3d(mat[T.ElementNo]->bh, omega / (2 * units::pi), B, K, dK);
+    if (Km) {
+      const double b = std::sqrt(B[0] * B[0] + B[1] * B[1] + B[2] * B[2]);
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+          Km[3 * i + j] = (i == j ? std::abs(n.nu_t) : 0.0) +
+                          (std::abs(n.nu_p) - std::abs(n.nu_t)) * (b > 0.0 ? B[i] * B[j] / (b * b) : 0.0);
+    }
+  }
+};
+
+// An object law's d nu / d omega (the curl-curl part of A'(omega) of the exact dZ/domega), part 0 real, 1 imaginary;
+// zero on every other element.
+class FwObjectNuDw : public mfem::MatrixCoefficient {
+ public:
+  FwObjectNuDw(const FwObjectNu& obj, int part) : mfem::MatrixCoefficient(3), obj_(obj), part_(part) {}
+  void Eval(mfem::DenseMatrix& K, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
+    K.SetSize(3);
+    K = 0.0;
+    if (!obj_.mat[T.ElementNo]) return;
+    cplx Kc[9], dK[9];
+    obj_.at(T, ip, Kc, dK);
+    for (int a = 0; a < 3; ++a)
+      for (int b = 0; b < 3; ++b) K(a, b) = part_ == 0 ? dK[3 * a + b].real() : dK[3 * a + b].imag();
+  }
+
+ private:
+  const FwObjectNu& obj_;
+  int part_;
+};
+
 class FwTensor : public mfem::MatrixCoefficient {
  public:
+  // obj (kind 0 only): the object laws' point tensors replace scal on their elements
   FwTensor(const ShellMapR& sh, const std::vector<cplx>& scal, int kind, int part, double factor, double gauge,
-           const FwPml* pml = nullptr)
+           const FwPml* pml = nullptr, const FwObjectNu* obj = nullptr)
       : mfem::MatrixCoefficient(3), sh_(sh), scal_(scal), kind_(kind), part_(part), factor_(factor), gauge_(gauge),
-        pml_(pml) {}
+        pml_(pml), obj_(obj) {}
   void Eval(mfem::DenseMatrix& K, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
     K.SetSize(3);
     K = 0.0;
     const cplx s = scal_[T.ElementNo];
     auto pick = [&](cplx z) { return part_ == 0 ? z.real() : part_ == 1 ? z.imag() : std::abs(z); };
+    if (kind_ == 0 && obj_ && obj_->mat[T.ElementNo]) {  // never in the shell or a PML layer (refused)
+      cplx Kc[9];
+      double Km[9];
+      obj_->at(T, ip, Kc, nullptr, part_ == 2 ? Km : nullptr);
+      for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b) K(a, b) = factor_ * (part_ == 2 ? Km[3 * a + b] : pick(Kc[3 * a + b]));
+      return;
+    }
     if (pml_ && pml_->active() && pml_->epml[T.ElementNo] >= 0) {
       // stretched-coordinate medium: nu Lambda^{-1} (curl-curl) or eps_c Lambda (mass), times factor
       mfem::Vector x(3);
@@ -535,6 +610,7 @@ class FwTensor : public mfem::MatrixCoefficient {
   int kind_, part_;
   double factor_, gauge_;
   const FwPml* pml_;
+  const FwObjectNu* obj_;
 };
 
 // The PML layers' part of dA/dw (the exact dZ/dw): kind 0, the curl-curl term nu d(Lambda^{-1})/dw; kind 1, the mass
@@ -3617,21 +3693,13 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
     const double mur = (m->kind == spec::MaterialKind::Linear || m->kind == spec::MaterialKind::Iron) ? m->mu_r : 1.0;
     nu_e[e] = 1.0 / (mu0 * mur);
   }
-  bool lossy = false;
-  for (int e = 0; e < ne; ++e)
-    if (!is_pec(P.elem_mat[e]) && (P.elem_mat[e]->tan_delta > 0 || P.elem_mat[e]->sigma_S_m > 0)) lossy = true;
-  const int lossy_ranks = static_cast<int>(fw_allsum(lossy ? 1.0 : 0.0));
-  lossy = lossy_ranks > 0;  // the loss integral below is a collective, even on loss-free ranks
-  out["bulk_loss_ranks"] = lossy_ranks;
-  if (std::any_of(P.elem_mat.begin(), P.elem_mat.end(), [](auto* m) { return m->kind == spec::MaterialKind::Iron; }))
-    warnings.push_back("3D full wave: iron uses its linear permeability mu_r (no static bias)");
-
-  // ------------------------------------------------------------ Robin boundary groups and PML
+  // ------------------------------------------------------------ Robin boundary groups
   // Boundary groups of an imported mesh may be impedance (Leontovich wall, beta = -i omega / Z_s), sheet (thin
   // layer with continuous E_t on an interior boundary, beta = -i omega Y_s, Y_s = -(2i/eta_m) tan(k_m d/2)) or
   // scattering (first-order absorbing, beta = -i omega / eta of the adjacent medium; cylindrical waves add
   // nu/(2 rho) (a a^T - phi phi^T)). The term beta oint E_t . v_t enters the operator (the same coefficients as the
-  // 2D engine, fw2d.cpp). PML layers: stretched-coordinate tensors in FwTensor.
+  // 2D engine, fw2d.cpp). They are read before the object magnetic laws, whose data an impedance or sheet group
+  // may hold.
   struct FwRobin {
     int attr = 0;
     std::string name, type, wave = "plane";
@@ -3681,6 +3749,136 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
     }
     robin.push_back(b);
   }
+  // Object magnetic laws: the reluctivity tensor of their reversible data at each point, at the static total field and
+  // the sweep frequency (FwObjectNu), in every consumer of the operator: the curl-curl coefficients, the energy
+  // operators, the bulk and surface losses and dA/domega. The consumers that take one scalar per element (the local error
+  // indicator, PML layers, Robin groups, the eigenmode walls) are withheld or refused for them. Legacy laws keep the
+  // unbiased mu_r of nu_e.
+  FwObjectNu obj_nu;
+  obj_nu.mat.assign(ne, nullptr);
+  for (int e = 0; e < ne; ++e)
+    if (small_signal::object_law(*P.elem_mat[e])) obj_nu.mat[e] = P.elem_mat[e];
+  // without a static solution, or at a state where the law is not finite (law_not_finite), no reaction field: the
+  // bias is the background's alone (zero without one), as the pickup's small-signal model takes it there
+  const bool law_not_finite_state = !fw.rf_only && P.have_lab && !P.static_law_finite;
+  obj_nu.A = !fw.rf_only && P.have_lab && P.static_law_finite ? P.A_lab.get() : nullptr;
+  obj_nu.P = fw.rf_only ? nullptr : &P;
+  std::vector<std::string> object_materials;  // the same list on every rank (from the design)
+  for (const auto& g : d_.regions)
+    if (small_signal::object_law(d_.materials.at(g.material)) &&
+        std::find(object_materials.begin(), object_materials.end(), g.material) == object_materials.end())
+      object_materials.push_back(g.material);
+  const bool object_laws = !object_materials.empty();
+  // The volume's object laws: some data have Im mu > 0 (the magnetic loss integral, R_bulk_ohm), or depend on f (the
+  // energy operators, the volume term of dA/domega). An impedance or sheet group's object law enters the Robin
+  // coefficient only: its loss is boundary power (R_boundary_ohm), its slope is in the Robin term of dA/domega, and with
+  // any Robin group the energies are not exported, so a group's data set neither flag.
+  bool magnetic_lossy = false, dispersive = false;
+  for (const std::string& name : object_materials) {
+    const spec::BHCurve& c = d_.materials.at(name).bh;
+    magnetic_lossy = magnetic_lossy || small_signal::reversible_lossy(c);
+    for (const spec::PermeabilityTable* t : {&c.mu_r_parallel, &c.mu_r_transverse})
+      dispersive = dispersive || small_signal::reversible_dispersive(*t);
+  }
+  // Every object law whose data the sweep reads: the regions' and the impedance or sheet groups' (from the mesh's
+  // boundary groups, the same on every rank). Their rows split an adaptive band, they decide where dZ/domega has a
+  // derivative in the frequency, and fullwave.small_signal lists them.
+  std::vector<std::string> law_materials = object_materials;
+  std::map<std::string, std::vector<std::string>> law_groups;  // material -> its impedance or sheet groups
+  for (const auto& b : robin)
+    if (b.mat && small_signal::object_law(*b.mat)) {
+      law_groups[b.mat->name].push_back(b.name);
+      if (std::find(law_materials.begin(), law_materials.end(), b.mat->name) == law_materials.end())
+        law_materials.push_back(b.mat->name);
+    }
+  // a group's material is named by the mesh's boundary groups, which the parser does not read: its reversible data
+  // are checked here, before anything reads them, as the parser checks a region's (law.reversible_data_required)
+  if (!fw.frequencies.empty()) {
+    std::vector<double> swept = fw.frequencies;
+    if (fw.adaptive.enabled) swept.insert(swept.end(), {fw.adaptive.f_min_Hz, fw.adaptive.f_max_Hz});
+    for (const auto& b : robin)
+      if (b.mat && small_signal::object_law(*b.mat))
+        small_signal::require_reversible_data(*b.mat, swept, {{"material", b.mat->name}, {"boundary_group", b.name}});
+  }
+  if (object_laws && !fw.frequencies.empty()) {
+    // their unused scalar: the isotropic value at B = 0 and the first frequency (finite, for diagnostics)
+    for (int e = 0; e < ne; ++e)
+      if (obj_nu.mat[e])
+        nu_e[e] = 1.0 / small_signal::fullwave_mu(obj_nu.mat[e]->bh, fw.frequencies.front(), 0.0, false);
+  }
+  if (!law_materials.empty() && !fw.frequencies.empty()) {
+    // fullwave.small_signal.<material>: the model, the largest static |B| over the quadrature points of its elements and
+    // how many lie beyond the tables' last column (held there), reduced over the ranks; an impedance or sheet group of
+    // the material takes its data at B = 0 (boundary_groups)
+    json ss = json::object();
+    for (const std::string& name : law_materials) {
+      const spec::Material& m = d_.materials.at(name);
+      const double last = std::min(m.bh.mu_r_parallel.B_T.back(), m.bh.mu_r_transverse.B_T.back());
+      double max_bias = 0.0, beyond = 0.0, points = 0.0;
+      for (int e = 0; e < ne; ++e) {
+        if (!obj_nu.mat[e] || obj_nu.mat[e]->name != name) continue;
+        mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+        const auto& ir = mfem::IntRules.Get(pm.GetElementBaseGeometry(e), 2 * P.order);
+        for (int q = 0; q < ir.GetNPoints(); ++q) {
+          double B[3];
+          obj_nu.bias(*T, ir.IntPoint(q), B);
+          const double b = std::sqrt(B[0] * B[0] + B[1] * B[1] + B[2] * B[2]);
+          max_bias = std::max(max_bias, b);
+          points += 1.0;
+          if (b > last) beyond += 1.0;
+        }
+      }
+      std::vector<std::string> regs;
+      for (const auto& g : d_.regions)
+        if (g.material == name) regs.push_back(g.name);
+      const auto& p = m.bh.mu_r_parallel;
+      const auto& t = m.bh.mu_r_transverse;
+      ss[name] = {{"model", m.bh.small_signal_model},
+                  {"source", "given"},
+                  {"regions", regs},
+                  {"static_field", obj_nu.A && obj_nu.P && P.bg ? "total (curl A_lab and the background)"
+                                   : obj_nu.A                 ? "curl A_lab (no background)"
+                                   : law_not_finite_state     ? (P.bg ? "the background (the law is not finite at the static state)"
+                                                                      : "none (the law is not finite at the static state)")
+                                   : obj_nu.P && P.bg         ? "the background (no static solution)"
+                                                              : "none (zero bias)"},
+                  {"max_bias_T", fw_allmax(max_bias)},
+                  {"B_last_column_T", last},
+                  {"points_beyond_last_column", static_cast<long>(fw_allsum(beyond))},
+                  {"points", static_cast<long>(fw_allsum(points))},
+                  {"f_Hz_rows", {std::max(p.f_Hz.front(), t.f_Hz.front()), std::min(p.f_Hz.back(), t.f_Hz.back())}},
+                  {"magnetic_loss", small_signal::reversible_lossy(m.bh)},
+                  {"dispersive", small_signal::reversible_dispersive(p) || small_signal::reversible_dispersive(t)},
+                  {"interpolation", "PCHIP in ln f of the real and of the imaginary part, linear in the static |B| "
+                                    "between columns; held constant beyond the last column"},
+                  {"tensor", "reciprocal: mu_t (I - e e^T) + mu_p e e^T; no gyrotropic (Polder) term"}};
+      if (regs.empty()) ss[name]["static_field"] = "none (zero bias: no region of the material)";
+      if (law_groups.count(name)) {
+        ss[name]["boundary_groups"] = law_groups.at(name);
+        ss[name]["boundary_group_permeability"] =
+            "the data at B = 0 (isotropic), in the Robin coefficient: the static problem does not hold a group's "
+            "material. The result is the zero-bias one, not a bound on the biased one";
+      }
+    }
+    out["small_signal"] = ss;
+  }
+  bool lossy = false;
+  for (int e = 0; e < ne; ++e)
+    if (!is_pec(P.elem_mat[e]) && (P.elem_mat[e]->tan_delta > 0 || P.elem_mat[e]->sigma_S_m > 0)) lossy = true;
+  const int lossy_ranks = static_cast<int>(fw_allsum(lossy ? 1.0 : 0.0));
+  lossy = lossy_ranks > 0;  // the loss integral below is a collective, even on loss-free ranks
+  out["bulk_loss_ranks"] = lossy_ranks;
+  // dissipation in the volume: electric (lossy) or magnetic (object laws' data)
+  const bool bulk_lossy = lossy || magnetic_lossy;
+  // decided over all ranks (rank 0 writes the results, and its own elements need not hold the iron)
+  const bool legacy_iron_here = std::any_of(P.elem_mat.begin(), P.elem_mat.end(), [](auto* m) {
+    return m->kind == spec::MaterialKind::Iron && !small_signal::object_law(*m);
+  });
+  if (fw_allsum(legacy_iron_here ? 1.0 : 0.0) > 0)
+    warnings.push_back("3D full wave: iron uses its linear permeability mu_r (no static bias)");
+
+  // ------------------------------------------------------------ PML
+  // PML layers: stretched-coordinate tensors in FwTensor.
   FwPml fwpml;
   if (!fw.pml.empty()) {
     AXMP_REQUIRE(!radiation, "fullwave.pml needs fullwave.boundary \"pec\"", "/fullwave/pml");
@@ -3748,6 +3946,56 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
     pm.GetBdrElementAdjacentElement(be, el, inf);
     bdr_elem[be] = el;
   }
+  // Robin groups of object magnetic laws. An impedance or sheet group made of one takes its data at B = 0 in the Robin
+  // coefficient (isotropic: the parser makes the two tables agree there). A scattering group on an object law's region
+  // takes the region's data at B = 0; with a cylindrical wave it would need a real permeability, which is refused (the
+  // same decision on every rank).
+  // With a static field the zero bias would be an assumption: the static problem does not hold a group's material, and
+  // a scattering group's absorbing condition would need the bias tensor at the wall. The branches for it (a warning for
+  // impedance and sheet groups, a refusal for scattering groups) are not reached in this version: Robin groups come
+  // only from an imported mesh's boundary groups, mesh import needs fullwave.rf_only, and rf_only sweeps without a
+  // static field (obj_nu.A and obj_nu.P are null). They are kept for a static solution on an imported mesh.
+  const bool robin_object = std::any_of(robin.begin(), robin.end(), [](const FwRobin& b) {
+    return b.mat && small_signal::object_law(*b.mat);
+  });
+  if ((object_laws || robin_object) && !robin.empty() && !fw.frequencies.empty()) {
+    const bool static_bias = obj_nu.A || (obj_nu.P && P.bg);
+    std::vector<std::string> refused_groups, zero_bias_groups;
+    for (const auto& b : robin) {
+      if (b.mat && small_signal::object_law(*b.mat)) zero_bias_groups.push_back(b.name + " (" + b.type + ")");
+      if (b.type != "scattering") continue;
+      double touches = 0.0;
+      for (int be = 0; be < pm.GetNBE(); ++be)
+        if (pm.GetBdrAttribute(be) == b.attr && bdr_elem[be] >= 0 && obj_nu.mat[bdr_elem[be]]) touches = 1.0;
+      if (fw_allsum(touches) > 0) {
+        if (static_bias || b.wave == "cylindrical") refused_groups.push_back(b.name + " (" + b.type + ")");
+        else zero_bias_groups.push_back(b.name + " (" + b.type + ", the region next to it)");
+      }
+    }
+    if (!refused_groups.empty())
+      throw model::msg::coded(
+          "a 3D full-wave sweep with the scattering boundary group(s) " + model::msg::quoted_and(refused_groups) +
+              " on a region of an object magnetic law (material " + model::msg::quoted_and(object_materials) +
+              ") with a static field, or with a cylindrical wave: the absorbing condition would need the law's bias "
+              "tensor at the wall (or a real permeability); not implemented",
+          "/mesh/info_file",
+          "Move the scattering group away from the object-law region (a vacuum or linear layer between them), or sweep "
+          "without a static field (fullwave.rf_only: the data at B = 0).",
+          model::codes::route_not_implemented,
+          json{{"boundary_groups", refused_groups}, {"materials", object_materials}, {"implemented", false}});
+    if (!zero_bias_groups.empty()) {
+      out["robin_object_law_groups"] = {
+          {"groups", zero_bias_groups},
+          {"permeability", "the reversible data at B = 0"},
+          {"scope", "the zero-bias result, not a bound on the biased one: a static bias can lower or raise the "
+                    "permeability and its loss"}};
+      if (static_bias)
+        warnings.push_back("3D full wave: the boundary group(s) " + model::msg::quoted_and(zero_bias_groups) +
+                           " of an object magnetic law take its data at B = 0: the static problem does not hold the "
+                           "group's material, so its bias is not known. The zero-bias result is not a bound on the "
+                           "biased one: a static bias can lower or raise the permeability and its loss");
+    }
+  }
   if (!robin.empty()) {
     // placement (serial mesh, identical on every rank): impedance / scattering on the exterior of the field domain,
     // sheets with field on both sides, no Robin group next to a conductor (PEC) element
@@ -3805,6 +4053,15 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
       const bool lin = m->kind == spec::MaterialKind::Linear || m->kind == spec::MaterialKind::Iron;
       return mu0 * (lin && m->mu_r > 0 ? m->mu_r : 1.0);
     }
+    // An object law's permeability at w and its derivative in w: its reversible data at B = 0 (the static problem
+    // does not hold an impedance or sheet group's material; a scattering group next to an object law with a static
+    // field is refused before the sweep). Isotropic: the parser makes the two tables agree at B = 0.
+    static cplx object_mu(const spec::Material* m, double w, cplx& dmu) {
+      cplx d = 0.0;
+      const cplx mr = small_signal::reversible_mu_c(m->bh.mu_r_transverse, w / (2 * units::pi), 0.0, &d);
+      dmu = mu0 * d / (2 * units::pi);
+      return mu0 * mr;
+    }
     // d beta / dw. With y = sqrt(eps_c / mu) and d eps_c / dw = -i sigma / w^2:
     //   impedance with a fixed Z_s: beta = -i w / Z_s;  with a material: beta = -i w y (Z_s = 1 / y);
     //   scattering: beta = -i w y of the adjacent medium (its cylindrical correction does not depend on w);
@@ -3812,6 +4069,22 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
     cplx beta_derivative(mfem::ElementTransformation& T) const {
       if (b_.type == "impedance" && b_.has_Zs) return cplx(0.0, -1.0) / b_.Zs;
       const spec::Material* m = b_.type == "scattering" ? mat_[bdr_elem_[T.ElementNo]] : b_.mat;
+      if (small_signal::object_law(*m)) {
+        // as below with a complex mu(w): dy = (dec / mu - ec dmu / mu^2) / (2 y), dk = s + w (dmu ec + mu dec) / (2 s)
+        cplx dmu;
+        const cplx mu = object_mu(m, w_, dmu);
+        const cplx ec = epsc(m, w_);
+        const cplx dec(0.0, -m->sigma_S_m / (w_ * w_));
+        const cplx y = std::sqrt(ec / mu);
+        const cplx dy = (dec / mu - ec * dmu / (mu * mu)) / (2.0 * y);
+        if (b_.type != "sheet") return cplx(0.0, -1.0) * (y + w_ * dy);
+        const cplx sq = std::sqrt(mu * ec);
+        const cplx k = w_ * sq;
+        const cplx dk = sq + w_ * (dmu * ec + mu * dec) / (2.0 * sq);
+        const cplx t = std::tan(0.5 * k * b_.thickness);
+        const cplx dt = (1.0 + t * t) * 0.5 * b_.thickness * dk;
+        return -2.0 * (y * t + w_ * dy * t + w_ * y * dt);
+      }
       const double mu = muof(m);
       const cplx ec = epsc(m, w_);
       const cplx dec(0.0, -m->sigma_S_m / (w_ * w_));
@@ -3836,14 +4109,27 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
       cplx beta;
       double c = 0.0;  // cylindrical correction nu/(2 rho)
       double a[3] = {0, 0, 0}, ph[3] = {0, 0, 0};
+      cplx dmu_unused;
       if (b_.type == "impedance") {
-        const cplx Zs = b_.has_Zs ? b_.Zs : std::sqrt(muof(b_.mat) / epsc(b_.mat, w_));
+        const cplx Zs = b_.has_Zs ? b_.Zs
+                        : small_signal::object_law(*b_.mat) ? std::sqrt(object_mu(b_.mat, w_, dmu_unused) / epsc(b_.mat, w_))
+                                                            : std::sqrt(muof(b_.mat) / epsc(b_.mat, w_));
         beta = cplx(0, -w_) / Zs;
+      } else if (b_.type == "sheet" && small_signal::object_law(*b_.mat)) {
+        const cplx ec = epsc(b_.mat, w_);
+        const cplx mu = object_mu(b_.mat, w_, dmu_unused);
+        const cplx k = w_ * std::sqrt(mu * ec), eta = std::sqrt(mu / ec);
+        beta = cplx(0, -w_) * (cplx(0, -2.0) / eta * std::tan(0.5 * k * b_.thickness));
       } else if (b_.type == "sheet") {
         const cplx ec = epsc(b_.mat, w_);
         const double mu = muof(b_.mat);
         const cplx k = w_ * std::sqrt(mu * ec), eta = std::sqrt(mu / ec);
         beta = cplx(0, -w_) * (cplx(0, -2.0) / eta * std::tan(0.5 * k * b_.thickness));
+      } else if (small_signal::object_law(*mat_[bdr_elem_[T.ElementNo]])) {
+        // a scattering group next to an object law without a static field (rf_only): its data at B = 0; the plane-wave
+        // condition only (a cylindrical correction needs a real permeability and is refused before the sweep)
+        const spec::Material* m = mat_[bdr_elem_[T.ElementNo]];
+        beta = cplx(0, -w_) * std::sqrt(epsc(m, w_) / object_mu(m, w_, dmu_unused));
       } else {
         const int e = bdr_elem_[T.ElementNo];
         const spec::Material* m = mat_[e];
@@ -4185,15 +4471,28 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
     if (!radiation && !open_bc) {
       set_eps(0.0);
       ShellMapR none;
-      FwTensor kc(none, nu_e, 0, 0, 1.0, 0.0), mc(none, eps_e, 1, 0, 1.0, 0.0);
+      // object laws: the real part of their reluctivity at the first frequency (exact for data that do not depend on
+      // the frequency; with dispersive data the energies are withheld and the Gauss-law guard's consistency check
+      // fails at the other frequencies, so it is not applied there)
+      FwObjectNu obj_energy = obj_nu;
+      obj_energy.omega = 2 * pi * fw.frequencies.front();
+      FwTensor kc(none, nu_e, 0, 0, 1.0, 0.0, nullptr, object_laws ? &obj_energy : nullptr),
+          mc(none, eps_e, 1, 0, 1.0, 0.0);
       mfem::ParBilinearForm k(&fes), m(&fes);
       k.AddDomainIntegrator(new mfem::CurlCurlIntegrator(kc));
       m.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(mc));
       k.Assemble(); k.Finalize(); m.Assemble(); m.Finalize();
       energy_K.reset(k.ParallelAssemble()); energy_M.reset(m.ParallelAssemble());
       out["energy_convention"] = "G=(E^dagger M E+E^dagger K E/omega^2)/4; U=I^dagger G I; field columns per incoming A";
-      out["energy_derivative_identity_valid"] = !lossy && !open_bc;
+      out["energy_derivative_identity_valid"] = !bulk_lossy && !open_bc && !dispersive;
       out["energy_scope"] = "meshed RF domain only; add omitted component, transmission-line and input-coil energy";
+      if (dispersive)
+        out["energy_scope"] = "not exported: an object magnetic law's reversible data depend on the frequency, so the "
+                              "stored energy is not (B . H + E . D)/4 (it needs d(omega mu)/d omega)";
+      else if (magnetic_lossy)
+        out["energy_scope"] = out["energy_scope"].get<std::string>() +
+                              "; formal for the object magnetic law's lossy data (B . Re(nu) B / 4 with constant complex "
+                              "data: a lossy medium is dispersive by causality, so this is not its stored energy)";
     } else {
       out["energy_derivative_identity_valid"] = false;
       out["energy_scope"] = "not exported for radiation, Robin (impedance/sheet/scattering) or PML boundaries";
@@ -4955,8 +5254,10 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
       const double w = 2 * pi * f;
       set_eps(w);
       fwpml.omega = w;
-      FwTensor nr(sh, nu_e, 0, 0, 1.0, gauge, &fwpml), ni(sh, nu_e, 0, 1, 1.0, gauge, &fwpml),
-          na(sh, nu_e, 0, 2, 1.0, gauge, &fwpml);
+      obj_nu.omega = w;
+      const FwObjectNu* objp = object_laws ? &obj_nu : nullptr;
+      FwTensor nr(sh, nu_e, 0, 0, 1.0, gauge, &fwpml, objp), ni(sh, nu_e, 0, 1, 1.0, gauge, &fwpml, objp),
+          na(sh, nu_e, 0, 2, 1.0, gauge, &fwpml, objp);
       FwTensor mr(sh, eps_e, 1, 0, -w * w, gauge, &fwpml), mi(sh, eps_e, 1, 1, -w * w, gauge, &fwpml),
           ma(sh, eps_e, 1, 2, w * w, gauge, &fwpml);
       std::vector<std::unique_ptr<RobinCoef>> robin_coef;
@@ -5362,7 +5663,7 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
           }
           primary_row["source_control_Psi_vectors"] = controls;
         }
-        if (energy_M && completed > 0 && !primary_row.contains("energy_total_J_per_A2")) {
+        if (energy_M && !dispersive && completed > 0 && !primary_row.contains("energy_total_J_per_A2")) {
           const std::vector<mfem::Vector> er(fields_re.begin(),fields_re.begin()+completed);
           const std::vector<mfem::Vector> ei(fields_im.begin(),fields_im.begin()+completed);
           const Eigen::MatrixXcd electric = fw_energy_gram(*energy_M,er,ei)*0.25;
@@ -5651,7 +5952,8 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
         Psi += Psi_bg_ext;
       }
       Psivec(drive) = Psi;
-      // dissipation in lossy media: 1/2 omega int Im(eps_c) |E|^2 (physical region)
+      // dissipation in lossy media: 1/2 omega int Im(eps_c) |E|^2 (physical region), and in object laws with magnetic
+      // loss (omega/2) int H^* Im(mu) H = -(1/(2 omega)) int Im((curl E)^* . nu curl E) (B = curl E / (i omega))
       double Ploss = 0;
       if (lossy) {
         const auto& ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 2 * P.order + 1);
@@ -5667,8 +5969,28 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
             Ploss += 0.5 * w * eps_e[e].imag() * (vr * vr + vi * vi) * ir.IntPoint(q).weight * T->Weight();
           }
         }
-        Ploss = fw_allsum(Ploss);
       }
+      if (magnetic_lossy) {
+        const auto& ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 2 * P.order + 1);
+        mfem::Vector cr(3), ci(3);
+        for (int e = 0; e < ne; ++e) {
+          if (!obj_nu.mat[e]) continue;
+          mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+          for (int q = 0; q < ir.GetNPoints(); ++q) {
+            const mfem::IntegrationPoint& ip = ir.IntPoint(q);
+            T->SetIntPoint(&ip);
+            x.real().GetCurl(*T, cr);
+            x.imag().GetCurl(*T, ci);
+            cplx K[9];
+            obj_nu.at(*T, ip, K);
+            cplx quad = 0.0;
+            for (int a = 0; a < 3; ++a)
+              for (int b = 0; b < 3; ++b) quad += cplx(cr(a), -ci(a)) * K[3 * a + b] * cplx(cr(b), ci(b));
+            Ploss += -quad.imag() / (2 * w) * ip.weight * T->Weight();
+          }
+        }
+      }
+      if (bulk_lossy) Ploss = fw_allsum(Ploss);
       json robin_power = json::object();
       double Probin = 0;
       for (size_t k = 0; k < robin.size(); ++k) {
@@ -5734,14 +6056,14 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
         row["R_rad_ohm"] = 2 * Prad / (I * I);
         if (drive == 0) row["R_static_dipole_ohm"] = mu0*units::c*std::pow(w/units::c,4)*moment2/(6*pi);
       }
-      if (lossy) {
+      if (bulk_lossy) {
         row["R_bulk_ohm"] = 2 * Ploss / (I * I);
         if (L > 0 && Ploss > 0) row["Q_bulk"] = w * L * I * I / (2 * Ploss);
       }
       // the residual can move Re Z by up to about rel |X|: in a dissipating model a Re Z below kReZResolution rel |X|
       // is not resolved by the solve, nor are R_rad_ohm and Q_rad, which come from it (R_bulk_ohm and R_boundary_ohm
       // are integrals of the field; surface_losses3d.hpp)
-      if ((radiation || lossy || open_bc) && std::isfinite(rel) &&
+      if ((radiation || bulk_lossy || open_bc) && std::isfinite(rel) &&
           std::max(Rr, 0.0) < kReZResolution * rel * std::fabs(Z.imag()))
         row["Re_Z_unresolved"] = {
             {"Re_Z_over_abs_X", Rr / std::max(std::fabs(Z.imag()), 1e-300)},
@@ -5756,12 +6078,20 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
         if (drive == 0) capacitive = true;
       }
       if (indicator) {
-        const json estimate = indicator->Evaluate(fields_re[drive], fields_im[drive],
-                                                  curl_representative ? &curl_re[drive] : nullptr,
-                                                  curl_representative ? &curl_im[drive] : nullptr, w, eps_e, nu_e, Z,
-                                                  row["solver"]["accepted"].get<bool>());
+        // the local residual takes one scalar reluctivity per element: an object law's bias tensor is not represented,
+        // so its estimate is withheld (the same decision on every rank)
+        const json estimate =
+            object_laws ? json{{"withheld", "an object magnetic law (" + model::msg::quoted_and(object_materials) +
+                                                ") enters the operator as a reluctivity tensor at each point "
+                                                "(fullwave.small_signal), which the local residual, one scalar "
+                                                "reluctivity per element, does not represent"},
+                               {"seconds", 0.0}}
+                        : indicator->Evaluate(fields_re[drive], fields_im[drive],
+                                              curl_representative ? &curl_re[drive] : nullptr,
+                                              curl_representative ? &curl_im[drive] : nullptr, w, eps_e, nu_e, Z,
+                                              row["solver"]["accepted"].get<bool>());
         row["error_indicator"] = estimate;
-        if (!field_dir.empty())
+        if (!field_dir.empty() && !object_laws)
           indicator->Save((field_dir / strcat("f_", frequency_index, "_port_", drive, "_error_indicator_rank_", P.rank,
                                               ".gf")).string());
         // JSON null (a withheld or non-finite value) reads as NaN in the log
@@ -5818,7 +6148,7 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
       if (nprobes > 0) primary_row["field_probe_port_fields"] = probe_fields;
       Timer energy_postprocess_timer;
       Eigen::MatrixXcd energy_G;
-      if (energy_M) {
+      if (energy_M && !dispersive) {
         const Eigen::MatrixXcd electric = fw_energy_gram(*energy_M,fields_re,fields_im)*0.25;
         const Eigen::MatrixXcd magnetic = (tree_cotree || guard_on)
                                               ? Eigen::MatrixXcd(fw_energy_gram(*energy_K,curl_re,curl_im)/(4*w*w))
@@ -5836,26 +6166,38 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
         Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> es(energy_G);
         require_validation(es.info() == Eigen::Success,"energy_finiteness", "non-finite energy Gram matrix");
         primary_row["energy_min_eigenvalue_J_per_A2"] = es.eigenvalues()(0);
-        if (!lossy) primary_row["d_ImZ_domega_from_energy_H"] = fw_complex_matrix_json(-4.0*energy_G);
+        if (!bulk_lossy) primary_row["d_ImZ_domega_from_energy_H"] = fw_complex_matrix_json(-4.0*energy_G);
       }
       double dz_seconds = 0.0;
       {
         // Exact dZ/dw from the stored port fields, by complex-symmetric reciprocity (no extra solve):
         //   Z_jk = -J_j^T x_k / I^2 with A(w) x_k = i w J_k and A^T = A   =>   dZ_jk/dw = Z_kj / w - (i / w) e_j^T A'(w) e_k,
         // e = x / I. A' = M[-2 w eps0 eps_r (1 + i tan delta) - i sigma]
-        // on the physical elements (nu, the shell's static infinity map and its gauge mass do not depend on w)
+        // on the physical elements (nu, the shell's static infinity map and its gauge mass do not depend on w, except
+        // an object law's reluctivity with frequency-dependent data: + curl-curl of d nu/dw there)
         // + U diag(dc/dw) U^T for the radiating exterior (axi::fw_exterior_coefficient_dw). Valid with losses and
         // with the radiating exterior; exact up to the solve residual. Unlike the energy identity it gives the full
         // complex matrix (Re dZ/dw included).
         // Robin boundary groups add d beta/dw on their faces (RobinCoef, derivative), and PML layers d/dw of their
         // stretched tensors, nu dLambda^{-1}/dw and deps Lambda - w^2 eps_c dLambda/dw (FwPmlTensorDw); leaving either
         // out makes dZ/dw wrong for designs with those boundaries.
+        // Object laws add the curl-curl term of d nu / d omega (FwObjectNuDw) where their data depend on the frequency:
+        // the derivative of the interpolated data (PCHIP in ln f, continuously differentiable within the rows). Beyond
+        // the rows the data are held and have no such derivative, so dZ/dw is withheld there (the parser refuses a
+        // sweep outside the rows; the same decision on every rank: it depends on f and the design only).
         Timer dz_timer;
         int missing = 0;   // decided on every rank before any collective call
         for (int k = 0; k < nports; ++k)
           if (fields_re[k].Size() != fes.GetTrueVSize() || fields_im[k].Size() != fes.GetTrueVSize()) missing = 1;
         MPI_Allreduce(MPI_IN_PLACE, &missing, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-        if (!missing) {
+        std::vector<std::string> kinked;
+        for (const std::string& name : law_materials)
+          if (!small_signal::reversible_smooth_at(d_.materials.at(name).bh, f)) kinked.push_back(name);
+        if (!missing && !kinked.empty())
+          primary_row["dZ_domega_withheld"] =
+              "f lies outside the frequency rows of the reversible data of " + model::msg::quoted_and(kinked) +
+              ", where they are held and have no derivative in the frequency";
+        if (!missing && kinked.empty()) {
           std::vector<cplx> deps(ne);
           int volume_loss = 0;
           for (int e = 0; e < ne; ++e) {
@@ -5872,6 +6214,7 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
               if (fwpml.epml[e] >= 0) deps_outside_pml[e] = 0.0;
           const bool frequency_dependent_terms = fwpml.active() || !robin.empty();
           FwTensor dmr(sh, deps_outside_pml, 1, 0, 1.0, 0.0), dmi(sh, deps_outside_pml, 1, 1, 1.0, 0.0);
+          FwObjectNuDw obj_kr(obj_nu, 0), obj_ki(obj_nu, 1);  // d nu / d omega of the object laws
           FwPmlTensorDw pml_mr(fwpml, nu_e, eps_e, deps, 1, 0), pml_mi(fwpml, nu_e, eps_e, deps, 1, 1);
           FwPmlTensorDw pml_kr(fwpml, nu_e, eps_e, deps, 0, 0), pml_ki(fwpml, nu_e, eps_e, deps, 0, 1);
           std::vector<std::unique_ptr<RobinCoef>> robin_dw;
@@ -5882,6 +6225,7 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
           auto derivative_form = [&](int part) {
             mfem::ParBilinearForm form(&fes);
             form.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(part == 0 ? dmr : dmi));
+            if (dispersive) form.AddDomainIntegrator(new mfem::CurlCurlIntegrator(part == 0 ? obj_kr : obj_ki));
             if (fwpml.active()) {
               form.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(part == 0 ? pml_mr : pml_mi));
               form.AddDomainIntegrator(new mfem::CurlCurlIntegrator(part == 0 ? pml_kr : pml_ki));
@@ -5895,7 +6239,7 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
           std::unique_ptr<mfem::HypreParMatrix> Dre, Dim;
           Dre = derivative_form(0);
           // Im A' (dielectric and conduction loss, the PML's complex stretch, the Robin groups); otherwise zero
-          if (volume_loss || frequency_dependent_terms) Dim = derivative_form(1);
+          if (volume_loss || frequency_dependent_terms || dispersive) Dim = derivative_form(1);
           std::vector<cplx> dcmode(mode_n.size());
           if (!mode_n.empty()) {
             const double xr = w / units::c * sh.R1;
@@ -5968,7 +6312,12 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
             if (!extra_terms.empty()) extra_terms += " and ";
             extra_terms += "d/dw of the PML layers' stretched tensors";
           }
-          if (frequency_dependent_terms)
+          if (dispersive) {
+            if (!extra_terms.empty()) extra_terms += " and ";
+            extra_terms += "the curl-curl term of d nu/dw of the object magnetic laws' reversible data (the derivative "
+                           "of their interpolant, PCHIP in ln f: as good as the rows are dense)";
+          }
+          if (frequency_dependent_terms || dispersive)
             primary_row["dZ_domega_scope"] = primary_row["dZ_domega_scope"].get<std::string>() + "; A' also holds " +
                                              extra_terms;
           if (nm > 0) {   // the exterior's share of dZ/dw, per mode family (included in dZ_domega_H)
@@ -5976,7 +6325,7 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
             primary_row["dZ_domega_exterior_TM_H"] = fw_complex_matrix_json(dZtm);
           }
           primary_row["dZ_domega_seconds"] = fw_allmax(dz_seconds);
-          if (!lossy && energy_M) {  // closed lossless: the energy identity gives d(Im Z)/dw = Re(-4 G)
+          if (!bulk_lossy && energy_M && !dispersive) {  // closed lossless: d(Im Z)/dw = Re(-4 G)
             double num = 0, den = 0;
             for (int j = 0; j < nports; ++j)
               for (int k = 0; k < nports; ++k) {
@@ -6351,65 +6700,229 @@ void Model3D::fullwave_analysis(const SolveOptions& o) try {
         }
         return sample;
       };
-      const rational::AdaptiveResult result = rational::adaptive_sweep(options, fit_options, solve_adaptive);
-      solved_frequencies = result.attempted;
-      std::stable_sort(sweep.begin(), sweep.end(), [](const json& a, const json& b) {
-        return a["f_Hz"].get<double>() < b["f_Hz"].get<double>();
-      });
       // the solves' relative accuracy, for the poles' uncertainty: the largest relative residual of the fitted port
       // solves, within [1e-12, 1e-6] (the acceptance gate)
-      double data_noise = 1e-12;
-      for (const auto& row : sweep)
-        for (const auto& port : row.value("port_solutions", json::array())) {
-          const json solver = port.value("solver", json::object());
-          if (!solver.value("accepted", false)) continue;
-          const double residual = solver.value("relative_residual", 0.0);
-          if (std::isfinite(residual)) data_noise = std::max(data_noise, residual);
+      auto noise_of_sweep = [&]() {
+        double data_noise = 1e-12;
+        for (const auto& row : sweep)
+          for (const auto& port : row.value("port_solutions", json::array())) {
+            const json solver = port.value("solver", json::object());
+            if (!solver.value("accepted", false)) continue;
+            const double residual = solver.value("relative_residual", 0.0);
+            if (std::isfinite(residual)) data_noise = std::max(data_noise, residual);
+          }
+        return std::min(data_noise, 1e-6);
+      };
+      // the warnings of one sweep (`where`: "" for the band, or the interval of a split band)
+      auto adaptive_warnings = [&](const rational::AdaptiveResult& result, const std::string& where, double data_noise) {
+        const std::string head = "3D full wave adaptive sweep: " + where;
+        if (result.samples.empty())
+          warnings.push_back(strcat(head, "no frequency gave a usable solve (",
+                                    result.attempted.size(), " attempted, all refused or failed; "
+                                    "fullwave.adaptive.refused): there is no model, dense curve or resonance"));
+        else if (!result.converged)
+          warnings.push_back(strcat(head, "stopped (", result.stop_reason, ") after ",
+                                    result.attempted.size(), " solves with an estimated error of ",
+                                    result.estimated_error, " (newest solve against its prediction ",
+                                    result.last_prediction_error, ") against the tolerance ", ad.tolerance,
+                                    "; raise fullwave.adaptive.max_solves or the tolerance. Its poles are not reported "
+                                    "as self_resonances (fullwave.adaptive.poles lists them, unconfirmed)"));
+        if (!result.hermite_note.empty())
+          warnings.push_back(head + "derivative (Hermite) rows " + result.hermite_note +
+                             "; the sweep went on fitting values only");
+        if (!result.samples.empty() && rational::noise_bound(fit_options.fit_tolerance, data_noise))
+          warnings.push_back(strcat(head, "noise-bound. The fit tolerance ",
+                                    fit_options.fit_tolerance, " (", kAdaptiveFitFraction, " x the tolerance) is below ",
+                                    rational::kNoiseBoundFactor, " x the solves' relative residual (pole_noise ",
+                                    data_noise, "), so the fit follows the solves' errors and its stop, converged or "
+                                    "not, is unreliable: in the trials up to 23 % of such sweeps stopped with errors up to "
+                                    "40 x the tolerance (docs/physics/adaptive_sweep.md, Limits). Raise "
+                                    "fullwave.adaptive.tolerance to at least ",
+                                    rational::kNoiseBoundFactor * data_noise / kAdaptiveFitFraction,
+                                    " or tighten the solves (AXMP_FW_RTOL)"));
+        else if (!result.samples.empty() &&
+                 rational::noise_bound(fit_options.fit_tolerance, kAdaptiveNoiseMargin * data_noise))
+          // pole_noise is a proxy: solves next to a pole had errors up to 24 x it (the measured FEM runs), so a sweep
+          // whose fit tolerance is 10-100 x pole_noise can be noise-bound next to its poles without the flag
+          warnings.push_back(strcat(head, "the fit tolerance ", fit_options.fit_tolerance,
+                                    " is within ", kAdaptiveNoiseMargin * rational::kNoiseBoundFactor, " x the solves' ",
+                                    "relative residual (pole_noise ", data_noise, "). Solves next to a pole can be up to "
+                                    "24 x less accurate than their residual, so the sweep may be noise-bound there "
+                                    "although noise_bound is false; in the trials 1-6 % of such sweeps stopped wrong "
+                                    "(docs/physics/adaptive_sweep.md, Limits)"));
+        if (!result.samples.empty() && !result.fit_consistent)
+          warnings.push_back(strcat(head, "the final fit misses its own solves by ",
+                                    result.fit.sample_error, " (fit tolerance ", fit_options.fit_tolerance,
+                                    "): the solves are noisier than the fit tolerance or inconsistent"));
+        log(1, strcat(head, result.stop_reason, " after ", result.attempted.size(),
+                      " solves (", result.failed.size(), " left out), ", result.fit.model.size(),
+                      " support points, estimated error ", result.estimated_error));
+      };
+      auto sort_sweep = [&]() {
+        std::stable_sort(sweep.begin(), sweep.end(), [](const json& a, const json& b) {
+          return a["f_Hz"].get<double>() < b["f_Hz"].get<double>();
+        });
+      };
+      // The interior frequency rows of dispersive object-law data in the band (a region's or an impedance or sheet
+      // group's). Z(omega) is smooth only between them (the data's PCHIP interpolant has a jump of its second
+      // derivative at each row, which a rational model answers with spurious poles next to the row), so the band is
+      // split there: each interval is swept and fitted by a model of its own, a row shared by two intervals is solved
+      // once, and the records are merged (fullwave.adaptive.intervals).
+      std::vector<double> split;
+      for (const std::string& name : law_materials) {
+        const spec::BHCurve& c = d_.materials.at(name).bh;
+        for (const spec::PermeabilityTable* t : {&c.mu_r_parallel, &c.mu_r_transverse})
+          if (small_signal::reversible_dispersive(*t))
+            for (double x : t->f_Hz)
+              if (x > ad.f_min_Hz * (1 + 1e-9) && x < ad.f_max_Hz * (1 - 1e-9)) split.push_back(x);
+      }
+      std::sort(split.begin(), split.end());
+      split.erase(std::unique(split.begin(), split.end(), [](double a, double b) { return std::fabs(a - b) <= 1e-9 * b; }),
+                  split.end());
+      if (split.empty()) {
+        const rational::AdaptiveResult result = rational::adaptive_sweep(options, fit_options, solve_adaptive);
+        solved_frequencies = result.attempted;
+        sort_sweep();
+        const double data_noise = noise_of_sweep();
+        out["adaptive"] = fw_adaptive_record(result, ad, options, fit_options, nports, refused, data_noise,
+                                             adaptive_resonances);
+        adaptive_warnings(result, "", data_noise);
+      } else {
+        std::vector<double> edges{ad.f_min_Hz};
+        edges.insert(edges.end(), split.begin(), split.end());
+        edges.push_back(ad.f_max_Hz);
+        const int nint = static_cast<int>(edges.size()) - 1;
+        std::map<double, std::optional<rational::Sample>> once;   // a frequency of two intervals is solved once
+        std::vector<double> order;                                // the distinct frequencies in solve order
+        auto solve_once = [&](double f) -> std::optional<rational::Sample> {
+          auto it = once.find(f);
+          if (it != once.end()) return it->second;
+          order.push_back(f);
+          std::optional<rational::Sample> sample = solve_adaptive(f);
+          once.emplace(f, sample);
+          return sample;
+        };
+        const bool log_spacing = ad.spacing == "log";
+        auto span = [&](double a, double b) { return log_spacing ? std::log(b / a) : b - a; };
+        std::vector<rational::AdaptiveResult> results;
+        std::vector<rational::AdaptiveOptions> interval_options;
+        std::vector<spec::FullWaveSpec::Adaptive> interval_settings;
+        for (int i = 0; i < nint; ++i) {
+          const double a = edges[i], b = edges[i + 1];
+          rational::AdaptiveOptions oi = options;
+          oi.f_min = a;
+          oi.f_max = b;
+          oi.initial = {a, b};
+          for (double f : fw.frequencies)
+            if (f > a && f < b) oi.initial.push_back(f);
+          if (oi.initial.size() < 3) oi.initial.push_back(log_spacing ? std::sqrt(a * b) : 0.5 * (a + b));
+          int known = 0;   // initial points solved already (the shared row)
+          for (double f : oi.initial) known += once.count(f) ? 1 : 0;
+          // the band's budget of distinct solves, less 3 for each interval still to come
+          const int budget = ad.max_solves - static_cast<int>(once.size()) - 3 * (nint - 1 - i);
+          oi.max_solves = std::max(static_cast<int>(oi.initial.size()) + 1, budget + known);
+          oi.candidates = std::max(200, static_cast<int>(std::lround(options.candidates * span(a, b) /
+                                                                     span(ad.f_min_Hz, ad.f_max_Hz))));
+          results.push_back(rational::adaptive_sweep(oi, fit_options, solve_once));
+          interval_options.push_back(oi);
+          spec::FullWaveSpec::Adaptive adi = ad;
+          adi.f_min_Hz = a;
+          adi.f_max_Hz = b;
+          adi.max_solves = oi.max_solves;
+          adi.initial_points = static_cast<int>(oi.initial.size());
+          adi.dense_points = std::max(10, static_cast<int>(std::lround(ad.dense_points * span(a, b) /
+                                                                        span(ad.f_min_Hz, ad.f_max_Hz))));
+          interval_settings.push_back(adi);
         }
-      data_noise = std::min(data_noise, 1e-6);
-      out["adaptive"] = fw_adaptive_record(result, ad, options, fit_options, nports, refused, data_noise,
-                                           adaptive_resonances);
-      if (result.samples.empty())
-        warnings.push_back(strcat("3D full wave adaptive sweep: no frequency gave a usable solve (",
-                                  result.attempted.size(), " attempted, all refused or failed; "
-                                  "fullwave.adaptive.refused): there is no model, dense curve or resonance"));
-      else if (!result.converged)
-        warnings.push_back(strcat("3D full wave adaptive sweep: stopped (", result.stop_reason, ") after ",
-                                  result.attempted.size(), " solves with an estimated error of ",
-                                  result.estimated_error, " (newest solve against its prediction ",
-                                  result.last_prediction_error, ") against the tolerance ", ad.tolerance,
-                                  "; raise fullwave.adaptive.max_solves or the tolerance. Its poles are not reported "
-                                  "as self_resonances (fullwave.adaptive.poles lists them, unconfirmed)"));
-      if (!result.hermite_note.empty())
-        warnings.push_back("3D full wave adaptive sweep: derivative (Hermite) rows " + result.hermite_note +
-                           "; the sweep went on fitting values only");
-      if (!result.samples.empty() && rational::noise_bound(fit_options.fit_tolerance, data_noise))
-        warnings.push_back(strcat("3D full wave adaptive sweep: noise-bound. The fit tolerance ",
-                                  fit_options.fit_tolerance, " (", kAdaptiveFitFraction, " x the tolerance) is below ",
-                                  rational::kNoiseBoundFactor, " x the solves' relative residual (pole_noise ",
-                                  data_noise, "), so the fit follows the solves' errors and its stop, converged or "
-                                  "not, is unreliable: in the trials up to 23 % of such sweeps stopped with errors up to "
-                                  "40 x the tolerance (docs/physics/adaptive_sweep.md, Limits). Raise "
-                                  "fullwave.adaptive.tolerance to at least ",
-                                  rational::kNoiseBoundFactor * data_noise / kAdaptiveFitFraction,
-                                  " or tighten the solves (AXMP_FW_RTOL)"));
-      else if (!result.samples.empty() &&
-               rational::noise_bound(fit_options.fit_tolerance, kAdaptiveNoiseMargin * data_noise))
-        // pole_noise is a proxy: solves next to a pole had errors up to 24 x it (the measured FEM runs), so a sweep
-        // whose fit tolerance is 10-100 x pole_noise can be noise-bound next to its poles without the flag
-        warnings.push_back(strcat("3D full wave adaptive sweep: the fit tolerance ", fit_options.fit_tolerance,
-                                  " is within ", kAdaptiveNoiseMargin * rational::kNoiseBoundFactor, " x the solves' ",
-                                  "relative residual (pole_noise ", data_noise, "). Solves next to a pole can be up to "
-                                  "24 x less accurate than their residual, so the sweep may be noise-bound there "
-                                  "although noise_bound is false; in the trials 1-6 % of such sweeps stopped wrong "
-                                  "(docs/physics/adaptive_sweep.md, Limits)"));
-      if (!result.samples.empty() && !result.fit_consistent)
-        warnings.push_back(strcat("3D full wave adaptive sweep: the final fit misses its own solves by ",
-                                  result.fit.sample_error, " (fit tolerance ", fit_options.fit_tolerance,
-                                  "): the solves are noisier than the fit tolerance or inconsistent"));
-      log(1, strcat("3D full wave adaptive sweep: ", result.stop_reason, " after ", result.attempted.size(),
-                    " solves (", result.failed.size(), " left out), ", result.fit.model.size(),
-                    " support points, estimated error ", result.estimated_error));
+        solved_frequencies = order;
+        sort_sweep();
+        const double data_noise = noise_of_sweep();
+        adaptive_resonances = json::array();   // an empty list, not null, when no interval has a resonance
+        json intervals = json::array();
+        json dense = nullptr;
+        json poles = json::array();
+        bool converged = true, consistent = true, hermite = true, noise = false;
+        double estimated = 0.0, last = 0.0;
+        int fitted = 0;
+        json not_converged = json::array();
+        json hermite_dropped = json::array();
+        for (int i = 0; i < nint; ++i) {
+          const double a = edges[i], b = edges[i + 1];
+          const rational::AdaptiveResult& r = results[i];
+          json refused_here = json::array();
+          for (const auto& x : refused)
+            if (x["f_Hz"].get<double>() >= a && x["f_Hz"].get<double>() <= b) refused_here.push_back(x);
+          json resonances_here;
+          json rec = fw_adaptive_record(r, interval_settings[i], interval_options[i], fit_options, nports, refused_here,
+                                        data_noise, resonances_here);
+          rec["interval_Hz"] = {a, b};
+          for (const auto& x : resonances_here) adaptive_resonances.push_back(x);
+          for (const auto& x : rec["poles"]) poles.push_back(x);
+          converged = converged && r.converged;
+          consistent = consistent && r.fit_consistent;
+          hermite = hermite && r.hermite;
+          noise = noise || rec.value("noise_bound", false);
+          estimated = std::max(estimated, r.estimated_error);
+          last = std::max(last, r.last_prediction_error);
+          fitted += static_cast<int>(r.samples.size());
+          if (!r.converged) not_converged.push_back({a, b});
+          if (!r.hermite_note.empty()) hermite_dropped.push_back(r.hermite_note);
+          // the dense curves, joined (a row's point once: the lower interval's)
+          const json& d = rec["dense"];
+          if (!d.is_null()) {
+            if (dense.is_null()) {
+              dense = d;
+            } else {
+              const size_t skip = !dense["f_Hz"].empty() && !d["f_Hz"].empty() &&
+                                          d["f_Hz"].front().get<double>() <= dense["f_Hz"].back().get<double>()
+                                      ? 1 : 0;
+              for (const char* key : {"f_Hz", "Z_re_ohm", "Z_im_ohm", "L_H", "Psi_re", "Psi_im", "Z_matrix_re_ohm",
+                                      "Z_matrix_im_ohm", "estimated_relative_error"})
+                for (size_t k = skip; k < d[key].size(); ++k) dense[key].push_back(d[key][k]);
+              for (const char* key : {"Psi_vector", "dZ_domega_H"})
+                for (const char* part : {"re", "im"})
+                  for (size_t k = skip; k < d[key][part].size(); ++k) dense[key][part].push_back(d[key][part][k]);
+            }
+          }
+          intervals.push_back(rec);
+          adaptive_warnings(r, strcat("interval [", a, ", ", b, "] Hz: "), data_noise);
+        }
+        json settings = intervals.front()["settings"];
+        settings["f_min_Hz"] = ad.f_min_Hz;
+        settings["f_max_Hz"] = ad.f_max_Hz;
+        settings["max_solves"] = ad.max_solves;
+        settings["initial_points"] = ad.initial_points;
+        settings["dense_points"] = ad.dense_points;
+        settings["candidates"] = options.candidates;
+        json record;
+        record["settings"] = settings;
+        record["split_at_rows_Hz"] = split;
+        record["split"] = "the band is split at the interior frequency rows of dispersive object-law data (of a "
+                          "region or of an impedance or sheet group), where the data's interpolant (PCHIP in ln f) "
+                          "has a jump of its second derivative: each interval is "
+                          "swept and fitted by a model of its own (intervals[k]: settings, history, model, poles, "
+                          "dense), a row shared by two intervals solved once; the budget max_solves is shared";
+        record["converged"] = converged;
+        record["stop_reason"] = converged ? std::string("converged in every interval")
+                                          : strcat("not converged in the interval(s) ", not_converged.dump(), " Hz");
+        record["hermite"] = {{"used_in_final_fit", hermite},
+                             {"dropped", hermite_dropped.empty() ? json(nullptr) : hermite_dropped}};
+        record["fit_consistent"] = consistent;
+        record["noise_bound"] = noise;
+        record["solves"] = order.size();
+        record["fitted_solves"] = fitted;
+        record["solved_frequencies_Hz"] = order;
+        record["refused"] = refused;
+        record["estimated_error"] = estimated;
+        record["last_prediction_error"] = last;
+        record["model"] = nullptr;
+        record["models"] = "one per interval: intervals[k].model, valid on intervals[k].interval_Hz";
+        record["poles"] = poles;
+        record["dense"] = dense;
+        record["intervals"] = intervals;
+        out["adaptive"] = record;
+        if (!converged) adaptive_resonances = json::array();   // as a single sweep: none unless every interval converged
+      }
     }
     out["memory"]["after_sweep"] = fw_memory_record();
     out["memory"]["per_frequency"] = "sweep[].memory: at the start and end of every frequency (fw_memory_record), and "

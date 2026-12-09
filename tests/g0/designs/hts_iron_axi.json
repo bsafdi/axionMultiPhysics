@@ -1,0 +1,138 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_hts_iron_axi",
+ "description": "G0 gate: the critical-state analysis of a tape-stack tube inside a solenoid, next to a knee-law iron ring and a linear magnetic ring (both linearized at their initial permeability in the time-dependent solve).",
+ "conductors": {
+  "tape": {
+   "law": "rebco_kim",
+   "T_op": 20.0,
+   "fill_factor": 0.5,
+   "Jc0": 20000000000.0,
+   "n_value": 25,
+   "tape_normal": [
+    1,
+    0
+   ]
+  }
+ },
+ "materials": {
+  "soft_iron": {
+   "kind": "iron",
+   "bh": "knee",
+   "mu_r": 1000.0,
+   "B_sat": 1.5
+  },
+  "mu20": {
+   "kind": "linear",
+   "mu_r": 20.0
+  }
+ },
+ "regions": [
+  {
+   "name": "winding",
+   "shape": {
+    "rect": {
+     "r": [
+      0.2,
+      0.21
+     ],
+     "z": [
+      -0.2,
+      0.2
+     ]
+    }
+   },
+   "material": "winding"
+  },
+  {
+   "name": "shield",
+   "shape": {
+    "rect": {
+     "r": [
+      0.15,
+      0.155
+     ],
+     "z": [
+      -0.2,
+      0.2
+     ]
+    }
+   },
+   "material": "superconductor",
+   "mesh_size": 0.0025
+  },
+  {
+   "name": "iron_ring",
+   "shape": {
+    "rect": {
+     "r": [
+      0.23,
+      0.26
+     ],
+     "z": [
+      -0.08,
+      0.08
+     ]
+    }
+   },
+   "material": "soft_iron",
+   "mesh_size": 0.01
+  },
+  {
+   "name": "lin_ring",
+   "shape": {
+    "rect": {
+     "r": [
+      0.23,
+      0.26
+     ],
+     "z": [
+      0.12,
+      0.2
+     ]
+    }
+   },
+   "material": "mu20",
+   "mesh_size": 0.01
+  }
+ ],
+ "windings": [
+  {
+   "name": "solenoid",
+   "region": "winding",
+   "type": "azimuthal",
+   "ampere_turns": 50000.0
+  }
+ ],
+ "hts": {
+  "regions": [
+   {
+    "region": "shield",
+    "conductor": "tape",
+    "initial": "zero_field_cooled"
+   }
+  ],
+  "drive": {
+   "t_ramp": 100.0,
+   "t_hold": 0.0,
+   "ramp_down": false
+  },
+  "steps_per_segment": 4,
+  "field_of_view": [
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.1,
+    0.0
+   ]
+  ],
+  "profile_points": 5
+ },
+ "mesh": {
+  "order": 2,
+  "size": 0.04,
+  "surface_size": 0.005
+ }
+}

@@ -21,6 +21,7 @@
 #include "axionmultiphysics/fullwave.hpp"
 #include "axionmultiphysics/mesh_quality.hpp"
 #include "axionmultiphysics/units.hpp"
+#include "plugin_laws.hpp"
 
 namespace axmp {
 
@@ -179,6 +180,7 @@ int XsecModel::mode_count(const std::string& family) const {
 }
 
 void XsecModel::run(const SolveOptions& o) {
+  plugin_laws::refuse_route(d_, "the cross-section solver");
   Timer timer;
   Impl& P = *p_;
   const auto& cav = d_.cavity;

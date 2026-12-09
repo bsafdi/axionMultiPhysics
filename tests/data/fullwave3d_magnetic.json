@@ -1,0 +1,157 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "harness_fullwave3d_magnetic",
+ "symmetry": "3d",
+ "description": "Bitwise harness: a 3D full-wave sweep of a slit superconducting pickup ring fed through a port, next to a knee-law iron cylinder and a linear magnetic ring (both at their linear permeability in the full-wave problem), in the static field of a winding ring.",
+ "materials": {
+  "soft_iron": {
+   "kind": "iron",
+   "bh": "knee",
+   "mu_r": 1000.0,
+   "B_sat": 1.5
+  },
+  "mu20": {
+   "kind": "linear",
+   "mu_r": 20.0
+  }
+ },
+ "regions": [
+  {
+   "name": "core",
+   "material": "soft_iron",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.0,
+        0.1
+       ],
+       "z": [
+        -0.15,
+        0.15
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "coil",
+   "material": "winding",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.2,
+        0.22
+       ],
+       "z": [
+        -0.1,
+        0.1
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "pickup_ring",
+   "material": "nb",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.12,
+        0.14
+       ],
+       "z": [
+        -0.03,
+        0.03
+       ]
+      }
+     },
+     "angles": [
+      2.0,
+      358.0
+     ]
+    }
+   }
+  },
+  {
+   "name": "pickup_ring_slit_port",
+   "material": "vacuum",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.12,
+        0.14
+       ],
+       "z": [
+        -0.03,
+        0.03
+       ]
+      }
+     },
+     "angles": [
+      -2.0,
+      2.0
+     ]
+    }
+   }
+  },
+  {
+   "name": "lin_ring",
+   "material": "mu20",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.12,
+        0.14
+       ],
+       "z": [
+        0.08,
+        0.12
+       ]
+      }
+     }
+    }
+   }
+  }
+ ],
+ "windings": [
+  {
+   "name": "w",
+   "region": "coil",
+   "type": "azimuthal",
+   "ampere_turns": 20000.0
+  }
+ ],
+ "superconductors": [
+  {
+   "body": "pickup_ring"
+  }
+ ],
+ "pickup": {
+  "type": "port",
+  "port": "pickup_ring_slit_port"
+ },
+ "mesh": {
+  "order": 1,
+  "size": 0.1,
+  "surface_size": 0.04,
+  "domain_radius": 0.6
+ },
+ "fullwave": {
+  "frequencies": [
+   10000000.0
+  ],
+  "boundary": "pec"
+ }
+}

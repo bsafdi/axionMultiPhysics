@@ -1,0 +1,39 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_refused_background_iron_3d",
+ "symmetry": "3d",
+ "description": "G0 gate: a knee-law iron sphere in a uniform background field, which the 3D static solver refuses today.",
+ "materials": {
+  "soft_iron": {
+   "kind": "iron",
+   "bh": "knee",
+   "mu_r": 1000.0,
+   "B_sat": 2.0
+  }
+ },
+ "regions": [
+  {
+   "name": "ball",
+   "solid": {
+    "sphere": {
+     "center": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "radius": 0.12
+    }
+   },
+   "material": "soft_iron"
+  }
+ ],
+ "background": {
+  "type": "uniform",
+  "Bz": 1.0
+ },
+ "mesh": {
+  "size": 0.15,
+  "surface_size": 0.06,
+  "order": 1
+ }
+}

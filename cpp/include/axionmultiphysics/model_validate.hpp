@@ -84,10 +84,11 @@ void check_boundaries(ValidationReport& report, const selection::Table& table, c
 // `strict` and no error, the first unavailable finding is treated the same way.
 nlohmann::json report_json(const ValidationReport& report, bool strict);
 
-// The codes of the model path, sorted by code: a list of {"code", "kinds", "summary", "status"}.  "kinds" lists the
-// finding kinds the code is raised as (error, unavailable, deferred, warning); "status" is "raised" for a code that this
-// version raises and "reserved" for one that the route table names for a later version.  The reference page
-// docs/reference/error_codes.md is generated from it.
+// The codes of the model path, sorted by code: a list of {"code", "kinds", "paths", "summary", "status"}.  "kinds" lists
+// the finding kinds the code is raised as (error, unavailable, deferred, warning); "paths" the documents it is raised
+// for, "model" (a document with a physics section) and "em" (an electromagnetic design), in that order; "status" is
+// "raised" for a code that this version raises and "reserved" for one that the route table names for a later version.
+// The reference page docs/reference/error_codes.md is generated from it.
 nlohmann::json error_codes();
 
 }  // namespace axmp::model

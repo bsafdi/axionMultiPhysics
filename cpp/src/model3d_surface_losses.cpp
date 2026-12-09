@@ -3,12 +3,14 @@
 // field-side element it holds and evaluates the port fields there; one reduction makes the sums the same everywhere.
 #include "surface_losses3d.hpp"
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <set>
 
 #include "axionmultiphysics/axi.hpp"
 #include "axionmultiphysics/core.hpp"
+#include "small_signal.hpp"
 
 namespace axmp {
 
@@ -114,6 +116,8 @@ FwSurfaceLosses::FwSurfaceLosses(const Model3D::Impl& P, const spec::Design& d, 
   for (size_t e = 0; e < P.loc2ser.size(); ++e) ser2loc[P.loc2ser[e]] = static_cast<int>(e);
   const mfem::IntegrationRule& rule = surface_loss_rule(order_);
   const bool static_B = static_field_ && P.A_lab;
+  // an object law's bias at a state where the law is not finite (law_not_finite): no reaction field, as in the operator
+  const bool static_B_law = static_B && P.static_law_finite;
   long pml_local = 0;
   mfem::Vector nor(3), Bs(3), x(3);
   // only the ranks holding a face's field side visit it, so an error here would be rank-local: it is caught and
@@ -146,6 +150,19 @@ FwSurfaceLosses::FwSurfaceLosses(const Model3D::Impl& P, const spec::Design& d, 
         p.inv_mu2 = 1.0 / (mu * mu);
         for (int k = 0; k < 3; ++k) p.n[k] = nor(k) / std::max(nor.Norml2(), 1e-300);
         p.slot = slot;
+        if (small_signal::object_law(*ser_mat[lf.field])) {
+          p.object = ser_mat[lf.field];
+          if (static_field_) {  // the static total field: B_lab and an imposed background
+            mfem::ElementTransformation* T = pm_.GetElementTransformation(element);
+            T->SetIntPoint(&p.ip);
+            Bs = 0.0;
+            if (static_B_law) P.A_lab->GetCurl(*T, Bs);
+            T->Transform(p.ip, x);
+            double b[3];
+            P.bg_at(x, b);
+            for (int k = 0; k < 3; ++k) p.B[k] = Bs(k) + b[k];
+          }
+        }
         if (!cm.rf.mr_model.empty() && static_field_) {
           // the static field on the local element (the same field as the MQS losses' gathered copy): B_lab and an
           // imposed background
@@ -232,6 +249,44 @@ void FwSurfaceLosses::Evaluate(double f, const std::vector<const mfem::Vector*>&
     // H = curl E / (i omega mu): H_j^* . H_k = (curl E_j)^* . curl E_k / (omega mu)^2
     const double scale = p.dA * p.inv_mu2 / (w * w);
     const int s = p.slot / nr;
+    if (p.object) {
+      // an object law: H = nu curl E / (i omega) with the solve's tensor; its tangential part H_t (the normal part
+      // of B vanishes on the wall, that of nu B need not)
+      std::complex<double> K[9];
+      const small_signal::FullwaveNu fn = small_signal::fullwave_tensor_3d(p.object->bh, f, p.B, K);
+      std::vector<std::array<cplx, 3>> ht(np);
+      std::vector<cplx> hn(np);
+      for (int j = 0; j < np; ++j) {
+        cplx h[3];
+        for (int a = 0; a < 3; ++a) {
+          h[a] = 0.0;
+          for (int b = 0; b < 3; ++b) h[a] += K[3 * a + b] * cplx(cre[j](b), cim[j](b));
+        }
+        hn[j] = h[0] * p.n[0] + h[1] * p.n[1] + h[2] * p.n[2];
+        for (int a = 0; a < 3; ++a) ht[j][a] = h[a] - hn[j] * p.n[a];
+      }
+      const double sc = p.dA / (w * w);
+      for (int j = 0; j < np; ++j) {
+        double t2 = 0.0;
+        for (int a = 0; a < 3; ++a) t2 += std::norm(ht[j][a]);
+        sums[static_cast<size_t>(p.slot) * np + j] += sc * t2;
+        // the check of the wall's normal field: B_n, which vanishes on a perfect conductor (nu B has a normal part
+        // where the bias is oblique), weighted by |nu_t|^2 to compare with |H_t|^2
+        const cplx bn(cre[j](0) * p.n[0] + cre[j](1) * p.n[1] + cre[j](2) * p.n[2],
+                      cim[j](0) * p.n[0] + cim[j](1) * p.n[1] + cim[j](2) * p.n[2]);
+        sums[o_normal + static_cast<size_t>(s) * np + j] += sc * std::norm(fn.nu_t * bn);
+        for (int k = 0; k < np; ++k) {
+          cplx hjk = 0.0;
+          for (int a = 0; a < 3; ++a) hjk += std::conj(ht[j][a]) * ht[k][a];
+          const size_t at = ((static_cast<size_t>(s) * np + j) * np + k) * 2;
+          sums[o_matrix + at] += sc * hjk.real();
+          sums[o_matrix + at + 1] += sc * hjk.imag();
+          sums[o_mr + at] += sc * p.mr * hjk.real();
+          sums[o_mr + at + 1] += sc * p.mr * hjk.imag();
+        }
+      }
+      continue;
+    }
     for (int j = 0; j < np; ++j) {
       sums[static_cast<size_t>(p.slot) * np + j] += scale * ((cre[j] * cre[j]) + (cim[j] * cim[j]));
       const double nre = cre[j](0) * p.n[0] + cre[j](1) * p.n[1] + cre[j](2) * p.n[2];

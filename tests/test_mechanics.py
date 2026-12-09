@@ -135,10 +135,29 @@ def test_superconductor_magnetic_pressure(tmp_path):
     s = res.sample_mech(np.linspace(a + 0.1 * t, a + 0.9 * t, 5), np.zeros(5))
     assert float(np.mean(s["sigma_hoop"])) == pytest.approx(-p * rm / t, rel=1e-2)
     assert res.mechanics["magnetic_pressure_bodies"] == ["sh"]
-    # the same surface integral as results["forces"], from an independent quadrature
-    fz_post = res.data["forces"]["superconductor:sh"]["Fz_N"]
-    assert res.mechanics["checks"]["applied_Fz_N"] == pytest.approx(fz_post, rel=1e-3)
+    # the applied surface load is the surface traction: the same surface integral as the body's distributed load in
+    # results["forces"]["distributions"], from an independent quadrature; its resultant is corrected to the body's
+    # force by a body force, so the applied net load is the force plus the (structural) winding's Lorentz load
+    fsc = res.data["forces"]["superconductor:sh"]
+    radial = p * 2 * math.pi * rm * Ls
+    (corr,) = res.mechanics["checks"]["magnetic_net_load"]
+    assert corr["bodies"] == ["superconductor:sh"]
+    assert corr["applied_surface_Fz_N"] == pytest.approx(res.data["forces"]["distributions"]["sh"]["Fz_N"], rel=1e-9)
+    assert corr["applied_surface_Fz_N"] + corr["correction_Fz_N"] == pytest.approx(fsc["Fz_N"], abs=1e-9 * radial)
+    lorentz = sum(v["Fz_N"] for v in res.data["forces"].values()
+                  if isinstance(v, dict) and "radial_force_per_radian_N" in v)  # the windings' J x B (self-force included)
+    assert res.mechanics["checks"]["applied_Fz_N"] == pytest.approx(fsc["Fz_N"] + lorentz, abs=1e-9 * radial)
+    # the reported force is the volume form; the design is up/down symmetric, so it is zero: measured 0.002 N against
+    # a 1.1e5 N radial load (the surface form leaves -60 N on this mesh)
+    assert abs(fsc["Fz_N"]) < 1e-6 * radial
     assert res.mechanics["checks"]["equilibrium_Fz_round_off"] < 1e-10
+    # the body's applied net load is reported next to its force, and the difference is a warning
+    (net,) = res.mechanics["checks"]["magnetic_pressure_net_load"]
+    assert net["body"] == "sh" and net["force_Fz_N"] == fsc["Fz_N"]
+    assert net["applied_Fz_N"] == pytest.approx(res.data["forces"]["distributions"]["sh"]["Fz_N"], rel=1e-3)
+    assert abs(net["applied_Fz_N"] - net["force_Fz_N"]) > 1e-3 * net["axial_load_scale_N"]
+    assert any("magnetic surface load applied to superconductor 'sh'" in w and w.startswith("mechanics.net_load_correction")
+               for w in res.data["warnings"])
 
 
 def test_free_ring_cooldown(tmp_path):

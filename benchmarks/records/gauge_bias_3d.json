@@ -1,0 +1,1773 @@
+{
+ "cases": {
+  "mu5e4_centred": {
+   "design": {
+    "mu_r": 50000.0,
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.135,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "gauge-free solve (AXMP_GAUGE=0, AXMP_AMS_SINGULAR=1)",
+   "runs": {
+    "0": {
+     "cavity": [
+      -1.0899811764969458e-09,
+      -2.2247281863951862e-09,
+      8.976710267588617e-06
+     ],
+     "wall": [
+      -2.258488749317094e-05,
+      -0.0003392680362984536,
+      0.40157457352789006
+     ],
+     "outside": [
+      0.0002927000628492188,
+      -0.0005958898503042,
+      0.0670498291572808
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.862235023066015e-11
+     },
+     "gauge": {
+      "kappa": 0.0,
+      "estimated_relative_bias": 0.0,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": null,
+      "z_m": null,
+      "regions": [
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 2.862236562724156e-11,
+     "ok": true,
+     "seconds": 9.6898672580719
+    },
+    "1e-12": {
+     "cavity": [
+      -1.089931450648507e-09,
+      -2.2246269791581508e-09,
+      8.976710578770253e-06
+     ],
+     "wall": [
+      -2.2584879812599483e-05,
+      -0.00033926792068228765,
+      0.4015745726549702
+     ],
+     "outside": [
+      0.0002927000628532919,
+      -0.000595889850306707,
+      0.06704982915684313
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.91874916666659e-11
+     },
+     "gauge": {
+      "kappa": 1e-12,
+      "estimated_relative_bias": 2.8075450458401307e-08,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.00809367973624019,
+      "z_m": 0.044634927831470245,
+      "regions": [
+       {
+        "max": 5.109312185145046e-09,
+        "over_region": 5.109312185145046e-09,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 2.8075450458401307e-08,
+        "over_region": 5.571324906181963e-12,
+        "over_shielded_patches": 2.8075450458401307e-08,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 2.91757762127803e-11,
+     "ok": true,
+     "seconds": 9.791117191314697
+    },
+    "1e-11": {
+     "cavity": [
+      -1.0899406498871e-09,
+      -2.2246544328918816e-09,
+      8.976712691302624e-06
+     ],
+     "wall": [
+      -2.2584740532954374e-05,
+      -0.00033926582933026597,
+      0.40157456521819485
+     ],
+     "outside": [
+      0.0002927000627956349,
+      -0.0005958898501839064,
+      0.06704982915274872
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.157522394956265e-11
+     },
+     "gauge": {
+      "kappa": 1e-11,
+      "estimated_relative_bias": 2.80754437773858e-07,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.00809367973624019,
+      "z_m": 0.044634927831470245,
+      "regions": [
+       {
+        "max": 5.109311088928982e-08,
+        "over_region": 5.109311088928982e-08,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 2.80754437773858e-07,
+        "over_region": 5.5713248827241276e-11,
+        "over_shielded_patches": 2.80754437773858e-07,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 2.9176666656868846e-11,
+     "ok": true,
+     "seconds": 9.697468519210815
+    },
+    "1e-10": {
+     "cavity": [
+      -1.090091071229149e-09,
+      -2.2250498492304427e-09,
+      8.976735375719469e-06
+     ],
+     "wall": [
+      -2.2583472625448825e-05,
+      -0.000339246793972721,
+      0.40157451228923974
+     ],
+     "outside": [
+      0.0002927000621507428,
+      -0.0005958898488344709,
+      0.06704982911042978
+     ],
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 5.305656333715494e-15
+     },
+     "gauge": {
+      "kappa": 1e-10,
+      "estimated_relative_bias": 2.8075371432951893e-06,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.00809367973624019,
+      "z_m": 0.044634927831470245,
+      "regions": [
+       {
+        "max": 5.109297879386999e-07,
+        "over_region": 5.109297879386999e-07,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 2.8075371432951893e-06,
+        "over_region": 5.571324614093163e-10,
+        "over_shielded_patches": 2.8075371432951893e-06,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 1.8405446086339876e-10,
+     "ok": true,
+     "seconds": 12.482524156570435
+    }
+   },
+   "bias": {
+    "1e-12": {
+     "cavity": 3.68712723716721e-08,
+     "wall": 2.1928088649218544e-09,
+     "outside": 6.5277175887965864e-12,
+     "max": 3.68712723716721e-08
+    },
+    "1e-11": {
+     "cavity": 2.7016294171155956e-07,
+     "wall": 2.1413278744291147e-08,
+     "outside": 6.761797427086611e-11,
+     "max": 2.7016294171155956e-07
+    },
+    "1e-10": {
+     "cavity": 2.797286529987304e-06,
+     "wall": 1.6144869623421574e-07,
+     "outside": 6.991364000029062e-10,
+     "max": 2.797286529987304e-06
+    }
+   },
+   "estimate": {
+    "1e-12": 2.8075450458401307e-08,
+    "1e-11": 2.80754437773858e-07,
+    "1e-10": 2.8075371432951893e-06
+   },
+   "warning": {
+    "1e-12": false,
+    "1e-11": false,
+    "1e-10": true
+   },
+   "linearity_ratio_1e-11_over_1e-12": 7.327193349560769,
+   "linearity_ratio_1e-10_over_1e-11": 10.354071925134118,
+   "estimate_over_bias_1e-10": 1.003664484563164
+  },
+  "mu5e4_displaced": {
+   "design": {
+    "mu_r": 50000.0,
+    "center": [
+     0.3,
+     0.0,
+     0.0
+    ]
+   },
+   "points_m": {
+    "cavity": [
+     0.3,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.435,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.3,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "gauge-free solve (AXMP_GAUGE=0, AXMP_AMS_SINGULAR=1)",
+   "runs": {
+    "0": {
+     "cavity": [
+      -3.0515758114857405e-09,
+      1.8017727275443374e-09,
+      8.972082945868376e-06
+     ],
+     "wall": [
+      3.2364426638873105e-05,
+      0.00045740088634871866,
+      0.40066521317438586
+     ],
+     "outside": [
+      -0.002071675400366746,
+      0.005496394913116336,
+      0.07357321150173567
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.8265539644849293e-11
+     },
+     "gauge": {
+      "kappa": 0.0,
+      "estimated_relative_bias": 0.0,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": null,
+      "z_m": null,
+      "regions": [
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 2.826560542783998e-11,
+     "ok": true,
+     "seconds": 10.090732097625732
+    },
+    "1e-12": {
+     "cavity": [
+      -3.051471658796663e-09,
+      1.8017719434493262e-09,
+      8.972083278775689e-06
+     ],
+     "wall": [
+      3.236440609199066e-05,
+      0.00045740059604412503,
+      0.4006652121275745
+     ],
+     "outside": [
+      -0.002071675400264896,
+      0.005496394913045611,
+      0.07357321150116039
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 1.6564373158445238e-11
+     },
+     "gauge": {
+      "kappa": 1e-12,
+      "estimated_relative_bias": 2.61457324550357e-08,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.31796758707298517,
+      "z_m": 0.021347641309617374,
+      "regions": [
+       {
+        "max": 4.299270286920003e-09,
+        "over_region": 4.299270286920003e-09,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 2.61457324550357e-08,
+        "over_region": 2.2193413548151186e-12,
+        "over_shielded_patches": 2.61457324550357e-08,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 1.6520662198844735e-11,
+     "ok": true,
+     "seconds": 12.218924522399902
+    },
+    "1e-11": {
+     "cavity": [
+      -3.05139711751206e-09,
+      1.8018423419974283e-09,
+      8.97208528886917e-06
+     ],
+     "wall": [
+      3.236420418167309e-05,
+      0.00045739774574490323,
+      0.4006652022254056
+     ],
+     "outside": [
+      -0.0020716753998726587,
+      0.005496394912087031,
+      0.07357321149603632
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 1.9405161844890797e-11
+     },
+     "gauge": {
+      "kappa": 1e-11,
+      "estimated_relative_bias": 2.614572679484787e-07,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.31796758707298517,
+      "z_m": 0.021347641309617374,
+      "regions": [
+       {
+        "max": 4.299269364414783e-08,
+        "over_region": 4.299269364414783e-08,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 2.614572679484787e-07,
+        "over_region": 2.2193413463888027e-11,
+        "over_shielded_patches": 2.614572679484787e-07,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 1.652331204172014e-11,
+     "ok": true,
+     "seconds": 11.751178503036499
+    },
+    "1e-10": {
+     "cavity": [
+      -3.0502905094343183e-09,
+      1.8026160772399713e-09,
+      8.972106108118272e-06
+     ],
+     "wall": [
+      3.236137844834976e-05,
+      0.000457357853048757,
+      0.4006650924337939
+     ],
+     "outside": [
+      -0.0020716753956118777,
+      0.005496394902183389,
+      0.073573211442982
+     ],
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 5.014555731553806e-15
+     },
+     "gauge": {
+      "kappa": 1e-10,
+      "estimated_relative_bias": 2.61456670612577e-06,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.31796758707298517,
+      "z_m": 0.021347641309617374,
+      "regions": [
+       {
+        "max": 4.2992590329714975e-07,
+        "over_region": 4.2992590329714975e-07,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 2.61456670612577e-06,
+        "over_region": 2.2193412557470506e-10,
+        "over_shielded_patches": 2.61456670612577e-06,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 8.221056676466358e-11,
+     "ok": true,
+     "seconds": 15.437539339065552
+    }
+   },
+   "bias": {
+    "1e-12": {
+     "cavity": 3.887841674609164e-08,
+     "wall": 2.7117737768041343e-09,
+     "outside": 7.973298122615284e-12,
+     "max": 3.887841674609164e-08
+    },
+    "1e-11": {
+     "cavity": 2.620167404756227e-07,
+     "wall": 2.8434382082629193e-08,
+     "outside": 7.875347001988178e-11,
+     "max": 2.620167404756227e-07
+    },
+    "1e-10": {
+     "cavity": 2.587270656752372e-06,
+     "wall": 3.200086216897615e-07,
+     "outside": 8.122647188056503e-10,
+     "max": 2.587270656752372e-06
+    }
+   },
+   "estimate": {
+    "1e-12": 2.61457324550357e-08,
+    "1e-11": 2.614572679484787e-07,
+    "1e-10": 2.61456670612577e-06
+   },
+   "warning": {
+    "1e-12": false,
+    "1e-11": false,
+    "1e-10": true
+   },
+   "linearity_ratio_1e-11_over_1e-12": 6.739388133699212,
+   "linearity_ratio_1e-10_over_1e-11": 9.874447915258623,
+   "estimate_over_bias_1e-10": 1.0105501329372555
+  },
+  "mu1e3_centred": {
+   "design": {
+    "mu_r": 1000.0,
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.135,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "gauge-free solve (AXMP_GAUGE=0, AXMP_AMS_SINGULAR=1)",
+   "runs": {
+    "0": {
+     "cavity": [
+      -5.424549309046567e-08,
+      -1.0992270000134696e-07,
+      0.00044578522108325996
+     ],
+     "wall": [
+      -2.1922565139621472e-05,
+      -0.0003357577666204957,
+      0.3988933691763229
+     ],
+     "outside": [
+      0.00029054126949484144,
+      -0.0005915063428243862,
+      0.06692601616733372
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.9544911545082976e-11
+     },
+     "gauge": {
+      "kappa": 0.0,
+      "estimated_relative_bias": 0.0,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": null,
+      "z_m": null,
+      "regions": [
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 2.954495851230334e-11,
+     "ok": true,
+     "seconds": 9.214735746383667
+    },
+    "1e-12": {
+     "cavity": [
+      -5.424548576646315e-08,
+      -1.0992254074679297e-07,
+      0.00044578522130622744
+     ],
+     "wall": [
+      -2.1922565602939224e-05,
+      -0.0003357577746896613,
+      0.39889336915159523
+     ],
+     "outside": [
+      0.0002905412695270917,
+      -0.0005915063428409957,
+      0.0669260161668806
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.273114791255002e-11
+     },
+     "gauge": {
+      "kappa": 1e-12,
+      "estimated_relative_bias": 5.475957767854353e-10,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.00809367973624019,
+      "z_m": 0.044634927831470245,
+      "regions": [
+       {
+        "max": 1.029156418888664e-10,
+        "over_region": 1.029156418888664e-10,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 5.475957767854353e-10,
+        "over_region": 5.508291314016442e-12,
+        "over_shielded_patches": 5.475957767854353e-10,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.270884514445489e-11,
+     "ok": true,
+     "seconds": 9.719022274017334
+    },
+    "1e-11": {
+     "cavity": [
+      -5.424549514611299e-08,
+      -1.0992256787092924e-07,
+      0.000445785223350495
+     ],
+     "wall": [
+      -2.192256284137828e-05,
+      -0.0003357577332891615,
+      0.3988933689597254
+     ],
+     "outside": [
+      0.0002905412694700765,
+      -0.0005915063427195774,
+      0.0669260161628298
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.495469247556929e-11
+     },
+     "gauge": {
+      "kappa": 1e-11,
+      "estimated_relative_bias": 5.475957742381495e-09,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.00809367973624019,
+      "z_m": 0.044634927831470245,
+      "regions": [
+       {
+        "max": 1.0291564143713647e-09,
+        "over_region": 1.0291564143713647e-09,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 5.475957742381495e-09,
+        "over_region": 5.5082913115107275e-11,
+        "over_shielded_patches": 5.475957742381495e-09,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.2714783264237345e-11,
+     "ok": true,
+     "seconds": 9.533923149108887
+    },
+    "1e-10": {
+     "cavity": [
+      -5.4245613941711346e-08,
+      -1.0992301140849703e-07,
+      0.00044578524541236814
+     ],
+     "wall": [
+      -2.1922537097868525e-05,
+      -0.00033575734883527003,
+      0.3988933674403802
+     ],
+     "outside": [
+      0.00029054126880126256,
+      -0.0005915063413697867,
+      0.06692601612098444
+     ],
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 5.2308395052686905e-15
+     },
+     "gauge": {
+      "kappa": 1e-10,
+      "estimated_relative_bias": 5.475957464922635e-08,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.00809367973624019,
+      "z_m": 0.044634927831470245,
+      "regions": [
+       {
+        "max": 1.0291563603080222e-08,
+        "over_region": 1.0291563603080222e-08,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 5.475957464922635e-08,
+        "over_region": 5.50829128543565e-10,
+        "over_shielded_patches": 5.475957464922635e-08,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.5712705351676564e-11,
+     "ok": true,
+     "seconds": 12.29038953781128
+    }
+   },
+   "bias": {
+    "1e-12": {
+     "cavity": 6.148673688362087e-10,
+     "wall": 6.521806410674257e-11,
+     "outside": 6.791848866685845e-12,
+     "max": 6.148673688362087e-10
+    },
+    "1e-11": {
+     "cavity": 5.0945671749576864e-09,
+     "wall": 5.494177516920153e-10,
+     "outside": 6.731304580940876e-11,
+     "max": 5.0945671749576864e-09
+    },
+    "1e-10": {
+     "cavity": 5.458099353721253e-08,
+     "wall": 4.476706001228306e-09,
+     "outside": 6.92929985648098e-10,
+     "max": 5.458099353721253e-08
+    }
+   },
+   "estimate": {
+    "1e-12": 5.475957767854353e-10,
+    "1e-11": 5.475957742381495e-09,
+    "1e-10": 5.475957464922635e-08
+   },
+   "warning": {
+    "1e-12": false,
+    "1e-11": false,
+    "1e-10": false
+   },
+   "linearity_ratio_1e-11_over_1e-12": 8.285635948774509,
+   "linearity_ratio_1e-10_over_1e-11": 10.713568329318546,
+   "estimate_over_bias_1e-10": 1.003271855282225
+  },
+  "mu5e4_centred_fine": {
+   "design": {
+    "mu_r": 50000.0,
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "mesh": {
+     "size": 0.12,
+     "surface_size": 0.015,
+     "order": 1
+    }
+   },
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.135,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "gauge-free solve (AXMP_GAUGE=0, AXMP_AMS_SINGULAR=1)",
+   "runs": {
+    "0": {
+     "cavity": [
+      2.517154774547836e-10,
+      6.926478834934358e-10,
+      9.107616175181577e-06
+     ],
+     "wall": [
+      -0.01143692813329833,
+      -0.001941900799593701,
+      0.3990456161931191
+     ],
+     "outside": [
+      -0.0024847025406387465,
+      0.00042235441082443486,
+      0.06902809028900884
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.025401278031432e-11
+     },
+     "gauge": {
+      "kappa": 0.0,
+      "estimated_relative_bias": 0.0,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": null,
+      "z_m": null,
+      "regions": [
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.025387575850589e-11,
+     "ok": true,
+     "seconds": 18.24083399772644
+    },
+    "1e-12": {
+     "cavity": [
+      2.5170358549167493e-10,
+      6.925564774440396e-10,
+      9.107616607814673e-06
+     ],
+     "wall": [
+      -0.01143692824379905,
+      -0.0019419003180561065,
+      0.3990456191787493
+     ],
+     "outside": [
+      -0.002484702540549711,
+      0.00042235441082345414,
+      0.06902809028785224
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.6396033065150415e-11
+     },
+     "gauge": {
+      "kappa": 1e-12,
+      "estimated_relative_bias": 6.724941996064666e-08,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.015752580287874098,
+      "z_m": 0.012457094325700907,
+      "regions": [
+       {
+        "max": 1.82753301619251e-08,
+        "over_region": 1.82753301619251e-08,
+        "over_shielded_patches": 1.633771960804106e-08,
+        "region": "shell"
+       },
+       {
+        "max": 6.724941996064666e-08,
+        "over_region": 1.441497054653215e-11,
+        "over_shielded_patches": 6.724941996064666e-08,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.635328273344592e-11,
+     "ok": true,
+     "seconds": 21.96011781692505
+    },
+    "1e-11": {
+     "cavity": [
+      2.517216656471033e-10,
+      6.925977187599575e-10,
+      9.107621979718983e-06
+     ],
+     "wall": [
+      -0.011436929341726243,
+      -0.00194189746320217,
+      0.39904564760318545
+     ],
+     "outside": [
+      -0.0024847025393295646,
+      0.0004223544106193951,
+      0.06902809027744854
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 4.048438897039254e-11
+     },
+     "gauge": {
+      "kappa": 1e-11,
+      "estimated_relative_bias": 6.724939147057533e-07,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.015752580287874098,
+      "z_m": 0.012457094325700907,
+      "regions": [
+       {
+        "max": 1.827532022683385e-07,
+        "over_region": 1.827532022683385e-07,
+        "over_shielded_patches": 1.6337695322395091e-07,
+        "region": "shell"
+       },
+       {
+        "max": 6.724939147057533e-07,
+        "over_region": 1.441497004638005e-10,
+        "over_shielded_patches": 6.724939147057533e-07,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.6362160600912804e-11,
+     "ok": true,
+     "seconds": 21.493349313735962
+    },
+    "1e-10": {
+     "cavity": [
+      2.5191074313341e-10,
+      6.931623712513879e-10,
+      9.107677843567252e-06
+     ],
+     "wall": [
+      -0.01143694325984912,
+      -0.0019418507583897357,
+      0.3990460147611163
+     ],
+     "outside": [
+      -0.0024847025273005427,
+      0.00042235440893419543,
+      0.06902809017043225
+     ],
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 1.09029618648269e-14
+     },
+     "gauge": {
+      "kappa": 1e-10,
+      "estimated_relative_bias": 6.72490921681178e-06,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.015752580287874098,
+      "z_m": 0.012457094325700907,
+      "regions": [
+       {
+        "max": 1.827521995645782e-06,
+        "over_region": 1.827521995645782e-06,
+        "over_shielded_patches": 1.63375563717639e-06,
+        "region": "shell"
+       },
+       {
+        "max": 6.72490921681178e-06,
+        "over_region": 1.4414964963556357e-09,
+        "over_shielded_patches": 6.72490921681178e-06,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 3.86579758081405e-11,
+     "ok": true,
+     "seconds": 28.89380931854248
+    }
+   },
+   "bias": {
+    "1e-12": {
+     "cavity": 4.856854006626558e-08,
+     "wall": 7.580470316743694e-09,
+     "outside": 1.6793923707634626e-11,
+     "max": 4.856854006626558e-08
+    },
+    "1e-11": {
+     "cavity": 6.373520073940664e-07,
+     "wall": 7.918023198896104e-08,
+     "outside": 1.6845694996414e-10,
+     "max": 6.373520073940664e-07
+    },
+    "1e-10": {
+     "cavity": 6.771348234163401e-06,
+     "wall": 1.006932665335165e-06,
+     "outside": 1.7277012668645318e-09,
+     "max": 6.771348234163401e-06
+    }
+   },
+   "estimate": {
+    "1e-12": 6.724941996064666e-08,
+    "1e-11": 6.724939147057533e-07,
+    "1e-10": 6.72490921681178e-06
+   },
+   "warning": {
+    "1e-12": false,
+    "1e-11": false,
+    "1e-10": true
+   },
+   "linearity_ratio_1e-11_over_1e-12": 13.122733492184054,
+   "linearity_ratio_1e-10_over_1e-11": 10.624189075436245,
+   "estimate_over_bias_1e-10": 0.9931418359024391
+  },
+  "mu5e4_cavity_refined": {
+   "design": {
+    "mu_r": 50000.0,
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "cavity_size": 0.01
+   },
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.135,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "gauge-free solve (AXMP_GAUGE=0, AXMP_AMS_SINGULAR=1)",
+   "runs": {
+    "0": {
+     "cavity": [
+      2.2170588880390807e-09,
+      -1.2643220064639804e-10,
+      9.132565818831262e-06
+     ],
+     "wall": [
+      -0.01740418651907194,
+      -0.0002654762415074467,
+      0.4206563449783942
+     ],
+     "outside": [
+      0.0017911993267654904,
+      -0.001634574809728083,
+      0.07026189412421774
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.715306481634538e-11
+     },
+     "gauge": {
+      "kappa": 0.0,
+      "estimated_relative_bias": 0.0,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": null,
+      "z_m": null,
+      "regions": [
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "shell"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "cavity"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.7153113009946055e-11,
+     "ok": true,
+     "seconds": 22.513010263442993
+    },
+    "1e-12": {
+     "cavity": [
+      2.217001024602816e-09,
+      -1.2642183220418213e-10,
+      9.132568025260746e-06
+     ],
+     "wall": [
+      -0.017404186155390078,
+      -0.00026547663535793017,
+      0.42065633596955737
+     ],
+     "outside": [
+      0.0017911993266957844,
+      -0.0016345748097167925,
+      0.0702618941235971
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.5650188527343344e-11
+     },
+     "gauge": {
+      "kappa": 1e-12,
+      "estimated_relative_bias": 2.5427888166691323e-07,
+      "threshold": 1e-06,
+      "region": "cavity",
+      "r_m": 0.006135608960146619,
+      "z_m": 0.0028319440063415127,
+      "regions": [
+       {
+        "max": 2.224287340572599e-07,
+        "over_region": 1.0609869305272095e-08,
+        "over_shielded_patches": 2.224287340572599e-07,
+        "region": "shell"
+       },
+       {
+        "max": 2.5427888166691323e-07,
+        "over_region": 1.5425311075308884e-07,
+        "over_shielded_patches": 2.5427888166691323e-07,
+        "region": "cavity"
+       },
+       {
+        "max": 2.5863236891627516e-11,
+        "over_region": 6.285998930794923e-12,
+        "over_shielded_patches": 2.5863236891627516e-11,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 3.562966921536724e-11,
+     "ok": true,
+     "seconds": 27.13020658493042
+    },
+    "1e-11": {
+     "cavity": [
+      2.217039240127311e-09,
+      -1.2645241017489317e-10,
+      9.132588271086595e-06
+     ],
+     "wall": [
+      -0.01740418291779544,
+      -0.00026547738558253483,
+      0.42065625730242856
+     ],
+     "outside": [
+      0.0017911993263200672,
+      -0.0016345748093714568,
+      0.07026189411837762
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.7569308749209787e-11
+     },
+     "gauge": {
+      "kappa": 1e-11,
+      "estimated_relative_bias": 2.5427832080553313e-06,
+      "threshold": 1e-06,
+      "region": "cavity",
+      "r_m": 0.006135608960146619,
+      "z_m": 0.0028319440063415127,
+      "regions": [
+       {
+        "max": 2.224277442453342e-06,
+        "over_region": 1.0609863903196709e-07,
+        "over_shielded_patches": 2.224277442453342e-06,
+        "region": "shell"
+       },
+       {
+        "max": 2.5427832080553313e-06,
+        "over_region": 1.5425292438574364e-06,
+        "over_shielded_patches": 2.5427832080553313e-06,
+        "region": "cavity"
+       },
+       {
+        "max": 2.586323698816131e-10,
+        "over_region": 6.285998728447991e-11,
+        "over_shielded_patches": 2.586323698816131e-10,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 3.562220340942918e-11,
+     "ok": true,
+     "seconds": 27.294509649276733
+    },
+    "1e-10": {
+     "cavity": [
+      2.2173113427802205e-09,
+      -1.267388158397026e-10,
+      9.132797018869543e-06
+     ],
+     "wall": [
+      -0.017404147970983663,
+      -0.0002654963792563283,
+      0.4206554021756377
+     ],
+     "outside": [
+      0.001791199322434752,
+      -0.0016345748059718086,
+      0.07026189406491969
+     ],
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 7.77241068882261e-15
+     },
+     "gauge": {
+      "kappa": 1e-10,
+      "estimated_relative_bias": 2.542725399709177e-05,
+      "threshold": 1e-06,
+      "region": "cavity",
+      "r_m": 0.006135608960146619,
+      "z_m": 0.0028319440063415127,
+      "regions": [
+       {
+        "max": 2.2241481273781626e-05,
+        "over_region": 1.0609804972314303e-06,
+        "over_shielded_patches": 2.2241481273781626e-05,
+        "region": "shell"
+       },
+       {
+        "max": 2.542725399709177e-05,
+        "over_region": 1.5425100332860742e-05,
+        "over_shielded_patches": 2.542725399709177e-05,
+        "region": "cavity"
+       },
+       {
+        "max": 2.5863220101820747e-09,
+        "over_region": 6.285996674798963e-10,
+        "over_shielded_patches": 2.5863220101820747e-09,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 9.86443144330712e-11,
+     "ok": true,
+     "seconds": 37.4401695728302
+    }
+   },
+   "bias": {
+    "1e-12": {
+     "cavity": 2.416858982278928e-07,
+     "wall": 2.1435684296340812e-08,
+     "outside": 8.884971850823166e-12,
+     "max": 2.416858982278928e-07
+    },
+    "1e-11": {
+     "cavity": 2.4584845931223808e-06,
+     "wall": 2.084416929472086e-07,
+     "outside": 8.346539925590012e-11,
+     "max": 2.4584845931223808e-06
+    },
+    "1e-10": {
+     "cavity": 2.531603682676793e-05,
+     "wall": 2.2417310431368184e-06,
+     "outside": 8.473878546550569e-10,
+     "max": 2.531603682676793e-05
+    }
+   },
+   "estimate": {
+    "1e-12": 2.5427888166691323e-07,
+    "1e-11": 2.5427832080553313e-06,
+    "1e-10": 2.542725399709177e-05
+   },
+   "warning": {
+    "1e-12": false,
+    "1e-11": true,
+    "1e-10": true
+   },
+   "linearity_ratio_1e-11_over_1e-12": 10.17223020105295,
+   "linearity_ratio_1e-10_over_1e-11": 10.29741528484239,
+   "estimate_over_bias_1e-10": 1.004393150913979
+  },
+  "mu5e4_linear": {
+   "design": {
+    "mu_r": 50000.0,
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "kind": "linear"
+   },
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.135,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "gauge-free solve (AXMP_GAUGE=0, AXMP_AMS_SINGULAR=1)",
+   "runs": {
+    "0": {
+     "cavity": [
+      -1.0899811782316693e-09,
+      -2.2247281681805897e-09,
+      8.976710267546983e-06
+     ],
+     "wall": [
+      -2.258488747525038e-05,
+      -0.0003392680360294834,
+      0.40157457352806225
+     ],
+     "outside": [
+      0.00029270006284921185,
+      -0.0005958898503042082,
+      0.06704982915728079
+     ],
+     "newton": {
+      "newton_iterations": null,
+      "converged": null,
+      "relative_residual": null
+     },
+     "gauge": null,
+     "warning": false,
+     "max_relative_residual": 2.8622224471595783e-11,
+     "ok": true,
+     "seconds": 4.7839272022247314
+    },
+    "1e-12": {
+     "cavity": [
+      -1.089931913819675e-09,
+      -2.2246256035224343e-09,
+      8.976710535305021e-06
+     ],
+     "wall": [
+      -2.2584895258553894e-05,
+      -0.0003392681527542053,
+      0.40157457347704695
+     ],
+     "outside": [
+      0.00029270006285294844,
+      -0.0005958898503084722,
+      0.06704982915689546
+     ],
+     "newton": {
+      "newton_iterations": null,
+      "converged": null,
+      "relative_residual": null
+     },
+     "gauge": null,
+     "warning": false,
+     "max_relative_residual": 2.917900721009774e-11,
+     "ok": true,
+     "seconds": 4.889488935470581
+    },
+    "1e-11": {
+     "cavity": [
+      -1.0899455470114727e-09,
+      -2.22464042846926e-09,
+      8.97671225652541e-06
+     ],
+     "wall": [
+      -2.2584895170076058e-05,
+      -0.00033926815274073,
+      0.40157457343795017
+     ],
+     "outside": [
+      0.0002927000627936521,
+      -0.0005958898502018853,
+      0.06704982915327251
+     ],
+     "newton": {
+      "newton_iterations": null,
+      "converged": null,
+      "relative_residual": null
+     },
+     "gauge": null,
+     "warning": false,
+     "max_relative_residual": 2.917720791673419e-11,
+     "ok": true,
+     "seconds": 4.024341344833374
+    },
+    "1e-10": {
+     "cavity": [
+      -1.0900817904585525e-09,
+      -2.2247885773235554e-09,
+      8.976729469110933e-06
+     ],
+     "wall": [
+      -2.25848943049764e-05,
+      -0.0003392681528960051,
+      0.40157457304674693
+     ],
+     "outside": [
+      0.00029270006220222765,
+      -0.0005958898491351878,
+      0.06704982911704299
+     ],
+     "newton": {
+      "newton_iterations": null,
+      "converged": null,
+      "relative_residual": null
+     },
+     "gauge": null,
+     "warning": false,
+     "max_relative_residual": 2.917891578601291e-11,
+     "ok": true,
+     "seconds": 4.208455324172974
+    }
+   },
+   "bias": {
+    "1e-12": {
+     "cavity": 3.2409535348321724e-08,
+     "wall": 3.1780803544398355e-10,
+     "outside": 5.7472700421535485e-12,
+     "max": 3.2409535348321724e-08
+    },
+    "1e-11": {
+     "cavity": 2.2182195912486348e-07,
+     "wall": 3.6768082395438867e-10,
+     "outside": 5.98028968051617e-11,
+     "max": 2.2182195912486348e-07
+    },
+    "1e-10": {
+     "cavity": 2.1390822764559257e-06,
+     "wall": 1.233511964965986e-09,
+     "outside": 6.004191700348817e-10,
+     "max": 2.1390822764559257e-06
+    }
+   },
+   "estimate": {
+    "1e-12": null,
+    "1e-11": null,
+    "1e-10": null
+   },
+   "warning": {
+    "1e-12": false,
+    "1e-11": false,
+    "1e-10": false
+   },
+   "linearity_ratio_1e-11_over_1e-12": 6.844342467142164,
+   "linearity_ratio_1e-10_over_1e-11": 9.643239492136292,
+   "estimate_over_bias_1e-10": null
+  },
+  "two_shells_mu5e4": {
+   "design": {
+    "mu_r": 50000.0,
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "shells": [
+     [
+      0.08,
+      0.09
+     ],
+     [
+      0.14,
+      0.15
+     ]
+    ]
+   },
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.14500000000000002,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "gauge-free solve (AXMP_GAUGE=0, AXMP_AMS_SINGULAR=1)",
+   "runs": {
+    "0": {
+     "cavity": [
+      4.024551742212723e-12,
+      -3.129867242115947e-12,
+      8.574243440251372e-09
+     ],
+     "wall": [
+      7.505491426096769e-05,
+      -0.0012775070816186257,
+      1.0768340596134098
+     ],
+     "outside": [
+      0.0016879469999398402,
+      0.0015773147578626843,
+      0.07265904275645152
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.585344961059575e-11
+     },
+     "gauge": {
+      "kappa": 0.0,
+      "estimated_relative_bias": 0.0,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": null,
+      "z_m": null,
+      "regions": [
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "shell0"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": "shell1"
+       },
+       {
+        "max": 0.0,
+        "over_region": 0.0,
+        "over_shielded_patches": 0.0,
+        "region": null
+       }
+      ]
+     },
+     "warning": false,
+     "max_relative_residual": 2.585343334620274e-11,
+     "ok": true,
+     "seconds": 10.351016759872437
+    },
+    "1e-12": {
+     "cavity": [
+      4.06261450262152e-12,
+      -3.004210487149439e-12,
+      8.574379983805613e-09
+     ],
+     "wall": [
+      7.505494004901907e-05,
+      -0.001277507516951,
+      1.076834058875576
+     ],
+     "outside": [
+      0.0016879469998983528,
+      0.0015773147577744112,
+      0.0726590427557983
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 1.745775953402202e-11
+     },
+     "gauge": {
+      "kappa": 1e-12,
+      "estimated_relative_bias": 2.301295282780567e-05,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.019365410474450416,
+      "z_m": -0.010368849049867975,
+      "regions": [
+       {
+        "max": 7.876865922935256e-06,
+        "over_region": 3.5767243198523953e-06,
+        "over_shielded_patches": 7.876865922935256e-06,
+        "region": "shell0"
+       },
+       {
+        "max": 3.1786254041352847e-09,
+        "over_region": 3.1786254041352847e-09,
+        "over_shielded_patches": 0.0,
+        "region": "shell1"
+       },
+       {
+        "max": 2.301295282780567e-05,
+        "over_region": 6.751268729139897e-12,
+        "over_shielded_patches": 2.301295282780567e-05,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 1.74279368412242e-11,
+     "ok": true,
+     "seconds": 11.46619987487793
+    },
+    "1e-11": {
+     "cavity": [
+      4.09737895739129e-12,
+      -2.9938231798157244e-12,
+      8.57613505905741e-09
+     ],
+     "wall": [
+      7.505508772287182e-05,
+      -0.0012775100408045983,
+      1.0768340507285252
+     ],
+     "outside": [
+      0.0016879469995542333,
+      0.00157731475742523,
+      0.07265904275001792
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.0003094181732852e-11
+     },
+     "gauge": {
+      "kappa": 1e-11,
+      "estimated_relative_bias": 0.0002300828566892542,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.019365410474450416,
+      "z_m": -0.010368849049867975,
+      "regions": [
+       {
+        "max": 7.877349097761935e-05,
+        "over_region": 3.576723426936164e-05,
+        "over_shielded_patches": 7.877349097761935e-05,
+        "region": "shell0"
+       },
+       {
+        "max": 3.1786238172345794e-08,
+        "over_region": 3.1786238172345794e-08,
+        "over_shielded_patches": 0.0,
+        "region": "shell1"
+       },
+       {
+        "max": 0.0002300828566892542,
+        "over_region": 6.751268697151449e-11,
+        "over_shielded_patches": 0.0002300828566892542,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 1.7428272764974287e-11,
+     "ok": true,
+     "seconds": 11.797413349151611
+    },
+    "1e-10": {
+     "cavity": [
+      4.4448918287351424e-12,
+      -2.8899472875529297e-12,
+      8.593685665858608e-09
+     ],
+     "wall": [
+      7.505656207779426e-05,
+      -0.0012775352384863728,
+      1.076833969275397
+     ],
+     "outside": [
+      0.0016879469961130471,
+      0.0015773147539334597,
+      0.0726590426922136
+     ],
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 9.934121825212838e-11
+     },
+     "gauge": {
+      "kappa": 1e-10,
+      "estimated_relative_bias": 0.0022961718116997812,
+      "threshold": 1e-06,
+      "region": null,
+      "r_m": 0.019365410474450416,
+      "z_m": -0.010368849049867975,
+      "regions": [
+       {
+        "max": 0.0007882184583886391,
+        "over_region": 0.00035767142801483267,
+        "over_shielded_patches": 0.0007882184583886391,
+        "region": "shell0"
+       },
+       {
+        "max": 3.178607948841722e-07,
+        "over_region": 3.178607948841722e-07,
+        "over_shielded_patches": 0.0,
+        "region": "shell1"
+       },
+       {
+        "max": 0.0022961718116997812,
+        "over_region": 6.751268377273655e-10,
+        "over_shielded_patches": 0.0022961718116997812,
+        "region": null
+       }
+      ]
+     },
+     "warning": true,
+     "max_relative_residual": 1.7428372923154704e-11,
+     "ok": true,
+     "seconds": 11.084569931030273
+    }
+   },
+   "bias": {
+    "1e-12": {
+     "cavity": 2.2092541425662412e-05,
+     "wall": 7.959208298371614e-10,
+     "outside": 9.085198506002323e-12,
+     "max": 2.2092541425662412e-05
+    },
+    "1e-11": {
+     "cavity": 0.00022134921545062782,
+     "wall": 8.69801466755568e-09,
+     "outside": 8.886320051168292e-11,
+     "max": 0.00022134921545062782
+    },
+    "1e-10": {
+     "cavity": 0.0022682170809550524,
+     "wall": 8.788598324209388e-08,
+     "outside": 8.868694558294448e-10,
+     "max": 0.0022682170809550524
+    }
+   },
+   "estimate": {
+    "1e-12": 2.301295282780567e-05,
+    "1e-11": 0.0002300828566892542,
+    "1e-10": 0.0022961718116997812
+   },
+   "warning": {
+    "1e-12": true,
+    "1e-11": true,
+    "1e-10": true
+   },
+   "linearity_ratio_1e-11_over_1e-12": 10.019182998725146,
+   "linearity_ratio_1e-10_over_1e-11": 10.247233433095138,
+   "estimate_over_bias_1e-10": 1.0123245393835754
+  }
+ },
+ "threshold": 1e-06,
+ "threshold_text": "A design with a background and a nonlinear law carries the warning static.gauge_bias when the engine's first-order estimate of the bias (one linear solve with the converged tangent, K_T du = -M_eps u; |curl du| against |B_tot| per region and per shielded patch, over the patch's elements of one material class) exceeds 1e-6; static.nonlinear.gauge always reports the estimate, where it is largest and kappa.",
+ "description": "benchmarks/gauge_bias_3d.py: relative bias of the 3D static fields from the gauge mass against gauge-free solves, and the engine's one-solve estimate; iron shells (knee law, B_sat 1.5 T, below the knee; one linear twin), uniform background 0.05 T, order 1, mesh {\"size\": 0.12, \"surface_size\": 0.03, \"order\": 1}"
+}

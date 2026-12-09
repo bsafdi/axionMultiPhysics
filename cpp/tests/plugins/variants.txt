@@ -1,0 +1,23 @@
+# The libraries built from test_law_plugin.c: one per line, "<name> <compile definitions>", as
+# lib<prefix><name>.so (CMake: libaxmp_test_law_<name>.so in <build>/test_plugins; the Python tests compile their own
+# copies from this list). Flags: 1 thread safe, 2 symmetric tangent, 4 isotropic.
+knee                    -DLAW_FLAGS=7 -DLAW_SCALAR=1 -DLAW_VECTOR=1
+knee_scalar_only        -DLAW_FLAGS=7 -DLAW_SCALAR=1 -DLAW_VECTOR=0
+knee_vector             -DLAW_FLAGS=3 -DLAW_SCALAR=0 -DLAW_VECTOR=1
+knee_unsafe             -DLAW_FLAGS=6 -DLAW_SCALAR=1 -DLAW_VECTOR=1
+tensor                  -DLAW_FLAGS=3 -DLAW_SCALAR=0 -DLAW_VECTOR=1 -DLAW_ANISO=2
+tensor_asym             -DLAW_FLAGS=1 -DLAW_SCALAR=0 -DLAW_VECTOR=1 -DLAW_ANISO=1
+tensor_asym_claims_sym  -DLAW_FLAGS=3 -DLAW_SCALAR=0 -DLAW_VECTOR=1 -DLAW_ANISO=1
+knee_core_only          -DDESC_SIZE_MODE=1
+knee_big                -DDESC_SIZE_MODE=2
+knee_small              -DDESC_SIZE_MODE=3
+knee_v2                 -DDESC_VERSION=2
+knee_no_entry           -DDESC_NO_ENTRY=1
+iso_no_scalar           -DLAW_FLAGS=7 -DLAW_SCALAR=0 -DLAW_VECTOR=1
+scalar_not_iso          -DLAW_FLAGS=3 -DLAW_SCALAR=1 -DLAW_VECTOR=1
+no_evaluation           -DLAW_FLAGS=3 -DLAW_SCALAR=0 -DLAW_VECTOR=0
+unknown_flag            -DLAW_FLAGS=15
+reserved_set            -DDESC_RESERVED=1
+coenergy_asym           -DLAW_FLAGS=1 -DLAW_SCALAR=0 -DLAW_VECTOR=1 -DLAW_ANISO=1 -DDESC_COENERGY=1
+knee_state              -DDESC_STATE=3
+knee_hslot              -DDESC_HSLOT=1 -DDESC_COENERGY=1

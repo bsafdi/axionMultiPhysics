@@ -78,9 +78,12 @@ void Model3D::mechanics_thermal_analysis(const SolveOptions&) {
 
 void Model3D::run_once(const SolveOptions&) { no_3d_engine("Model3D::run_once"); }
 
+void Model3D::run_solves(const SolveOptions&) { no_3d_engine("Model3D::run_solves"); }
+
 std::vector<double> Model3D::error_indicators() const { no_3d_engine("Model3D::error_indicators"); }
 
 int mpi_rank() { return 0; }
+void mpi_barrier() {}
 
 // Same dispatch as the real file, except that "3d" designs are rejected before
 // any meshing happens, so the error names the design, not a missing symbol.

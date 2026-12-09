@@ -1,0 +1,20 @@
+{
+  "law": "expression",
+  "of": [
+    "B_mag"
+  ],
+  "gives": "nu_m_H",
+  "expr": "k1*exp(k2*B_mag^2) + k3",
+  "parameters": {
+    "k1": 30,
+    "k2": 2,
+    "k3": 120
+  },
+  "range": {
+    "B_mag": [
+      0,
+      2.2
+    ]
+  },
+  "source": "Brauer-type reluctivity nu(B) written as an expression (Brauer, IEEE Trans. Magn. 11, 1975, p. 81), illustrative parameters; valid to 2.2 T"
+}

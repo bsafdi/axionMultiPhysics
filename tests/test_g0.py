@@ -3,6 +3,7 @@
 The rules need no compiled core. Tier A runs when the build is there and a baseline was recorded for its platform;
 tiers B and C (a few solves) run with AXMP_SLOW=1, as in the pre-merge subset.
 """
+import copy
 import importlib.util
 import json
 import os
@@ -268,7 +269,10 @@ def test_a_figure_over_the_ceiling_fails_for_a_factor_of_two():
                 for changed in (2 * v, v / 2):
                     assert g0.rel_diff(r, changed) > tol["tolerances"][entry][ptr], (plat, entry, ptr, changed)
                 n += 1
-    assert n, "no figure is over the ceiling on any platform: the class is empty and this test shows nothing"
+    # Entries marked `remeasure` have no tolerances until a hosted record is made again. While every measured entry is
+    # in that state the class is empty by construction; any entry with tolerances must show a figure over the ceiling.
+    measured = sum(len(fam["tolerances"]) for fam in t["families"].values())
+    assert n or not measured, "no figure is over the ceiling on any platform: the class is empty and this test shows nothing"
     # derived on synthetic records: the three classes, and the boundary of the last
     refd = {"figures": {"e": {"/a": 1.0, "/b": 1.0, "/c": 1.0, "/d": 1.0, "/z": 0.0}}, "discrete": {"e": {}}, "layout": {"e": []}}
     sp = {"p": {"figures": {"e": {"/a": 1.0 + 1e-12, "/b": 1.0 + 1e-4, "/c": 1.047, "/d": 1.048, "/z": 1e-9}},
@@ -341,6 +345,8 @@ def test_each_recorded_platform_passes_its_own_tolerances_and_a_changed_verdict_
         for entry in s["figures"]:
             if entry not in ref["figures"]:  # pending: the reference platform has no record of the entry yet
                 continue
+            if entry in g0.remeasured():  # pending: measured here before a declared change of its figures
+                continue
             un_d, un_l = tol["unasserted_discrete"].get(entry, {}), tol["unasserted_layout"].get(entry, [])
 
             def differences(figs, disc):
@@ -392,6 +398,31 @@ def test_tolerances_only_tighten():
     assert g0.loosened(old, new(unasserted_discrete={"e": {"/s": ["x", {"p": "y"}]}})) == ["p: e: /s is newly listed in unasserted_discrete"]
     assert g0.loosened(old, new(unasserted_layout={"e": ["/xs"]})) == ["p: e: /xs is newly listed in unasserted_layout"]
     assert g0.loosened(old, {"families": {}}) == ["p: the family is gone"]
+
+
+def test_a_remeasured_entry_gives_no_spread_loosens_nothing_and_is_pending(monkeypatch):
+    """An entry whose figures a declared change altered after a hosted platform measured them (`remeasure`): the old
+    measurement gives no spread (the derivation leaves the entry out), dropping its tolerances is not a loosening, and
+    it is pending on every platform compared at tiers A and C until that platform is recorded again."""
+    manifest = {"tier_b": [{"id": "e", "remeasure": "a declared change"}, {"id": "f"}], "tier_a": {"designs": []}}
+    monkeypatch.setattr(g0, "load_manifest", lambda: manifest)
+    ref = {"figures": {"e": {"/x": 2.0}, "f": {"/x": 1.0}}, "discrete": {"e": {}, "f": {}},
+           "layout": {"e": ["/x"], "f": ["/x"]}}
+    spread = {"figures": {"e": {"/x": 1.0}, "f": {"/x": 1.0}}, "discrete": {"e": {}, "f": {}},
+              "layout": {"e": ["/x"], "f": ["/x"]}}
+    doc = g0.derive_tolerances(ref, {"p": spread})
+    assert set(doc["families"]["p"]["tolerances"]) == {"f"} and "e" not in doc["families"]["p"]["unasserted"]
+    old = {"families": {"p": dict(doc["families"]["p"],
+                                  tolerances={"e": {"/x": 1e-10}, **doc["families"]["p"]["tolerances"]})}}
+    assert g0.loosened(old, doc) == []
+    monkeypatch.undo()
+    p = g0.pending()
+    for entry in g0.remeasured():
+        e = next(x for x in g0.load_manifest()["tier_b"] if x["id"] == entry)
+        for key in g0.TIER_AC_PLATFORMS:
+            if key.endswith("-mpi") or not e.get("requires_engine_3d"):
+                assert entry in p[key]["tier_b"], (key, entry)
+        assert entry not in p[g0.REFERENCE]["tier_b"]
 
 
 def test_tier_a_difference_is_found_and_a_mask_silences_only_its_stream():
@@ -835,6 +866,34 @@ def test_pending_lists_what_each_recorded_platform_has_no_comparison_for(tmp_pat
     g0._write(tmp_path / "baseline" / g0.REFERENCE / "figures.json",
               {"figures": {i: {} for i in solves[1:]}, "discrete": {i: {} for i in solves}})
     assert g0.pending()[g0.REFERENCE]["tier_b"] == [solves[0]]
+    # an undeclared failure is not a record: the solve exits 1 and writes no results.json, and stays pending
+    _platform_record(tmp_path, g0.REFERENCE, {"compared": {}},
+                     {i: ({"status": 1, "files": {}} if i == solves[0] else {}) for i in all_b})
+    tier_a_of(g0.REFERENCE)
+    g0._write(tmp_path / "baseline" / g0.REFERENCE / "figures.json",
+              {"figures": {i: {} for i in solves[1:]}, "discrete": {i: {} for i in solves[1:]}})
+    assert g0.pending()[g0.REFERENCE]["tier_b"] == [solves[0]]
+    # a refusal the manifest declares (`expect_status`) writes no results.json and has no figures: its tier-B record
+    # is its whole record. The manifest declares none at present (both engines solve the background-and-iron
+    # entries), so this test's copy declares one of its solves
+    refused = [e["id"] for e in manifest["tier_b"] if g0.declared_status(e) != 0]
+    if not refused:
+        manifest = copy.deepcopy(manifest)  # the patched load_manifest returns the rebound copy
+        first = next(e for e in manifest["tier_b"] if e.get("op", "solve") != "mesh")
+        first["expect_status"] = 1
+        refused = [first["id"]]
+    declared = {e["id"]: {"status": g0.declared_status(e), "files": {}} if g0.declared_status(e) else {}
+                for e in manifest["tier_b"]}
+    _platform_record(tmp_path, g0.REFERENCE, {"compared": {}}, declared)
+    tier_a_of(g0.REFERENCE)
+    g0._write(tmp_path / "baseline" / g0.REFERENCE / "figures.json",
+              {"figures": {i: {} for i in solves if i not in refused},
+               "discrete": {i: {} for i in solves if i not in refused}})
+    assert g0.pending()[g0.REFERENCE]["tier_b"] == []
+    # a declared refusal that exited with another status is not a record either
+    _platform_record(tmp_path, g0.REFERENCE, {"compared": {}}, dict(declared, **{refused[0]: {"status": 2, "files": {}}}))
+    tier_a_of(g0.REFERENCE)
+    assert g0.pending()[g0.REFERENCE]["tier_b"] == [refused[0]]
     # a record of an older harness
     _platform_record(tmp_path, g0.REFERENCE, {"compared": {}}, {i: {} for i in all_b}, fmt="axionmultiphysics.g0/1")
     tier_a_of(g0.REFERENCE)
@@ -1201,3 +1260,101 @@ def test_dependency_pins_ignore_transport_pins_and_follow_the_others(tmp_path):
     assert digest(base + transport) == digest(base), "a transport pin changed the fingerprint"
     assert digest(base.replace(b"d5aabe99", b"d5aabe98") + transport) != digest(base), "a pin change went unnoticed"
     assert digest(base + b"0" * 64 + b"  zlib-1.3.tar.gz\n") != digest(base), "a new non-transport pin went unnoticed"
+
+
+def test_an_exit_status_other_than_the_declared_one_is_a_finding():
+    """`record` refuses and `check` fails when a tier-B entry exits with a status the manifest does not declare (0 unless
+    `expect_status` says otherwise), so that a solve that breaks is never recorded as the baseline."""
+    plain, refusal = {"id": "a"}, {"id": "b", "expect_status": 1}
+    assert g0.status_difference(plain, 0) is None and g0.status_difference(refusal, 1) is None
+    assert "declares 0" in g0.status_difference(plain, 1)
+    assert "declares 1" in g0.status_difference(refusal, 0)
+    assert g0.status_difference(plain, "timeout")
+    # the manifest declares no refusal: both engines solve a background with a nonlinear law, so the entries that
+    # recorded those refusals solve (they keep their ids)
+    declared = {e["id"]: g0.declared_status(e) for e in g0.load_manifest()["tier_b"] if g0.declared_status(e)}
+    assert declared == {}
+
+
+# ----------------------------------------------------------------- the declared exit status in record, check and tier C
+def _status_setup(tmp_path, monkeypatch, manifest, status_of):
+    """A reference platform with no build: every entry's run is faked, to see what `record` and `check` do with its
+    exit status."""
+    compared = {"compiler": "c 1", "cpu": g0.REFERENCE_CPU}
+    monkeypatch.setattr(g0, "G0", tmp_path)
+    monkeypatch.setattr(g0, "fingerprint",
+                        lambda: {"platform": g0.REFERENCE, "compared": dict(compared), "informational": {}})
+    monkeypatch.setattr(g0, "load_manifest", lambda: manifest)
+    monkeypatch.setattr(g0, "load_corpus", lambda: [])
+    monkeypatch.setattr(g0, "tier_a", lambda work: {"designs": {}, "corpus": {}})
+    monkeypatch.setattr(g0, "identity_diffs", lambda eid, obs: [])
+    monkeypatch.setattr(g0, "build_kind", lambda: "mpi")
+
+    def run_entry(e, work):
+        st = status_of(e["id"])
+        if st != 0:  # a refusal or a crash: no results.json
+            return {"status": st, "stdout": "refused\n", "file_set": [], "files": {}}
+        doc = {"coupling": {"g": 0.5, "valid": True}}
+        text = json.dumps(doc)
+        return {"status": 0, "stdout": "", "file_set": ["results.json"],
+                "files": {"results.json": {"kind": "json", "doc": doc, "text": text, "sha256": g0._sha(text),
+                                           "bytes": len(text)}}}
+
+    monkeypatch.setattr(g0, "run_entry", run_entry)
+
+
+def _record_args():
+    import types
+
+    return types.SimpleNamespace(out=None, spread=None, only=None, repin=True, allow_new_masks=True)
+
+
+def test_record_refuses_an_undeclared_failure(tmp_path, monkeypatch, capsys):
+    manifest = {"tier_b": [{"id": "ok"}, {"id": "broken"}], "tier_a": {"designs": []}}
+    _status_setup(tmp_path, monkeypatch, manifest, lambda i: 1 if i == "broken" else 0)
+    assert g0.cmd_record(_record_args()) == 5
+    out = capsys.readouterr().out
+    assert "record refused" in out and "broken: exit status 1, the manifest declares 0" in out
+    assert not (tmp_path / "baseline" / g0.REFERENCE / "tierB.json").exists()
+
+
+def test_check_fails_on_a_changed_exit_status(tmp_path, monkeypatch, capsys):
+    manifest = {"tier_b": [{"id": "ok"}, {"id": "refusal", "expect_status": 1}], "tier_a": {"designs": []}}
+    _status_setup(tmp_path, monkeypatch, manifest, lambda i: 1 if i == "refusal" else 0)
+    assert g0.cmd_record(_record_args()) == 0
+    assert g0.pending()[g0.REFERENCE]["tier_b"] == []
+    capsys.readouterr()
+    assert g0.main(["check", "--tiers", "AB", "--require-reference"]) == 0
+    capsys.readouterr()
+    # the refusal starts to crash with another status; a plain entry starts to fail
+    _status_setup(tmp_path, monkeypatch, manifest, lambda i: 2 if i == "refusal" else 1)
+    assert g0.main(["check", "--tiers", "AB", "--require-reference"]) == 1
+    out = capsys.readouterr().out
+    assert "refusal: exit status 2, the manifest declares 1" in out
+    assert "ok: exit status 1, the manifest declares 0" in out
+
+
+def test_a_declared_refusal_is_compared_at_tier_c_by_its_exit_status_alone(tmp_path, monkeypatch, capsys):
+    """On a platform compared at tiers A and C a refusal has no figures and no spread, like a mesh entry: its exit status
+    is compared with the reference's and the entry is not a failure. (The manifest declares no refusal at present, so
+    the reference record here is a faked one of a manifest that does.)"""
+    manifest = {"tier_b": [{"id": "ok"}, {"id": "refusal", "expect_status": 1}], "tier_a": {"designs": []}}
+    _status_setup(tmp_path, monkeypatch, manifest, lambda i: 1 if i == "refusal" else 0)
+    assert g0.cmd_record(_record_args()) == 0
+    capsys.readouterr()
+    key = "linux-x86_64-mpi"
+    entry = "refusal"
+    hosted = {"compiler": "c 1", "cpu": "hosted"}
+    _platform_record(tmp_path, key, {"compared": hosted}, {})
+    g0._write(tmp_path / "baseline" / key / "tierA.json", {"designs": {}, "corpus": {}})
+    g0._write(tmp_path / "tolerances.json", _tolerances_doc({key: ["ok"], "any": ["ok"]}))
+    monkeypatch.setattr(g0, "fingerprint", lambda: {"platform": key, "compared": hosted, "informational": {}})
+    monkeypatch.setattr(g0, "run_entry", lambda e, work: {"status": 1, "stdout": "refused\n", "file_set": [], "files": {}})
+    assert entry in g0.recorded_entries(key)["tier_b"]
+    assert g0.main(["check", "--tiers", "C", "--only", entry]) == 0
+    out = capsys.readouterr().out
+    assert f"tier C: {entry} (exit status only)" in out and "FAIL" not in out, out
+    # the refusal starts to solve: tier C says so
+    monkeypatch.setattr(g0, "run_entry", lambda e, work: {"status": 0, "stdout": "", "file_set": [], "files": {}})
+    assert g0.main(["check", "--tiers", "C", "--only", entry]) == 1
+    assert f"tier C: {entry}: exit status 1 -> 0" in capsys.readouterr().out

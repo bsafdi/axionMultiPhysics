@@ -260,7 +260,10 @@ class Design:
         A model document (one with "physics") returns the validation report: ``ok``, ``name``, ``parameters`` and the
         findings ``errors``, ``unavailable``, ``deferred``, ``warnings``.  It raises the first error, and with
         ``strict`` the first unavailable finding; ``all_errors=True`` returns the report without raising.  An
-        electromagnetic design ignores both flags.
+        electromagnetic design ignores both flags and returns ``ok``, ``name`` and ``parameters``, plus ``findings``
+        only when there is a finding about it that is not a refusal: a list of objects ``{"kind", "error", "where",
+        "hint"}`` with ``code`` and ``details`` when the finding has them, ``kind`` being "error", "unavailable",
+        "deferred", "warning" or "info" (how a result was computed; a refusal raises instead).
         """
         if "physics" in self.doc:
             return json.loads(_core.validate(json.dumps(self.doc), bool(strict), bool(all_errors)))
@@ -291,6 +294,29 @@ class Design:
         text = _core.explain(_json.dumps(self.doc), json)
         return _json.loads(text) if json else text
 
+    def material_report(self, name: str, B_T: Any = None) -> dict:
+        """The law report of the material ``name`` (kind ``soft_magnetic``; a built-in one included), as ``axmp material
+        design.json NAME --json`` prints it.
+
+        Keys: ``material``; ``law`` (``kind``, ``form`` "object" or "legacy", ``isotropic``, ``symmetric_tangent``,
+        ``range`` with ``B_max_T``, null for a law without a data end, and the law's ``details``); ``mu_r_initial``;
+        ``J_saturation_T`` and ``J_saturation_source``; ``mu_r_max_secant``, ``mu_r_max_differential``,
+        ``mu_r_min_differential`` (each ``{"value", "B_T"}``, over the sample); ``checks`` (``admissibility`` and a
+        table's checks); ``continuation``, ``resampling``, ``mu_r_differential_spread`` (null when the law has none);
+        ``curve``, ``T_K``, ``source``; ``findings`` (the design's findings at the material, as ``validate`` lists
+        them); ``assumptions`` (texts); ``sample`` (B = 0 and 401 points log-spaced from 1e-4 to 10 times
+        ``B_ref_T``, 80 per decade: ``B_T``, ``H_A_m``, ``M_A_m``, ``mu_r_secant``, ``mu_r_differential``,
+        ``extrapolated``); with ``B_T`` (|B| values in T, finite, >= 0), ``evaluated`` (``B_T``, ``H_A_m``,
+        ``dHdB_A_mT``, ``w_J_m3``, ``extrapolated``); for the legacy string laws ``legacy`` (the scheme, and for a
+        legacy table the comparison with the object form of the same rows).
+
+        Raises AxionMultiPhysicsError for a design the parser refuses, a model document, an unknown material or one
+        not of kind ``soft_magnetic`` (``law.not_applicable``), and ValueError for a bad ``B_T``.
+        """
+        from .bh import _at_values
+
+        return _json.loads(_core.material_report(_json.dumps(self.doc), name, _at_values(B_T)))
+
     def patch(self, ops: Any) -> "Design":
         """Apply an RFC 6902 JSON Patch (a list of operations) atomically; returns self.
 
@@ -317,7 +343,7 @@ class Design:
     # ------------------------------------------------------------ solve
     def solve(self, workdir: str | Path | None = None, order: int = 0, verbose: int = 1,
               threads: int | None = None, mpi_ranks: int = 1, launcher: str | None = None,
-              self_force: bool = True, force_samples: int = 200) -> "Results":
+              self_force: bool = True, force_samples: int = 200, allow_plugins: bool = False) -> "Results":
         """Mesh and solve; returns Results.
 
         workdir defaults to ``runs/<name>``.  ``order`` overrides mesh.order.
@@ -334,11 +360,18 @@ class Design:
         that produces them preserves the integral, so the net forces do not depend on it; it only
         sets how finely the load is resolved and how big ``results.json`` gets (about 160 bytes per
         sample per body).  0 keeps the net forces and the closure check but writes no arrays.
+
+        ``allow_plugins`` loads the design's magnetic-law plug-ins (``"bh": {"law": "plugin", ...}``,
+        docs/guides/plugin_laws.md) in this process (with ``mpi_ranks > 1``, in the launched ``axmp solve
+        --allow-plugins``). Loading a plug-in runs its code, so it is never the default and no environment variable sets
+        it; without it a design with a plug-in law raises ``law.plugin_not_allowed`` before anything is meshed.
         """
         from .results import Results
 
         if "physics" in self.doc:  # a model document: solving it is not implemented in this version
             _core._refuse_unserved_model_document(json.dumps(self.doc), "solve")
+        if not isinstance(allow_plugins, bool):  # one rule in process and on several ranks: True or False, nothing else
+            raise TypeError(f"allow_plugins must be True or False, not {allow_plugins!r}")
         if threads:
             from . import set_threads
 
@@ -365,14 +398,14 @@ class Design:
             from .results import Results3D
 
             if mpi_ranks > 1:
-                return self._solve_mpi(wd, order, verbose, mpi_ranks, launcher, threads)
+                return self._solve_mpi(wd, order, verbose, mpi_ranks, launcher, threads, allow_plugins=allow_plugins)
             model3 = _core.Model3D(json.dumps(self.doc))
-            model3.run(str(wd), int(order), int(verbose), "")
+            model3.run(str(wd), int(order), int(verbose), "", allow_plugins)
             return Results3D(model3, self, wd)
         if mpi_ranks > 1:
             raise ValueError("mpi_ranks > 1 is for 3D designs; the axisymmetric engine runs in one process")
         model = _core.Model(json.dumps(self.doc))
-        model.run(str(wd), int(order), int(verbose), "", bool(self_force), int(force_samples))
+        model.run(str(wd), int(order), int(verbose), "", bool(self_force), int(force_samples), allow_plugins)
         return Results(model, self, wd)
 
     # ------------------------------------------------------------ particle transport
@@ -546,7 +579,7 @@ class Design:
         return _opt(self, objective=objective, params=params, **kw)
 
     def _solve_mpi(self, wd: Path, order: int, verbose: int, nranks: int, launcher: str | None,
-                   threads: int | None = None) -> "Results":
+                   threads: int | None = None, allow_plugins: bool = False) -> "Results":
         import os
         import shlex
         import shutil
@@ -570,6 +603,8 @@ class Design:
                                        "--save", "--status-file", str(status)]
         if order:
             cmd += ["--order", str(order)]
+        if allow_plugins:
+            cmd += ["--allow-plugins"]
         # single node: keep the shared-memory transport (avoids InfiniBand/UCX setup); several nodes need the
         # network transports, so drop the single-process settings of this Python session
         multi_node = int(os.environ.get("SLURM_NNODES", "1")) > 1
@@ -589,7 +624,10 @@ class Design:
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
         except subprocess.TimeoutExpired as ex:
-            log.write_text(str(ex.stdout or "") + "\n" + str(ex.stderr or ""))
+            # TimeoutExpired keeps the output as bytes even with text=True: decode, do not write its repr
+            def _text(b):
+                return b.decode(errors="replace") if isinstance(b, bytes) else (b or "")
+            log.write_text(_text(ex.stdout) + "\n" + _text(ex.stderr))
             raise _core.AxionMultiPhysicsError(f"MPI solve exceeded AXMP_MPI_TIMEOUT = {timeout} s; see {log}")
         log.write_text(proc.stdout + "\n" + proc.stderr)
         # rank 0's summary: this launch's status file, else stdout among any launcher/transport warnings
@@ -618,11 +656,21 @@ class Design:
             if isinstance(out.get("details"), dict) and out["details"]:
                 exc.details = out["details"]
             raise exc
-        if proc.returncode != 0:
-            # rank 0 finished (it writes the summary after saving the fields), then the launch failed: another rank,
-            # or MPI/UCX teardown. Not accepted silently.
+        # rank 0 solved: exit 0 with a converged status, or exit 3 (every rank) with a not-converged one (the results
+        # are marked); anything else is not accepted silently (another rank failed or exited differently, or MPI/UCX
+        # teardown). Decided before any field is loaded.
+        status_value = out.get("status") or "converged"
+        not_converged = status_value in ("not_converged", "law_out_of_range")
+        if not ((proc.returncode == 0 and status_value == "converged") or (proc.returncode == 3 and not_converged)):
             saved = (f"; rank 0 reported success and saved the solution in {fields} (axionmultiphysics._core.Model3D.load); check "
                      f"the log before using it") if fields.is_dir() else ""
+            if proc.returncode in (0, 3):
+                why = (f"rank 0 reported the status {status_value!r} ({out.get('reason')}), which exit {proc.returncode} "
+                       "contradicts: a rank exited differently from rank 0" if out.get("status") else
+                       f"exit {proc.returncode} after rank 0 reported success without a not-converged status (a "
+                       "solve that did not converge exits 3 on every rank, with that status)")
+                raise _core.AxionMultiPhysicsError(f"MPI solve failed (exit {proc.returncode}): {why}; see {log}{saved}"
+                                                   f"{stderr_tail}")
             raise _core.AxionMultiPhysicsError(f"MPI solve failed (exit {proc.returncode}) after rank 0 reported success; see "
                                       f"{log}{saved}{stderr_tail}")
         return Results3D(_core.Model3D.load(str(fields)), self, wd)

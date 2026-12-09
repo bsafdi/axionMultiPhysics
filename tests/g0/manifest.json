@@ -51,12 +51,56 @@
     "template": "toroid"
    },
    {
+    "id": "g0_designs_background3d_grid",
+    "path": "tests/g0/designs/background3d_grid.json"
+   },
+   {
+    "id": "g0_designs_background3d_uniform",
+    "path": "tests/g0/designs/background3d_uniform.json"
+   },
+   {
+    "id": "g0_designs_background_grid_axi",
+    "path": "tests/g0/designs/background_grid_axi.json"
+   },
+   {
     "id": "g0_designs_circuits_curves_scan",
     "path": "tests/g0/designs/circuits_curves_scan.json"
    },
    {
+    "id": "g0_designs_hts_iron_axi",
+    "path": "tests/g0/designs/hts_iron_axi.json"
+   },
+   {
+    "id": "g0_designs_iron3d_order1",
+    "path": "tests/g0/designs/iron3d_order1.json"
+   },
+   {
+    "id": "g0_designs_iron_knee_axi",
+    "path": "tests/g0/designs/iron_knee_axi.json"
+   },
+   {
+    "id": "g0_designs_iron_table_axi",
+    "path": "tests/g0/designs/iron_table_axi.json"
+   },
+   {
+    "id": "g0_designs_iron_toroidal_axi",
+    "path": "tests/g0/designs/iron_toroidal_axi.json"
+   },
+   {
     "id": "g0_designs_mechanics_axi",
     "path": "tests/g0/designs/mechanics_axi.json"
+   },
+   {
+    "id": "g0_designs_mechanics_iron_axi",
+    "path": "tests/g0/designs/mechanics_iron_axi.json"
+   },
+   {
+    "id": "g0_designs_refused_background_iron_3d",
+    "path": "tests/g0/designs/refused_background_iron_3d.json"
+   },
+   {
+    "id": "g0_designs_refused_background_iron_axi",
+    "path": "tests/g0/designs/refused_background_iron_axi.json"
    },
    {
     "id": "g0_designs_ring3d",
@@ -73,12 +117,17 @@
    {
     "id": "g0_designs_thermal_axi",
     "path": "tests/g0/designs/thermal_axi.json"
+   },
+   {
+    "id": "g0_designs_thin_layer_axi",
+    "path": "tests/g0/designs/thin_layer_axi.json"
    }
   ]
  },
  "tier_b": [
   {
    "id": "template_toroid",
+   "remeasure": "the force on a superconducting body is the volume form of the Maxwell stress (docs/physics/forces.md)",
    "template": "toroid",
    "op": "solve",
    "args": [
@@ -87,6 +136,7 @@
   },
   {
    "id": "template_solenoid",
+   "remeasure": "the 2D Newton history key energy_per_rad is renamed merit_J_per_rad (docs/design_format.md); no other leaf of this entry changed",
    "template": "solenoid",
    "op": "solve",
    "args": [
@@ -95,6 +145,7 @@
   },
   {
    "id": "template_core",
+   "remeasure": "the force on a superconducting body is the volume form of the Maxwell stress (docs/physics/forces.md)",
    "template": "core",
    "op": "solve",
    "args": [
@@ -103,6 +154,7 @@
   },
   {
    "id": "example_cavity_pillbox",
+   "remeasure": "additive keys of the interaction potential with a background (static.poloidal.interaction_potential_J and interaction_potential_parts with its four parts, docs/physics/forces.md); no other leaf of this entry changed",
    "design": "examples/cavity_pillbox.json",
    "op": "solve",
    "args": [
@@ -111,6 +163,7 @@
   },
   {
    "id": "example_pickup_capacitance",
+   "remeasure": "the force on a superconducting body is the volume form of the Maxwell stress (docs/physics/forces.md)",
    "design": "examples/pickup_capacitance.json",
    "op": "solve",
    "args": [
@@ -119,6 +172,7 @@
   },
   {
    "id": "example_long_solenoid_coax",
+   "remeasure": "the 2D Newton history key energy_per_rad is renamed merit_J_per_rad (docs/design_format.md); no other leaf of this entry changed",
    "design": "examples/long_solenoid_coax.json",
    "op": "solve",
    "args": [
@@ -127,6 +181,7 @@
   },
   {
    "id": "example_hts_shield",
+   "remeasure": "the force on a superconducting body is the volume form of the Maxwell stress (docs/physics/forces.md)",
    "design": "examples/hts_shield.json",
    "op": "solve",
    "args": [
@@ -183,6 +238,106 @@
   {
    "id": "solve_3d_ring_curved",
    "design": "tests/g0/designs/ring3d_curved.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ],
+   "requires_engine_3d": true
+  },
+  {
+   "id": "design_iron_knee_axi",
+   "design": "tests/g0/designs/iron_knee_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "design_iron_table_axi",
+   "design": "tests/g0/designs/iron_table_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "design_iron_toroidal_axi",
+   "design": "tests/g0/designs/iron_toroidal_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "solve_3d_iron",
+   "design": "tests/g0/designs/iron3d_order1.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ],
+   "requires_engine_3d": true
+  },
+  {
+   "id": "design_background_grid_axi",
+   "design": "tests/g0/designs/background_grid_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "solve_3d_background_uniform",
+   "design": "tests/g0/designs/background3d_uniform.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ],
+   "requires_engine_3d": true
+  },
+  {
+   "id": "solve_3d_background_grid",
+   "design": "tests/g0/designs/background3d_grid.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ],
+   "requires_engine_3d": true
+  },
+  {
+   "id": "design_thin_layer_axi",
+   "design": "tests/g0/designs/thin_layer_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "design_hts_iron_axi",
+   "design": "tests/g0/designs/hts_iron_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "design_mechanics_iron_axi",
+   "design": "tests/g0/designs/mechanics_iron_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "refused_background_iron_axi",
+   "design": "tests/g0/designs/refused_background_iron_axi.json",
+   "op": "solve",
+   "args": [
+    "--scene"
+   ]
+  },
+  {
+   "id": "refused_background_iron_3d",
+   "design": "tests/g0/designs/refused_background_iron_3d.json",
    "op": "solve",
    "args": [
     "--scene"

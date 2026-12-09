@@ -3,7 +3,9 @@
 ``axmp export-comsol design.json -o M.java --format java --physics fullwave`` (or ``export_comsol(...,
 physics="fullwave")``) adds to the generated model what axionMultiPhysics solves in ``fullwave``:
 
-* materials (vacuum, eps_r, mu_r, sigma and tan(delta) of the non-PEC media);
+* materials (vacuum, eps_r, mu_r, sigma and tan(delta) of the non-PEC media); a soft_magnetic material keeps its
+  relative permeability (for an object B-H law, the law's initial one) and gains its B-H law, sampled as in its law
+  report, as the interpolation function BH of a BHCurve property group, for a Magnetic Fields study (``UNVERIFIED``);
 * superconductors and ``conductor`` materials as perfect electric conductors: their domains are left out of
   the emw interface and their walls get a PerfectElectricConductor;
 * one LumpedPort per axionMultiPhysics gap port (the pickup is port 1, ``fullwave.ports`` follow; only port 1 is
@@ -39,6 +41,8 @@ import math
 from pathlib import Path
 
 import numpy as np
+
+from ._kinds import is_soft_magnetic
 
 __all__ = ["PHYSICS_CHOICES", "physics_spec", "source_field", "open_circuit_voltage", "read_eval_table"]
 
@@ -294,10 +298,49 @@ def physics_spec(doc: dict, resolved: dict | None = None, physics: str = "fullwa
                 "wall loss either, so the comparison stays like-for-like; to add wall loss in COMSOL use a "
                 "frequency-dependent surface impedance from axionmultiphysics.cavity.surface_resistance "
                 "(docs/physics/surface_resistance.md)")
+    bh_curves = _bh_curves(doc, mats, sorted({region_mat[r] for r, k in region_kind.items() if is_soft_magnetic(k)}),
+                           warnings)
     return {"physics": "fullwave", "frequencies_Hz": freqs, "boundary": fw.get("boundary", "radiation"),
             "ports": ports, "source": src, "materials": mats, "region_material": region_mat,
             "region_kind": region_kind, "symmetry": list(mesh.get("symmetry") or []),
-            "remove_pec": bool(mesh.get("remove_pec")), "warnings": warnings}
+            "remove_pec": bool(mesh.get("remove_pec")), "warnings": warnings, "bh_curves": bh_curves}
+
+
+def _bh_curves(doc: dict, mats: dict, iron: list, warnings: list) -> dict:
+    """The B-H curve of each soft-magnetic material of the emw domains: the rows of its law report's sample (B = 0 and
+    401 points from 1e-4 to 10 times the law's scale), for the interpolation function BH of a BHCurve property group.
+    The emw (frequency-domain) model keeps the material's relative permeability; the curve is for a Magnetic Fields
+    study. Without the compiled core the law cannot be sampled: no curve, and a warning."""
+    from . import bh  # its material_report is looked up at call time
+
+    out = {}
+    for m in iron:
+        try:
+            rep = bh.material_report(doc, m)
+        except ImportError:
+            warnings.append(f"material '{m}': its B-H law is not exported (the compiled core is needed to sample it)")
+            continue
+        s, law = rep["sample"], rep["law"]
+        mu = mats.get(m, {}).get("mu_r")  # the relpermeability the emw model is given (material_props)
+        mu = float(mu) if isinstance(mu, (int, float)) else rep["mu_r_initial"]
+        out[m] = {"kind": law["kind"], "form": law["form"], "mu_r": mu, "H_A_m": s["H_A_m"], "B_T": s["B_T"]}
+        # an object law's full wave reads its reversible small-signal data (refused without them), not mu_r
+        if law["form"] == "object":
+            emw = (f"the emw (frequency-domain) model uses its initial relative permeability {mu:.6g}, while "
+                   "axionMultiPhysics's full-wave solve uses the law's reversible small-signal data (bh.small_signal: "
+                   "complex, at each frequency and at the static field, a tensor where a static field biases it), which "
+                   "the export does not carry: set the relative permeability in COMSOL from those data before comparing "
+                   "results")
+        else:
+            emw = (f"the emw (frequency-domain) model uses its initial relative permeability {mu:.6g}, as "
+                   "axionMultiPhysics's full-wave solve does")
+        warnings.append(
+            f"material '{m}' has a nonlinear B-H law ('{law['kind']}'): {emw}; the law is written as the "
+            f"interpolation function BH of the material's BHCurve property group ({len(s['B_T'])} rows, H in A/m and B "
+            f"in T, sampled from 1e-4 to 10 times {s['B_ref_T']:.6g} T) for a Magnetic Fields study. COMSOL interpolates "
+            "and extrapolates it by its own rules, not by this law's monotone scheme and continuation, and runs none of "
+            "its checks")
+    return out
 
 
 def material_props(m: dict) -> dict:
@@ -504,6 +547,17 @@ def physics_java(spec: dict, refs: dict, *, imp_file: str, volt_file: str) -> di
             w(f'{M}.propertyGroup("def").set("{key}", {_diag(pr[key])});')
         if pr["frequency_dependent"]:
             w(f'{M}.propertyGroup("def").addInput("frequency");  // {_U}: addInput on "def" (template: on LossTangentDF)')
+        curve = spec.get("bh_curves", {}).get(mname)
+        if curve:  # the B-H law for a Magnetic Fields study (the emw model uses relpermeability)
+            G = f'{M}.propertyGroup("BHCurve")'
+            rows = ", ".join('{"' + _num(h) + '", "' + _num(b) + '"}' for h, b in zip(curve["H_A_m"], curve["B_T"]))
+            w(f'{M}.propertyGroup().create("BHCurve", "BHCurve", "B-H curve");  // {_U}: property group BHCurve')
+            w(f'{G}.func().create("BH", "Interpolation");  // {_U}: an interpolation function of a property group')
+            w(f'{G}.func("BH").set("table", new String[][]{{{rows}}});  // {_U}: table of an interpolation function')
+            w(f'{G}.func("BH").set("argunit", new String[]{{"A/m"}});  // {_U}: argunit')
+            w(f'{G}.func("BH").set("fununit", new String[]{{"T"}});  // {_U}: fununit')
+            w(f'{G}.func("BH").set("extrap", "linear");  // {_U}: extrap')
+            w(f'{G}.set("normB", "BH(normHin)");  // {_U}: normB of the BHCurve group')
         w(f'{M}.selection().named({json.dumps(ref)});  // {_U}: selection().named')
     # boundary conditions (COMSOL's default pec1 already covers every exterior boundary of the emw domains)
     for k, ref in enumerate(refs["pec"]):

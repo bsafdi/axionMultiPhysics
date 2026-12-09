@@ -1,0 +1,61 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_background3d_uniform",
+ "symmetry": "3d",
+ "description": "G0 gate: a superconducting ring and a linear magnetic block in a uniform background field, solved by the 3D engine at element order 1.",
+ "materials": {
+  "mu20": {
+   "kind": "linear",
+   "mu_r": 20.0
+  }
+ },
+ "regions": [
+  {
+   "name": "sc_ring",
+   "solid": {
+    "revolve": {
+     "profile": {
+      "rect": {
+       "r": [
+        0.25,
+        0.3
+       ],
+       "z": [
+        -0.05,
+        0.05
+       ]
+      }
+     }
+    }
+   },
+   "material": "nb"
+  },
+  {
+   "name": "block",
+   "solid": {
+    "box": {
+     "min": [
+      -0.1,
+      -0.1,
+      0.15
+     ],
+     "max": [
+      0.1,
+      0.1,
+      0.25
+     ]
+    }
+   },
+   "material": "mu20"
+  }
+ ],
+ "background": {
+  "type": "uniform",
+  "Bz": 0.5
+ },
+ "mesh": {
+  "size": 0.15,
+  "surface_size": 0.06,
+  "order": 1
+ }
+}

@@ -207,6 +207,9 @@ nav:
   - COMSOL:
       - Export and import: guides/comsol.md
   - Designs and solvers: guides/solvers.md
+  - Magnetic materials:
+      - Overview: guides/magnetic_materials.md
+      - Plug-in magnetic laws: guides/plugin_laws.md
   - Model documents (beta):
       - Meshes and named boundaries: guides/model_meshes.md
       - Physics catalogue: reference/physics_catalogue.md

@@ -61,6 +61,13 @@ equations, and the validation pages the evidence.
   never silent.
 - **Errors say what, where and how.** A message names the problem, the JSON path in the design and a hint, because
   agents read and act on them. Invalid input is refused rather than projected silently.
+- **Findings that are not refusals** of an electromagnetic design live in `spec::Design::findings` (each an `Error`
+  with a kind). The list holds `deferred` and `warning` findings only: a problem that makes the design invalid or
+  unsolvable is thrown as a refusal, so `ok: true` of `validate` never sits beside an `error` element. The parser fills it and an engine appends to its own copy of the
+  design; `spec::write_findings` writes it into the outputs (`validate`, `resolve`, results.json) only when it is not
+  empty, so a design without findings keeps its outputs byte for byte. The `warnings` list is separate. Not yet written
+  by the full-wave engine on an imported mesh (`fw2d.cpp`) or the cross-section engine (`xsec.cpp`), which write their own
+  results.json; a later change that gives a parse-time finding to such designs must wire them.
 - **Expressions use standard precedence.** In design expressions `^` binds tighter than unary minus and is
   right-associative, as Python's `**`, so `exp(-z^2/(2*s^2))` is a Gaussian. Number literals are strict (malformed
   and subnormal literals are errors), `min`/`max` reject NaN, and nesting is capped. The COMSOL exporter
@@ -84,6 +91,15 @@ equations, and the validation pages the evidence.
   round-off regime is accepted only if it reduces the residual. In a static toroidal field H = G/r is fixed by the
   linked currents, so B follows pointwise. RF problems use the secant permeability B/H of the static field, which is
   exact for RF fields perpendicular to the static field; parallel components would need the differential tensor.
+  Both static engines evaluate the law at a quadrature point through one internal header,
+  `cpp/src/magnetic_kernels.hpp` (flux, tangent, secant reluctivity, energy density), in each engine's own form: a
+  vector and a matrix in 3D, scalars and projections on the basis curls in 2D, each with the |B| its call site
+  computes, so the kernels reproduce the engines' former expressions bit for bit on the reference platform (x86-64
+  without FMA; a compiler that fuses a multiplication and an addition within one expression, such as clang on arm64,
+  may round the 2D residual differently in the last digit, because the kernel returns nu (B . b_i) and the caller
+  subtracts the load). Their background branch (the law at
+  B_bg + curl u, less nu_vac B_bg in the flux: the reduced-field form of a law in a background field) is tested on
+  its own and not called by the engines yet.
 - **Background fields on grids** are interpolated by bicubic Hermite polynomials in (r², z) with nodal derivatives
   from the field, so the interpolated field is continuous, divergence-free and third-order accurate.
 - **Thin magnetic layers** (shields not meshed through their thickness) make A_φ two-valued across the layer; the
@@ -111,7 +127,10 @@ equations, and the validation pages the evidence.
 - **MPI layout.** Every rank holds the serial mesh; METIS partitions it. Topology (bodies, cohomology and geometric
   cuts, ports, winding loops) is computed on the serial mesh identically on every rank and projected onto the
   partitioned spaces, so the code stays serial-simple and results do not depend on the rank count. Memory per rank
-  grows with the mesh.
+  grows with the mesh. Values prescribed on degrees of freedom (a body's background offset) are evaluated on every rank
+  that holds the degree of freedom and restricted to true degrees of freedom by the owner's copy (R), never by summing
+  the copies with Pᵀ: for Nédélec tetrahedra of order ≥ 2, P relates the two ranks' face degrees of freedom of a shared
+  triangle by a 2×2 orientation block. Pᵀ is right for dual quantities (assembled right-hand sides).
 - **Open boundary by an infinity shell.** A spherical shell is mapped onto the exterior out to infinity, with the
   mapped vacuum reluctivity as a tensor. A truncated sphere biased Ψ and W of a solenoid by about −0.44 % independently
   of the mesh; the map removes that bias at the cost of more AMS iterations.
@@ -130,6 +149,57 @@ equations, and the validation pages the evidence.
 - **Adaptivity by remeshing**, not by nonconforming refinement: the geometry stays exact, the topology code needs no
   hanging nodes, and 2D and 3D share one path.
 - **3D scenes** show a quarter cutaway with exact mesh slices on the two cut half-planes, without resampling.
+- **Extra terms of the static problem (`OperatorTerms`, `model3d_impl.hpp`).** `run_once` keeps its operator, residual
+  and energy code in lambdas; a feature that adds terms to the static problem registers an entry in
+  `Model3D::Impl::operator_terms` instead of editing each of them. `add_operator(local, kind)` adds a matrix to the
+  local matrix of a `ParBilinearForm` between `Assemble()` and `Finalize()`: at the linear operator `Kfull` (kind
+  `linear`; it is also the energy norm's operator and the first `Kcur`), the solve cache (the kind of the reluctivity
+  in force, which `set_nu_mat` sets; a Newton step hands it its tangent, assembled with the terms), the Newton tangent
+  (`tangent`), the operator a Newton step's AMS hierarchy is built on under the preconditioner "secant"
+  (`preconditioner`; never the operator of a solve), the initial guess's operator (`guess`: transparent iron or the
+  linear guess), the tangent at the final state of the incremental inductances (`tangent`; it is also their `Kcur`)
+  and the pickup's operator (`secant`, or `small_signal` for object-form laws). `add_residual(u, local)` adds to the
+  flux form's local vector before `ParallelAssemble` (the residual, and at u = 0 the background's own load of a
+  nonlinear design). `energy(u, mode)` returns the rank's share of the energy in each of the energy functional's five
+  modes; the interaction potential Π_c adds it to its field part (mode 3 with a background, 1 without). Reactions (through `Kcur`) and the gauge-bias estimates (solves through the cache with the tangent's kind)
+  inherit the terms. Every call is guarded by a non-empty list, so a design without such a feature calls nothing and
+  touches no matrix or vector (adding a zero can turn -0.0 into +0.0 in printed JSON);
+  a before/after harness in the development repository checks that every design gives the same bytes. The background load of linear
+  magnetic regions (`background_load`) is not a site: a feature with a load from the background adds it there.
+- **Thin surfaces (`thin_surface3d.{hpp,cpp}`; internal, no design key yet).** A magnetic layer much thinner than the
+  mesh is a pair of boundary faces of a cracked mesh, with a linear form over the pairs (the jump of the tangential
+  field and the normal terms). The serial mesh is cracked after it is loaded and refined, identically on every rank:
+  each vertex of a cracked face gets one copy per class of the elements around it connected through faces that are not
+  cracked (a rim vertex stays single; a junction line of n sheets gets n copies), and the copies are numbered right
+  after their vertex, so every element keeps the relative order of its vertices, its edge and face orientations and
+  its element map. Faces inside one superconducting region stay whole; curved nodes are copied element by element.
+  MFEM identifies an edge by its two vertices, so an edge inside a surface whose two vertices keep one copy on both
+  sides (both on the rim) cannot be split: the crack refuses it (`surface.underresolved`, with a location). METIS
+  partitions the uncracked mesh (the cracked mesh's graph has no edge across a surface, and a min-cut would cut along
+  it), then every group of elements linked by pairs moves to the rank of its lowest element; a rank left empty is
+  filled deterministically or the run is refused (`surface.partition_failed`). The two faces of a pair are evaluated
+  at coincident points (the "-" point from the vertex correspondence) with each side's DOF transformation applied to
+  its trace shapes. Potentials single-valued across the surfaces have the gradient `G_tied = G_cracked E`, E the H1
+  injection of the uncracked space assembled element by element with the owner's copy on the range side (the
+  restriction; P^T would sum the copies of a shared DOF). Definiteness is checked in two stages: every element with a
+  face on a surface is bounded on its own (lambda_max(K_K^+ N_K) < 1 for all of them proves the operator definite),
+  and only when that fails, lambda_max of the pencil by Lanczos (refused at 0.95, warned above 0.5).
+- **The preconditioner with thin surfaces.** hypre's AMS on the cracked mesh is not enough: a soft jump spring leaves
+  the nearly free jumps of the field to AMS's nodal space, and the counts grow several-fold. A symmetric
+  multiplicative correction around AMS (jump, AMS, jump) on the cracked gradients of the H1 functions of the "+"
+  copies of the split unknowns, with one BoomerAMG V-cycle on G_j^T A G_j, and the gauge mass of elements on a surface
+  scaled by 1 + h_e/(nu_e P_min,e) (without it PCG breaks down near (mu_r - 1) d/h = 4e-4), keep the counts within
+  twice the uncracked count on a plate, a closed box shell and an open tube at (mu_r - 1) d/h from 0.04 to 4e3, and on
+  a torus shell up to 40 (`cpp/tests/test_thin_surface3d_solver.cpp`: unit cube, h = 1/8, d = 0.005; 8 to 16
+  iterations on one rank and 12 to 15 on four, against 8 and 11 to 12 uncracked). **Known limitation:** a surface with
+  a handle at a very soft spring converges slowly. The torus shell at mu_r = 1e5 ((mu_r - 1) d/h = 4e3) takes 62 to 71
+  iterations on one or four ranks, against 8 and 12 uncracked (AMS alone: 124 and 150). The excess belongs to the
+  torus's two harmonic fields, curl-free fields that are not cracked gradients (one per independent loop of the
+  surface), which neither the nodal space nor the jump space reaches; deflating them is the remedy, not implemented.
+  In these nearly singular cases the count moves with round-off: the order of one sum changes it by one, and other
+  builds and run environments of the same code give 62 to 71 on the torus and 9 to 16 on the closed shell at mu_r =
+  1e5; the other counts do not move. The stiff regime, (mu_r - 1) d/h near 4e-4, converges with the gauge factor in 43
+  to 70 iterations.
 
 ## Full wave
 
@@ -260,3 +330,42 @@ design-document, mesher, viewer and MCP integration, multi-rank scalar transport
 transient Boussinesq and MHD, and preconditioned iterative solvers for Navier–Stokes; for chemistry, species
 transport and coupling to flow; cavity coupling through off-axis probes and loops. Quench simulation,
 procurement-grade cost estimates and native Windows support are out of scope.
+
+## Shared time stepping
+
+`cpp/src/transient_control.hpp` (namespace `axmp::transient`) holds the parts of a transient analysis that do not need
+a finite-element engine, so that every transient solver steps, accounts for energy and writes results the same way. It
+is header only, internal (not installed) and depends on the standard library and nlohmann/json only. Units are seconds,
+joules and watts; nothing in it converts units. Its unit test, `cpp/tests/test_transient_control.cpp`, checks each part
+against references that do not come from the header (closed forms, exact solutions of circuits, a zip reader written
+in the test), and `tests/test_transient_control_npz.py` reads the archives back with NumPy.
+
+- **BDF coefficients and the error estimate.** `Bdf::euler()` and `Bdf::bdf2(rho)` give the variable-step rate
+  `(alpha (x_{n+1} - x_n) - beta (x_n - x_{n-1})) / dt` with `rho = dt / dt_prev`. The local error is estimated from a
+  predictor: `estimator_theta` gives the factor `theta` in `e = theta (x_{n+1} - x_pred)` (`dt/(2 dt + dt_prev)` at
+  first order, `E_c/(E_c + E_p)` at second) and `predictor_weights` the polynomial predictor.
+- **Waveforms.** `Waveform` is a constant, a piecewise-linear table or a function of time, with declared break times
+  only (the header never wraps time around a period). Integrals are exact for tables and use three-point
+  Gauss-Legendre between declared breaks for functions.
+- **The controller.** `Controller` proposes each step (`next()`) and is told the outcome (`accept`, `reject`,
+  `newton_failed`). Steps end exactly on breaks, saved times and the end time. A remaining distance below two steps is
+  split evenly, so no step shorter than half the proposal arises from the step length itself; stop points closer
+  together than that are honoured as given. After the start and after every step that ends on a break, the first step
+  is backward Euler measured against two half steps (`Reference::half_steps`, `theta = 2`) and the second is backward
+  Euler against a linear predictor; from the third step BDF2 is used. In adaptive mode the step ratio is capped at 2:
+  a proposal never exceeds twice the previous step, and a step that snaps onto a stop point exceeds it by at most a
+  relative 1e-9. In the fixed-step modes (`steps`: the grid k t_end/N, exactly N steps without stop points in between;
+  `step_s`: steps of that length from the last stop point; `steps_s`: the listed ends) a step longer than twice the
+  previous one restarts the order (backward Euler, then the two-Euler start rule), so no BDF2 step exceeds the cap in
+  any mode. A rejection shrinks the step by a factor between 0.25 and 0.9, and growth is limited to a factor 2. The
+  default minimum step scales with the smallest gap between stop points, and a given minimum step is capped at a
+  thousandth of it. The run stops with a named `StopReason` (`step_underflow`, `rejection_limit`, `newton_failed`).
+  A replay of an adaptive run through `steps_s` reproduces every accepted step bitwise.
+- **The energy ledger.** `Ledger` accumulates work and dissipation per channel. Order-1 steps use the end-point rule
+  and order-2 steps the trapezoid rule on increments, so the balance holds to round-off at every step; the largest
+  relative step residual, the cumulative numerical dissipation of backward Euler and the energy defect are reported.
+  Fractions are relative to the largest of the work, the stored-energy change and the dissipation.
+- **Series and `.npz`.** `Series` is a table of named columns (dot-separated paths become nested JSON), with an exact
+  row cap by decimation (the first and last rows and every row flagged `keep` are always kept; cumulative channels are
+  sub-sampled, never averaged), peaks over all rows, and JSON output. `write_npz` writes a deterministic stored zip of
+  `.npy` members (no compression, no zip64, fixed 1980 time stamps), which NumPy reads directly.

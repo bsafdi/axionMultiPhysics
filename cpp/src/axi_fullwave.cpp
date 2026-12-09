@@ -638,6 +638,12 @@ void AxiWave::add_constraint(const std::string& name, Eigen::VectorXd c_full) {
   AXMP_REQUIRE(c_full.size() == ndof(), "internal: constraint size mismatch");
   cname_.push_back(name);
   cfull_.push_back(std::move(c_full));
+  cfun_.emplace_back();
+}
+
+void AxiWave::set_constraint_at(int index, std::function<void(double, Eigen::VectorXcd&, cplx&)> f) {
+  AXMP_REQUIRE(index >= 0 && index < static_cast<int>(cfun_.size()), "internal: constraint index out of range");
+  cfun_[index] = std::move(f);
 }
 
 void AxiWave::elem_raw(int e, Eigen::MatrixXd& Ke, Eigen::MatrixXd& Me) const {
@@ -675,6 +681,8 @@ double lossless_beta(const WaveGroup& g) { return g.beta(kLosslessRefOmega).real
 }  // namespace
 
 void AxiWave::element_matrices(int e, Eigen::MatrixXd& Ke, Eigen::MatrixXd& Me) const {
+  AXMP_REQUIRE(!roles_[e].stiff_at && !roles_[e].mass_at,
+               "internal: lossless element matrices of an element with frequency-dependent point coefficients");
   elem_raw(e, Ke, Me);
   const int g = roles_[e].group;
   if (g >= 0) {
@@ -748,6 +756,7 @@ void AxiWave::setup(bool closed) {
   std::vector<Trip> tk, tm;
   std::vector<std::vector<Trip>> tkg(ngr), tmg(ngr);
   Eigen::MatrixXd Ke, Me;
+  pw_elems_.clear();
   for (int e = 0; e < ne; ++e) {
     if (skipped(e)) continue;
     const WaveRole& ro = roles_[e];
@@ -755,12 +764,14 @@ void AxiWave::setup(bool closed) {
     const auto& d = edofs(e);
     const int n = static_cast<int>(d.size());
     elem_raw(e, Ke, Me);
+    // point coefficients that depend on the frequency are assembled at each solve (pointwise_matrix)
+    if (ro.stiff_at || ro.mass_at) pw_elems_.push_back(e);
     auto& TK = ro.group >= 0 ? tkg[ro.group] : tk;
     auto& TM = ro.group >= 0 ? tmg[ro.group] : tm;
     for (int i = 0; i < n; ++i)
       for (int j = 0; j < n; ++j) {
-        TK.emplace_back(d[i], d[j], Ke(i, j));
-        TM.emplace_back(d[i], d[j], Me(i, j));
+        if (!ro.stiff_at) TK.emplace_back(d[i], d[j], Ke(i, j));
+        if (!ro.mass_at) TM.emplace_back(d[i], d[j], Me(i, j));
       }
   }
   K_.resize(nd, nd);
@@ -825,13 +836,61 @@ void AxiWave::setup(bool closed) {
   }
 }
 
+// K_pw - omega^2 M_pw over all DOFs: the elements whose stiffness or mass coefficient is given at each point and
+// frequency (WaveRole::stiff_at, mass_at), with the same quadrature and the same B = curl(u e_phi) as elem_raw.
+SpMatC AxiWave::pointwise_matrix(double omega) const {
+  const int nd = ndof();
+  SpMatC A(nd, nd);
+  if (pw_elems_.empty()) return A;
+  const RefTable& tab = sp_.table(sp_.quad_rule());
+  PointEval pe;
+  std::vector<TripC> t;
+  std::vector<double> br, bz;
+  for (int e : pw_elems_) {
+    const WaveRole& ro = roles_[e];
+    const auto& d = edofs(e);
+    const int n = static_cast<int>(d.size());
+    Eigen::MatrixXcd Ae = Eigen::MatrixXcd::Zero(n, n);
+    br.assign(n, 0.0);
+    bz.assign(n, 0.0);
+    for (int q = 0; q < tab.nq; ++q) {
+      sp_.eval(e, tab, q, pe);
+      const double wr = pe.w * pe.r;
+      for (int i = 0; i < n; ++i) {
+        br[i] = -pe.dN[2 * i + 1];
+        bz[i] = pe.dN[2 * i] + pe.N[i] / pe.r;
+      }
+      if (ro.stiff_at) {
+        cplx K[3];
+        ro.stiff_at(omega, e, pe, K);
+        for (int i = 0; i < n; ++i)
+          for (int j = 0; j < n; ++j)
+            Ae(i, j) += wr * (K[0] * br[i] * br[j] + K[1] * (br[i] * bz[j] + bz[i] * br[j]) + K[2] * bz[i] * bz[j]);
+      }
+      if (ro.mass_at) {
+        const cplx m = -omega * omega * ro.mass_at(omega, e, pe);
+        for (int i = 0; i < n; ++i)
+          for (int j = 0; j < n; ++j) Ae(i, j) += wr * m * pe.N[i] * pe.N[j];
+      }
+    }
+    for (int i = 0; i < n; ++i)
+      for (int j = 0; j < n; ++j) t.emplace_back(d[i], d[j], Ae(i, j));
+  }
+  A.setFromTriplets(t.begin(), t.end());
+  return A;
+}
+
 AxiWave::Solution AxiWave::solve(double omega, const std::vector<cplx>& rhs) {
   Timer timer;
   setup(!radiation_);
   const int nd = ndof(), nm = static_cast<int>(masters_.size()), nc = static_cast<int>(cfull_.size());
   const double k0 = omega / units::c;
+  const SpMatC Apw = pointwise_matrix(omega);
+  const SpMatC Apw_r = pw_elems_.empty() ? SpMatC(nred_, nred_) : SpMatC(P_.transpose().cast<cplx>() * Apw * P_.cast<cplx>());
   std::vector<TripC> t;
-  t.reserve(Kr_.nonZeros() + Mr_.nonZeros());
+  t.reserve(Kr_.nonZeros() + Mr_.nonZeros() + Apw_r.nonZeros());
+  for (int c = 0; c < Apw_r.outerSize(); ++c)
+    for (SpMatC::InnerIterator it(Apw_r, c); it; ++it) t.emplace_back(it.row(), it.col(), it.value());
   for (int c = 0; c < Kr_.outerSize(); ++c)
     for (SpMat::InnerIterator it(Kr_, c); it; ++it) t.emplace_back(it.row(), it.col(), cplx(it.value(), 0));
   for (int c = 0; c < Mr_.outerSize(); ++c)
@@ -902,14 +961,24 @@ AxiWave::Solution AxiWave::solve(double omega, const std::vector<cplx>& rhs) {
     y = lu.solve(b);
   }
   VecC mu = VecC::Zero(nc);
+  std::vector<VecC> cfull_c(nc);  // the constraints at this frequency, over all DOFs
+  VecC gc = VecC::Zero(nc);
+  for (int c = 0; c < nc; ++c) {
+    if (cfun_[c]) {
+      cfun_[c](omega, cfull_c[c], gc(c));
+      AXMP_REQUIRE(cfull_c[c].size() == nd, "internal: constraint size mismatch");
+    } else {
+      cfull_c[c] = cfull_[c].cast<cplx>();
+    }
+  }
   if (nc > 0) {
-    // A y + C mu = b, C^T y = 0
+    // A y + C mu = b, C^T y = g
     Eigen::MatrixXcd Cr(nred_, nc);
-    for (int c = 0; c < nc; ++c) Cr.col(c) = (P_.transpose() * cfull_[c]).cast<cplx>();
+    for (int c = 0; c < nc; ++c) Cr.col(c) = P_.transpose().cast<cplx>() * cfull_c[c];
     Eigen::MatrixXcd Y(nred_, nc);
     for (int c = 0; c < nc; ++c) Y.col(c) = Asolve(Cr.col(c));
     Eigen::MatrixXcd S = Cr.transpose() * Y;
-    mu = S.fullPivLu().solve(Cr.transpose() * y);
+    mu = S.fullPivLu().solve(Cr.transpose() * y - gc);
     y -= Y * mu;
   }
   const double rel_res = nc > 0 ? 0.0 : (A * y - b).norm() / std::max(b.norm(), 1e-300);
@@ -923,6 +992,7 @@ AxiWave::Solution AxiWave::solve(double omega, const std::vector<cplx>& rhs) {
   for (int m = 0; m < nm; ++m) if (!masters_[m].fixed) s.psi[m] = y(nfree_ + gidx_[m]);
   // reactions on the bodies: sum over tied DOFs of w_i (A u + C mu - f)_i
   VecC g = K_.cast<cplx>() * u - omega * omega * (M_.cast<cplx>() * u) - rf;
+  if (!pw_elems_.empty()) g += Apw * u;
   s.group_K.assign(ngr, 0.0);
   s.group_M.assign(ngr, 0.0);
   for (int gi = 0; gi < ngr; ++gi) {
@@ -940,7 +1010,10 @@ AxiWave::Solution AxiWave::solve(double omega, const std::vector<cplx>& rhs) {
     VecC pn = U_.transpose().cast<cplx>() * ub;
     for (int n = 0; n < pn.size(); ++n) s.dtn_im += coef(n).imag() * std::norm(pn(n));
   }
-  for (int c = 0; c < nc; ++c) g += mu(c) * cfull_[c].cast<cplx>();
+  for (int c = 0; c < nc; ++c) {
+    g += mu(c) * cfull_c[c];
+    s.constraint_work += mu(c) * u.dot(cfull_c[c]);  // u^H c mu (dot conjugates its first argument)
+  }
   for (int i = 0; i < nd; ++i) if (kind_[i] == 2) s.current[master_[i]] += w_[i] * g(i);
   s.diagnostics = {{"dofs", nd}, {"unknowns", nred_}, {"constraints", nc}, {"factorization", use_lu ? "LU" : "LDLT"},
                    {"boundary", radiation_ ? "radiation" : "closed"}, {"dtn_modes", U_.cols()},
@@ -951,6 +1024,7 @@ AxiWave::Solution AxiWave::solve(double omega, const std::vector<cplx>& rhs) {
 
 std::vector<double> AxiWave::reaction(const std::vector<double>& u, double lambda) {
   setup(true);
+  AXMP_REQUIRE(pw_elems_.empty(), "internal: an eigenmode reaction with frequency-dependent point coefficients");
   const long nd = ndof();
   AXMP_REQUIRE(static_cast<long>(u.size()) == nd, "internal: reaction vector size mismatch");
   Eigen::Map<const Vec> x(u.data(), nd);
@@ -980,6 +1054,7 @@ double AxiWave::value(const std::vector<double>& u, int e, const PointEval& pe) 
 std::vector<Eigenmode> AxiWave::eigenmodes(int nev, json& diag, double target_omega) {
   Timer timer;
   setup(true);
+  AXMP_REQUIRE(pw_elems_.empty(), "internal: eigenmodes with frequency-dependent point coefficients (refused at parse)");
   // lossy groups enter with their lossless parts (eps', mu' at high frequency; see lossless_alpha)
   for (size_t gi = 0; gi < groups_.size(); ++gi) {
     Kr_ += lossless_alpha(groups_[gi]) * Kgr_[gi];

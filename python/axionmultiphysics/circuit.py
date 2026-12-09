@@ -471,7 +471,7 @@ def _adaptive_block(results: Mapping[str, Any], who: str) -> Mapping[str, Any]:
         raise ValueError(
             f"{who}: the results have no 'fullwave'/'adaptive' block.  Run a 3D design with "
             '"fullwave": {"adaptive": {"f_min_Hz": ..., "f_max_Hz": ...}} (docs/physics/adaptive_sweep.md).')
-    if block.get("model") is None:
+    if block.get("model") is None and not block.get("intervals"):
         raise ValueError(
             f"{who}: the adaptive sweep has no model: no frequency gave a usable solve (stop_reason "
             f"{block.get('stop_reason')!r}; see fullwave.adaptive.refused and the warnings).")
@@ -510,24 +510,51 @@ def fullwave_model(results: Mapping[str, Any]) -> Callable[[Any], dict[str, np.n
     ``model(f_Hz)`` returns ``Z_matrix`` (... x ports x ports, ohm) and ``Psi_vector`` (... x ports) at any frequencies,
     from the barycentric form in ``results["fullwave"]["adaptive"]["model"]``:
     ``r(f) = sum_j w_j F_j / (f - f_j) / sum_j w_j / (f - f_j)`` (exact at the support points).  Outside
-    ``[f_min_Hz, f_max_Hz]`` it extrapolates; nothing there was checked.
+    ``[f_min_Hz, f_max_Hz]`` it extrapolates; nothing there was checked. A band split at the frequency rows of
+    dispersive magnetic data (``fullwave.adaptive.intervals``) has one model per interval: each frequency is evaluated
+    by the model of the interval that holds it (the nearest interval outside the band).
     """
     block = _adaptive_block(results, "fullwave_model")
-    m = block["model"]
-    zs = np.asarray(m["support_Hz"], dtype=float)
-    w = np.asarray(m["weights"]["re"], dtype=float) + 1j * np.asarray(m["weights"]["im"], dtype=float)
-    F = np.asarray(m["values"]["re"], dtype=float) + 1j * np.asarray(m["values"]["im"], dtype=float)
     n = len(block["dense"]["Psi_vector"]["re"][0])
+
+    def barycentric(m):
+        zs = np.asarray(m["support_Hz"], dtype=float)
+        w = np.asarray(m["weights"]["re"], dtype=float) + 1j * np.asarray(m["weights"]["im"], dtype=float)
+        F = np.asarray(m["values"]["re"], dtype=float) + 1j * np.asarray(m["values"]["im"], dtype=float)
+
+        def r(flat):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                C = w[None, :] / (flat[:, None] - zs[None, :])
+                out = (C @ F) / C.sum(axis=1)[:, None]
+            hit_f, hit_s = np.nonzero(flat[:, None] == zs[None, :])
+            out[hit_f] = F[hit_s]
+            return out
+
+        return r, F.shape[1]
+
+    if block.get("model") is not None:
+        pieces = [(-np.inf, np.inf, *barycentric(block["model"]))]
+    else:
+        pieces = []
+        for k, part in enumerate(block["intervals"]):
+            if part.get("model") is None:
+                raise ValueError(f"fullwave_model: interval {part.get('interval_Hz')} of the adaptive sweep has no "
+                                 "model (no usable solve there; see fullwave.adaptive.refused and the warnings)")
+            lo, hi = part["interval_Hz"]
+            pieces.append((-np.inf if k == 0 else lo, np.inf if k == len(block["intervals"]) - 1 else hi,
+                           *barycentric(part["model"])))
 
     def model(f_Hz) -> dict[str, np.ndarray]:
         f = np.asarray(f_Hz, dtype=float)
         flat = np.atleast_1d(f).ravel()
-        with np.errstate(divide="ignore", invalid="ignore"):
-            C = w[None, :] / (flat[:, None] - zs[None, :])
-            r = (C @ F) / C.sum(axis=1)[:, None]
-        hit_f, hit_s = np.nonzero(flat[:, None] == zs[None, :])
-        r[hit_f] = F[hit_s]
-        r = r.reshape(f.shape + (F.shape[1],))
+        r = np.empty((flat.size, pieces[0][3]), dtype=complex)
+        done = np.zeros(flat.size, dtype=bool)
+        for lo, hi, ev, _ in pieces:
+            sel = ~done & (flat >= lo) & (flat <= hi)
+            if np.any(sel):
+                r[sel] = ev(flat[sel])
+                done |= sel
+        r = r.reshape(f.shape + (r.shape[1],))
         return {"Z_matrix": r[..., :n * n].reshape(f.shape + (n, n)), "Psi_vector": r[..., n * n:]}
 
     return model

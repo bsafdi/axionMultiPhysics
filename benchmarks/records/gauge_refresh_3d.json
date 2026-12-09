@@ -1,0 +1,639 @@
+{
+ "cases": {
+  "single": {
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.135,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "kappa 1e-12, the refresh forced (gauge_refresh 2), AXMP_SOLVER_TOL 1e-14, newton_rtol 1e-12",
+   "reference_run": {
+    "cavity": [
+     -1.0899081689247359e-09,
+     -2.2246397848868504e-09,
+     8.97671040846204e-06
+    ],
+    "wall": [
+     -2.258488587050106e-05,
+     -0.0003392680149131252,
+     0.4015745735739402
+    ],
+    "outside": [
+     0.0002927000628476593,
+     -0.0005958898503124217,
+     0.06704982915729442
+    ],
+    "newton": {
+     "newton_iterations": 2,
+     "converged": true,
+     "relative_residual": 5.3079368826487336e-15
+    },
+    "estimate": 1.372741991394716e-16,
+    "estimate_solve": {
+     "converged": true,
+     "iterations": 58,
+     "relative_residual": 6.035203172874177e-11
+    },
+    "refresh": {
+     "gauge_bias_estimate": 1.372741991394716e-16,
+     "max_stages": 2,
+     "measure": "the one-solve estimate of the bias that remains after each stage (static.nonlinear.gauge.estimated_relative_bias)",
+     "stages": [
+      {
+       "B_change": 3.5859310716529776e-09,
+       "estimate_seconds": 1.717156495,
+       "estimated_relative_bias": 1.372741991394716e-16,
+       "gradient_part_norm": 1.3446878865976375e-13,
+       "newton_iterations": 1,
+       "relative_residual": 5.239702210112256e-15,
+       "seconds": 5.396471919
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "target": 1e-06
+    },
+    "warning": false,
+    "static_s": 20.745147982999995,
+    "ok": true,
+    "seconds": 42.355189085006714
+   },
+   "rows": {
+    "gauge_free_default": {
+     "ok": true,
+     "difference": {
+      "cavity": 2.0233713549879888e-08,
+      "wall": 1.265005883295484e-10,
+      "outside": 2.383234792227698e-13,
+      "max": 2.0233713549879888e-08
+     },
+     "estimate": 0.0,
+     "warning": false,
+     "static_s": 7.005832204,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.862235023066015e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 0
+    },
+    "forbidden_1e-12": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.920174788006017e-08,
+      "wall": 2.300464640423901e-09,
+      "outside": 6.731426313125697e-12,
+      "max": 1.920174788006017e-08
+     },
+     "estimate": 2.8075450458401307e-08,
+     "warning": false,
+     "static_s": 8.023262379999998,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.91874916666659e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 46
+    },
+    "one_stage_1e-12": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.7711390863801058e-12,
+      "wall": 1.3899277348025378e-12,
+      "outside": 2.0706811663261622e-16,
+      "max": 1.7711390863801058e-12
+     },
+     "estimate": 1.1950897088865036e-16,
+     "warning": false,
+     "static_s": 15.268635172,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.91874916666659e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.850873390326363e-09,
+       "estimated_relative_bias": 1.1950897088865036e-16,
+       "seconds": 4.45972071,
+       "estimate_seconds": 1.546215375,
+       "reason": null
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "estimate_solve_iterations": 45
+    },
+    "automatic_1e-12": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.920174788006017e-08,
+      "wall": 2.300464640423901e-09,
+      "outside": 6.731426313125697e-12,
+      "max": 1.920174788006017e-08
+     },
+     "estimate": 2.8075450458401307e-08,
+     "warning": false,
+     "static_s": 8.480403291999998,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.91874916666659e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 46
+    },
+    "forbidden_1e-11": {
+     "ok": true,
+     "difference": {
+      "cavity": 2.5433799744421137e-07,
+      "wall": 2.1510510334519386e-08,
+      "outside": 6.782400766950093e-11,
+      "max": 2.5433799744421137e-07
+     },
+     "estimate": 2.80754437773858e-07,
+     "warning": false,
+     "static_s": 8.044781816,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.157522394956265e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 46
+    },
+    "one_stage_1e-11": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.82308965911352e-12,
+      "wall": 1.050033829781527e-12,
+      "outside": 1.3992754825813954e-16,
+      "max": 1.82308965911352e-12
+     },
+     "estimate": 1.08768654322787e-14,
+     "warning": false,
+     "static_s": 14.784341468,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.157522394956265e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.8035153613375903e-08,
+       "estimated_relative_bias": 1.08768654322787e-14,
+       "seconds": 4.329715602,
+       "estimate_seconds": 1.495774151,
+       "reason": null
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "estimate_solve_iterations": 47
+    },
+    "automatic_1e-11": {
+     "ok": true,
+     "difference": {
+      "cavity": 2.5433799744421137e-07,
+      "wall": 2.1510510334519386e-08,
+      "outside": 6.782400766950093e-11,
+      "max": 2.5433799744421137e-07
+     },
+     "estimate": 2.80754437773858e-07,
+     "warning": false,
+     "static_s": 8.017618533,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 3.157522394956265e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 46
+    },
+    "forbidden_1e-10": {
+     "ok": true,
+     "difference": {
+      "cavity": 2.781786692767521e-06,
+      "wall": 1.615394990829584e-07,
+      "outside": 6.993428200715073e-10,
+      "max": 2.781786692767521e-06
+     },
+     "estimate": 2.8075371432951893e-06,
+     "warning": true,
+     "static_s": 11.401239192,
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 5.305656333715494e-15
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 46
+    },
+    "one_stage_1e-10": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.82308965911352e-12,
+      "wall": 6.353912494736729e-13,
+      "outside": 1.3080156937465131e-16,
+      "max": 1.82308965911352e-12
+     },
+     "estimate": 1.3728495348884285e-12,
+     "warning": false,
+     "static_s": 18.265431464,
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 5.305656333715494e-15
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 3.5859225485699676e-07,
+       "estimated_relative_bias": 1.3728495348884285e-12,
+       "seconds": 4.775711996,
+       "estimate_seconds": 1.516388127,
+       "reason": null
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "estimate_solve_iterations": 48
+    },
+    "automatic_1e-10": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.82308965911352e-12,
+      "wall": 6.353912494736729e-13,
+      "outside": 1.3080156937465131e-16,
+      "max": 1.82308965911352e-12
+     },
+     "estimate": 1.3728495348884285e-12,
+     "warning": false,
+     "static_s": 18.209719771,
+     "newton": {
+      "newton_iterations": 2,
+      "converged": true,
+      "relative_residual": 5.305656333715494e-15
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 3.5859225485699676e-07,
+       "estimated_relative_bias": 1.3728495348884285e-12,
+       "seconds": 4.725832353,
+       "estimate_seconds": 1.523486241,
+       "reason": null
+      }
+     ],
+     "started_by": "automatic: the gauge-bias estimate above its threshold",
+     "estimate_solve_iterations": 48
+    }
+   }
+  },
+  "nested": {
+   "points_m": {
+    "cavity": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "wall": [
+     0.14500000000000002,
+     0.0,
+     0.0
+    ],
+    "outside": [
+     0.0,
+     0.0,
+     0.25
+    ]
+   },
+   "reference": "kappa 1e-12, the refresh forced (gauge_refresh 2), AXMP_SOLVER_TOL 1e-14, newton_rtol 1e-12",
+   "reference_run": {
+    "cavity": [
+     4.084608411052126e-12,
+     -3.0267199337130624e-12,
+     8.574216427137404e-09
+    ],
+    "wall": [
+     7.505491417802319e-05,
+     -0.0012775070758561866,
+     1.076834059787919
+    ],
+    "outside": [
+     0.0016879469999462274,
+     0.0015773147578300008,
+     0.07265904275644794
+    ],
+    "newton": {
+     "newton_iterations": 1,
+     "converged": true,
+     "relative_residual": 9.781527056160735e-13
+    },
+    "estimate": 1.350317293993037e-12,
+    "estimate_solve": {
+     "converged": true,
+     "iterations": 51,
+     "relative_residual": 9.417097914257795e-11
+    },
+    "refresh": {
+     "gauge_bias_estimate": 1.350317293993037e-12,
+     "max_stages": 2,
+     "measure": "the one-solve estimate of the bias that remains after each stage (static.nonlinear.gauge.estimated_relative_bias)",
+     "stages": [
+      {
+       "B_change": 2.8189151788704547e-09,
+       "estimate_seconds": 1.722572181,
+       "estimated_relative_bias": 1.350317293993037e-12,
+       "gradient_part_norm": 5.172377626939454e-14,
+       "newton_iterations": 1,
+       "relative_residual": 4.3348941358650615e-15,
+       "seconds": 5.649108572
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "target": 1e-06
+    },
+    "warning": false,
+    "static_s": 17.986822673000002,
+    "ok": true,
+    "seconds": 24.929383516311646
+   },
+   "rows": {
+    "gauge_free_default": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.4272552319761834e-05,
+      "wall": 1.6214576711617247e-10,
+      "outside": 4.607378894442253e-13,
+      "max": 1.4272552319761834e-05
+     },
+     "estimate": 0.0,
+     "warning": false,
+     "static_s": 8.189957741,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.585344961059575e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 0
+    },
+    "forbidden_1e-12": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.9425313325239e-05,
+      "wall": 9.413772244535013e-10,
+      "outside": 8.99313088874332e-12,
+      "max": 1.9425313325239e-05
+     },
+     "estimate": 2.301295282780567e-05,
+     "warning": true,
+     "static_s": 9.286806173999999,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 1.745775953402202e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 40
+    },
+    "one_stage_1e-12": {
+     "ok": true,
+     "difference": {
+      "cavity": 9.767937492635268e-10,
+      "wall": 4.2884320563480093e-13,
+      "outside": 5.965696851701656e-18,
+      "max": 9.767937492635268e-10
+     },
+     "estimate": 1.3579968448612683e-12,
+     "warning": false,
+     "static_s": 17.305578395,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 1.745775953402202e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.786759724567126e-09,
+       "estimated_relative_bias": 1.3579968448612683e-12,
+       "seconds": 5.173857845,
+       "estimate_seconds": 1.644046319,
+       "reason": null
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "estimate_solve_iterations": 40
+    },
+    "automatic_1e-12": {
+     "ok": true,
+     "difference": {
+      "cavity": 9.767937492635268e-10,
+      "wall": 4.2884320563480093e-13,
+      "outside": 5.965696851701656e-18,
+      "max": 9.767937492635268e-10
+     },
+     "estimate": 1.3579968448612683e-12,
+     "warning": false,
+     "static_s": 17.048293623,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 1.745775953402202e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.786759724567126e-09,
+       "estimated_relative_bias": 1.3579968448612683e-12,
+       "seconds": 5.137867702,
+       "estimate_seconds": 1.491344271,
+       "reason": null
+      }
+     ],
+     "started_by": "automatic: the gauge-bias estimate above its threshold",
+     "estimate_solve_iterations": 40
+    },
+    "forbidden_1e-11": {
+     "ok": true,
+     "difference": {
+      "cavity": 0.00022380541654407594,
+      "wall": 8.853554872238808e-09,
+      "outside": 8.879011248598156e-11,
+      "max": 0.00022380541654407594
+     },
+     "estimate": 0.0002300828566892542,
+     "warning": true,
+     "static_s": 8.980697193,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.0003094181732852e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 40
+    },
+    "one_stage_1e-11": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.2600734075181931e-09,
+      "wall": 1.5110383062343504e-13,
+      "outside": 0.0,
+      "max": 1.2600734075181931e-09
+     },
+     "estimate": 1.3513813610811659e-10,
+     "warning": false,
+     "static_s": 17.576506292,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.0003094181732852e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.8151053056532258e-08,
+       "estimated_relative_bias": 1.3513813610811659e-10,
+       "seconds": 5.315928534,
+       "estimate_seconds": 1.595966016,
+       "reason": null
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "estimate_solve_iterations": 40
+    },
+    "automatic_1e-11": {
+     "ok": true,
+     "difference": {
+      "cavity": 1.2600734075181931e-09,
+      "wall": 1.5110383062343504e-13,
+      "outside": 0.0,
+      "max": 1.2600734075181931e-09
+     },
+     "estimate": 1.3513813610811659e-10,
+     "warning": false,
+     "static_s": 16.954964855,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 2.0003094181732852e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.8151053056532258e-08,
+       "estimated_relative_bias": 1.3513813610811659e-10,
+       "seconds": 5.014711995,
+       "estimate_seconds": 1.525829297,
+       "reason": null
+      }
+     ],
+     "started_by": "automatic: the gauge-bias estimate above its threshold",
+     "estimate_solve_iterations": 40
+    },
+    "forbidden_1e-10": {
+     "ok": true,
+     "difference": {
+      "cavity": 0.002271117026098311,
+      "wall": 8.804228030587338e-08,
+      "outside": 8.867983131869923e-10,
+      "max": 0.002271117026098311
+     },
+     "estimate": 0.0022961718116997812,
+     "warning": true,
+     "static_s": 8.95333492,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 9.934121825212838e-11
+     },
+     "refresh_stages": [],
+     "started_by": null,
+     "estimate_solve_iterations": 40
+    },
+    "one_stage_1e-10": {
+     "ok": true,
+     "difference": {
+      "cavity": 3.4842407481541333e-10,
+      "wall": 7.385037907613166e-13,
+      "outside": 1.033719452397628e-16,
+      "max": 3.4842407481541333e-10
+     },
+     "estimate": 1.3511784339438052e-08,
+     "warning": false,
+     "static_s": 16.958428759,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 9.934121825212838e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.818781663452802e-07,
+       "estimated_relative_bias": 1.3511784339438052e-08,
+       "seconds": 5.396969239,
+       "estimate_seconds": 1.461880732,
+       "reason": null
+      }
+     ],
+     "started_by": "solver.static.gauge_refresh",
+     "estimate_solve_iterations": 40
+    },
+    "automatic_1e-10": {
+     "ok": true,
+     "difference": {
+      "cavity": 3.4842407481541333e-10,
+      "wall": 7.385037907613166e-13,
+      "outside": 1.033719452397628e-16,
+      "max": 3.4842407481541333e-10
+     },
+     "estimate": 1.3511784339438052e-08,
+     "warning": false,
+     "static_s": 16.812316462000002,
+     "newton": {
+      "newton_iterations": 1,
+      "converged": true,
+      "relative_residual": 9.934121825212838e-11
+     },
+     "refresh_stages": [
+      {
+       "newton_iterations": 1,
+       "B_change": 2.818781663452802e-07,
+       "estimated_relative_bias": 1.3511784339438052e-08,
+       "seconds": 5.367617593,
+       "estimate_seconds": 1.448018398,
+       "reason": null
+      }
+     ],
+     "started_by": "automatic: the gauge-bias estimate above its threshold",
+     "estimate_solve_iterations": 40
+    }
+   }
+  }
+ },
+ "description": "benchmarks/gauge_refresh_3d.py: the 3D proximal gauge refresh against a converged reference (tight gauged solve, the refresh forced); knee-law shells (mu_r 5e4) in a uniform 0.05 T, order 1, mesh {\"size\": 0.12, \"surface_size\": 0.03, \"order\": 1}"
+}

@@ -4,7 +4,7 @@ axionMultiPhysics is a finite-element package for electromagnetics, structural m
 
 **What it solves**
 
-- Magnetostatics and magnetoquasistatics: superconducting, resistive and iron-core magnets and shields; fields, inductances and forces, with exact open boundaries.
+- Magnetostatics and magnetoquasistatics: superconducting, resistive and iron-core magnets and shields; fields, inductances and forces, with exact open boundaries. Nonlinear magnetic materials: checked B-H laws (tables, analytic families, expressions, temperature families, plug-ins), saturating iron in an imposed background field, small-signal permeability and forces on magnetic bodies.
 - Full-wave electromagnetics: impedances and S-parameters (Touchstone export), radiation losses, eigenmodes and self-resonances.
 - Superconductors: ideal superconductors with flux or current constraints, critical surfaces of NbTi, Nb₃Sn and REBCO, and the HTS critical state.
 - Electrostatics: capacitance matrices.
@@ -26,6 +26,7 @@ Axisymmetric problems run on one machine; 3D problems use MPI.
 - [SRF heterodyne cavities](../examples/srf_demo.ipynb) (beta): pump and signal modes in superconducting radio-frequency cavities.
 - [Mechanics and thermal](../examples/mechanics_thermal_demo.ipynb): forces and stresses in a winding, cooldown, and heat loads.
 - [Fluids](guides/fluids.md) and [chemistry](guides/chemistry.md) (beta): incompressible flow and current distributions in electrolytes.
+- [Magnetic materials](guides/magnetic_materials.md): B-H laws and their checks, soft-magnetic materials in a background field, the nonlinear solve, small-signal permeability, and forces.
 - [COMSOL export and import](guides/comsol.md): exchange of designs, meshes, and model settings.
 - [Meshes of model documents](guides/model_meshes.md) (beta): named boundaries, bounded 2D meshes, and meshes for the fluids and chemistry engines.
 - [Field maps](guides/field_maps.md), [solids and GDML](guides/solids.md) and [particle transport](guides/particles.md) (beta): from a solved design to Geant4, with the transport's [validation](validation/particles.md).

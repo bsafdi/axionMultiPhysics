@@ -523,11 +523,15 @@ def test_huge_feasible_objective_is_a_failed_point(tmp_path, monkeypatch):
 
 # --- process-pool stand-ins (module level: the spawn workers import them from this file)
 def _sleep_or_crash(task):
-    if task["parameters"]["crash"]:
-        time.sleep(1.0)
+    p = task["parameters"]
+    once = p.get("once")                         # path: crash only the first time any process sees it missing
+    if p["crash"] or (once and not os.path.exists(once)):
+        if once:
+            open(once, "w").close()
+        time.sleep(p.get("crash_after", 1.0))
         os._exit(3)
-    time.sleep(task["parameters"].get("sleep", 12.0))
-    return {"parameters": task["parameters"], "values": {"g_factor": 1.0}}
+    time.sleep(p.get("sleep", 12.0))
+    return {"parameters": p, "values": {"g_factor": 1.0}}
 
 
 class _Detected(Exception):
@@ -551,6 +555,26 @@ def test_crash_of_the_last_spawned_worker_is_detected_promptly():
     finally:
         pool._kill()
     assert e.value.args[0] < 30.0, e.value.args          # siblings take 40 s: detected before they finish
+
+
+def test_rerun_point_keeps_the_pool_to_itself_until_it_finishes(tmp_path):
+    # A re-run point is charged with a worker crash, so it must not share the pool with other points: a crash of a
+    # later point must not be charged to the innocent point re-run before it.  Two points share the first pool and
+    # both are re-run alone after the first one crashes (once); the last re-run point is then still running when
+    # the crashing point is started.  Margins (worker start-up 1-2 s): the innocents sleep 3 s, longer than the 0.3 s
+    # crash delay of the first point; the crashing point is started at least 1 s after the last re-run point and
+    # dies within start-up time, i.e. well before that point's sleep of 3 s plus its own start-up has elapsed.
+    pool = go._Pool(2, 1, timeout=None, fn=_sleep_or_crash)
+    mk = {"workdir": "/nonexistent", "keep_runs": True}
+    tasks = [{"parameters": {"crash": False, "once": str(tmp_path / "once"), "crash_after": 0.3, "sleep": 3.0}, **mk},
+             {"parameters": {"crash": False, "sleep": 3.0}, **mk},
+             {"parameters": {"crash": True, "crash_after": 0.0}, **mk}]
+    try:
+        out = pool.map(tasks)
+    finally:
+        pool._kill()
+    assert "error" not in out[0] and "error" not in out[1], [o.get("error") for o in out]
+    assert "worker process died" in out[2]["error"]
 
 
 def _ghost_module_objective():

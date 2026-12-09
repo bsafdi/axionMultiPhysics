@@ -21,6 +21,10 @@
 #include "axionmultiphysics/core.hpp"
 #include "axionmultiphysics/sym_solver.hpp"
 #include "axionmultiphysics/units.hpp"
+#include "law_statistics.hpp"
+#include "magnetic_kernels.hpp"
+#include "newton_continuation.hpp"
+#include "newton_fault.hpp"
 
 namespace axmp::axi {
 
@@ -29,6 +33,8 @@ using Trip = Eigen::Triplet<double>;
 using Vec = Eigen::VectorXd;
 using units::mu0;
 using units::pi;
+
+namespace mk = magnetic;
 
 namespace {
 
@@ -367,6 +373,15 @@ struct PoloidalProblem::Reduction {
   // the gradient of the cross terms int (nu - nu0) B_bg.B[u] over magnetic regions and of the jump part of
   // int nu0 B_bg.B[u] at thin layers (docs/physics/thin_magnetic_layer.md, "Background fields").
   Vec fbg;
+  // The background at the quadrature points of the elements with a nonlinear law (B_r, B_z per point; empty for the
+  // other elements, and without a background): those elements evaluate the law at the total field B_bg + B[u] and
+  // subtract nu_vac B_bg (the magnetization form; docs/design_format.md, "Nonlinear iron in a background field"),
+  // instead of taking a constant load.  bg_law: there is one.
+  std::vector<std::vector<double>> bgq;
+  bool bg_law = false;
+  // the drive factor of a continuation stage: the windings' current densities are multiplied by it in the assembly
+  // (u0, Iext, lam0, fbg and bgq of a stage's copy carry it themselves)
+  double drive = 1.0;
   // Thin-layer quadrature points: per radian, the layer energy at a point is
   //   w [ Pinv/2 (A0 - A1)^2 + cn0 B0^2 + cn1 B1^2 ],  A_s = N.u_s,  B_s = G.u_s + beta,
   // with G_k = (1/r) d(r N_k)/dl the normal flux density of shape k and cn_s = (d/4)(nu - nu_s) the
@@ -390,6 +405,7 @@ struct PoloidalProblem::Assembled {
   Vec grad;
   double energy = 0, energy_quad = 0;
   double energy_lin = 0;  // the background's linear work (in `energy`, not stored energy)
+  double energy_ext = 0;  // the exterior map's energy (in `energy`)
 };
 
 // Factorized tangent operator, cached for repeated adjoint solves.
@@ -716,8 +732,9 @@ std::unique_ptr<PoloidalProblem::Reduction> PoloidalProblem::reduce() const {
       // the dropped sum of nu0 B_bg.B[w] over the original numbering is legitimate only if w is tied in
       // them, which depends on which side kept the original number.
       if (ro.master && !split) continue;
-      // nonlinear iron with a background is refused by the caller; the RF-linearized nu_at never has one
-      const double dnu = (ro.master || ro.bh || ro.nu_at) ? 0.0 : ro.nu - nu0;
+      // a nonlinear law takes the background through its total field (bgq below), not through this load; the
+      // RF-linearized nu_at never has a background
+      const double dnu = (ro.master || ro.bh || ro.nu_at || ro.K_at) ? 0.0 : ro.nu - nu0;
       if (dnu == 0.0 && !split) continue;
       any = true;
       for (int q = 0; q < tab.nq; ++q) {
@@ -744,14 +761,27 @@ std::unique_ptr<PoloidalProblem::Reduction> PoloidalProblem::reduce() const {
         for (size_t k = 0; k < Q.G.size(); ++k) f(F.dofs[s2][k]) += Q.w * 2.0 * Q.cn[s2] * Q.beta * Q.G[k];
     }
     if (any) R.fbg = f;
+    // the background at the quadrature points of the elements with a law, at the residual's own points
+    for (int e = 0; e < ne; ++e) {
+      const ARole& ro = roles_[e];
+      if (ro.master || !ro.bh) continue;
+      if (R.bgq.empty()) R.bgq.resize(ne);
+      std::vector<double>& b = R.bgq[e];
+      b.resize(2 * tab.nq);
+      for (int q = 0; q < tab.nq; ++q) {
+        sp_.eval(e, tab, q, pe);
+        bg_B_(pe.r, pe.z, b[2 * q], b[2 * q + 1]);
+      }
+    }
+    R.bg_law = !R.bgq.empty();
   }
   return out;
 }
 
 // ---------------------------------------------------------------- assembly
-void PoloidalProblem::assemble_at(const Reduction& R, const Vec& u, bool want_K, Assembled& out) const {
+void PoloidalProblem::assemble_at(const Reduction& R, const Vec& u, bool want_K, Assembled& out, int guess) const {
   const int nd = R.nd, ne = R.ne;
-  out.energy = out.energy_quad = out.energy_lin = 0;
+  out.energy = out.energy_quad = out.energy_lin = out.energy_ext = 0;
   const RefTable& tab = sp_.table(sp_.quad_rule());
   const int nth = omp_get_max_threads();
   std::vector<std::vector<Trip>> trips(want_K ? nth : 0);
@@ -786,26 +816,44 @@ void PoloidalProblem::assemble_at(const Reduction& R, const Vec& u, bool want_K,
           Br += u(d[i]) * br[i];
           Bz += u(d[i]) * bz[i];
         }
-        const double B = std::sqrt(Br * Br + Bz * Bz);
-        double nu, dnu = 0, wdens;
-        if (ro.bh) {
-          nu = ro.bh->nu(B);
-          dnu = ro.bh->dnu_dB2(B);
-          wdens = ro.bh->energy(B);
-        } else {
-          nu = ro.nu_at ? ro.nu_at(e, pe) : ro.nu;
-          wdens = 0.5 * nu * B * B;
-        }
-        en[tid] += wr * (wdens - ro.J * A);
-        enq[tid] += wr * 0.5 * nu * B * B;
-        for (int i = 0; i < n; ++i) {
-          const double bi = Br * br[i] + Bz * bz[i];
-          ge(i) += wr * (nu * bi - ro.J * pe.N[i]);
-          if (!want_K) continue;
-          for (int j = 0; j < n; ++j) {
-            const double bj = Br * br[j] + Bz * bz[j];
-            Ke(i, j) += wr * (nu * (br[i] * br[j] + bz[i] * bz[j]) + 2.0 * dnu * bi * bj);
+        if (ro.K_at && !ro.bh) {  // a linearized tensor (no background, no law): energy B.K B / 2, flux K B, tangent K
+          double K[3];
+          ro.K_at(e, pe, K);
+          const double Hr = K[0] * Br + K[1] * Bz, Hz = K[1] * Br + K[2] * Bz;
+          const double J = R.drive * ro.J;
+          const double wq = 0.5 * (Br * Hr + Bz * Hz);
+          en[tid] += wr * (wq - J * A);
+          enq[tid] += wr * wq;
+          for (int i = 0; i < n; ++i) {
+            ge(i) += wr * (Hr * br[i] + Hz * bz[i] - J * pe.N[i]);
+            if (!want_K) continue;
+            const double kr = K[0] * br[i] + K[1] * bz[i], kz = K[1] * br[i] + K[2] * bz[i];
+            for (int j = 0; j < n; ++j) Ke(i, j) += wr * (kr * br[j] + kz * bz[j]);
           }
+          continue;
+        }
+        const double B = std::sqrt(Br * Br + Bz * Bz);
+        // with a background, an element with a law is evaluated at the total field (the background at this point)
+        const double* Bbg = (ro.bh && R.bg_law && !R.bgq[e].empty()) ? &R.bgq[e][2 * q] : nullptr;
+        const BHLaw* law = ro.bh;
+        double nu_lin = ro.bh ? 0.0 : (ro.nu_at ? ro.nu_at(e, pe) : ro.nu);
+        if (guess > 0 && law) {  // an initial guess: the law element is linear at the guess's reluctivity (2: the
+                                 // material's mu_r, an object law's initial permeability)
+          nu_lin = guess == 1 ? 1.0 / mu0
+                   : guess == 2 ? ro.nu
+                                : (Bbg ? law->nu(std::sqrt(Bbg[0] * Bbg[0] + Bbg[1] * Bbg[1])) : ro.nu);
+          law = nullptr;
+        }
+        const mk::Point2D p = mk::point_2d(law, nu_lin, Br, Bz, B, Bbg);
+        const double J = R.drive * ro.J;
+        // p.w: the energy density, or with a background the merit density w(B_tot) - w(B_bg) - nu_vac B_bg . B[u];
+        // the quadratic form is nu |B[u]|^2 / 2 with nu the secant at the point's field (B_tot with a background)
+        en[tid] += wr * (p.w - J * A);
+        enq[tid] += wr * 0.5 * p.nu * B * B;
+        for (int i = 0; i < n; ++i) {
+          ge(i) += wr * (mk::residual_2d(p, br[i], bz[i]) - J * pe.N[i]);
+          if (!want_K) continue;
+          for (int j = 0; j < n; ++j) Ke(i, j) += wr * mk::tangent_2d(p, br[i], bz[i], br[j], bz[j]);
         }
       }
       for (int i = 0; i < n; ++i) {
@@ -866,6 +914,7 @@ void PoloidalProblem::assemble_at(const Reduction& R, const Vec& u, bool want_K,
   Vec Du = R.dtn_apply(u);
   out.grad += Du;
   double edtn = 0.5 * u.dot(Du);
+  out.energy_ext = edtn;
   out.energy += edtn;
   out.energy_quad += edtn;
   if (want_K) {
@@ -928,6 +977,66 @@ ASolution PoloidalProblem::outputs(const Reduction& R, const Vec& y, const Vec& 
   }
   s.energy = 2.0 * pi * (a.energy + src - a.energy_lin);
   s.energy_quadratic = 2.0 * pi * a.energy_quad;
+  s.energy_defined = !R.bg_law;  // with a background and a law, a.energy is the line-search merit
+  // The co-energy (without a background) and the interaction potential (with one): the assembled functional plus the
+  // terms the assembly leaves out, per element at the assembly's quadrature points.
+  {
+    const double nu0 = 1.0 / mu0;
+    const bool with_bg = static_cast<bool>(bg_B_) && static_cast<bool>(bg_psi_);
+    double dco = 0, corr = 0, sc = 0, wbg = 0;
+    PointEval pe;
+    const RefTable& tab = sp_.table(sp_.quad_rule());
+    for (int e = 0; e < R.ne; ++e) {
+      const ARole& ro = roles_[e];
+      const bool law = !ro.master && ro.bh;
+      const bool lin = !ro.master && !ro.bh && !ro.nu_at && ro.nu != nu0;
+      const bool src_e = !ro.master && ro.J != 0.0;
+      if (!with_bg && !law) continue;
+      if (with_bg && !ro.master && !law && !lin && !src_e) continue;
+      const auto& d = edofs(e);
+      for (int q = 0; q < tab.nq; ++q) {
+        sp_.eval(e, tab, q, pe);
+        const double wr = pe.w * pe.r;
+        if (!with_bg) {
+          // int (H . B - w) - int w = int (nu |B|^2 - 2 w) over the law's elements; linear media add nothing
+          double Br = 0, Bz = 0;
+          for (size_t i = 0; i < d.size(); ++i) {
+            Br -= u(d[i]) * pe.dN[2 * i + 1];
+            Bz += u(d[i]) * (pe.dN[2 * i] + pe.N[i] / pe.r);
+          }
+          const double B = std::sqrt(Br * Br + Bz * Bz);
+          dco += wr * (ro.bh->nu(B) * B * B - 2.0 * ro.bh->energy(B));
+          continue;
+        }
+        double br = 0, bz = 0;
+        bg_B_(pe.r, pe.z, br, bz);
+        const double b2 = br * br + bz * bz;
+        if (ro.master) sc += wr * 0.5 * nu0 * b2;  // B_tot = 0, curl u = -B_bg: w(0) - nu0 b2/2 + nu0 b2
+        else if (law) corr += wr * (ro.bh->energy(std::sqrt(b2)) - 0.5 * nu0 * b2);  // the merit drops w(B_bg)
+        else if (lin) corr += wr * 0.5 * (ro.nu - nu0) * b2;  // the merit drops (nu - nu0) |B_bg|^2 / 2
+        if (src_e) wbg += pe.w * R.drive * ro.J * bg_psi_(pe.r, pe.z);  // J A_bg r = J psi_bg
+      }
+    }
+    if (!with_bg) s.coenergy = s.energy + 2.0 * pi * dco;
+    if (!with_bg && nc > 0) {
+      // without a background but with a persistent circuit the energy is no force potential at fixed currents and the
+      // co-energy none at fixed linkages: the Lagrangian at the solution is (the same formula, B_bg = 0)
+      double lag = a.energy - R.Iext.dot(y) - Icur.dot(R.linkage(u));
+      s.has_interaction_potential = true;
+      s.interaction_potential = 2.0 * pi * lag;
+      s.ip_exterior = 2.0 * pi * a.energy_ext;
+    } else if (with_bg) {
+      // a thin layer's excess energy at the background alone (the merit has its quadratic and linear parts)
+      for (const auto& Q : R.lq) corr += Q.w * (Q.cn[0] + Q.cn[1]) * Q.beta * Q.beta;
+      double lag = a.energy - R.Iext.dot(y);
+      if (nc > 0) lag -= Icur.dot(R.linkage(u));
+      s.has_interaction_potential = true;
+      s.interaction_potential = 2.0 * pi * (lag + corr + sc - wbg);
+      s.ip_exterior = 2.0 * pi * a.energy_ext;
+      s.ip_superconductors = 2.0 * pi * sc;
+      s.ip_windings_background = wbg != 0.0 ? -2.0 * pi * wbg : 0.0;  // not -0 without windings
+    }
+  }
   json circ = json::array();
   {
     Vec lk = R.linkage(u);
@@ -950,11 +1059,24 @@ ASolution PoloidalProblem::outputs(const Reduction& R, const Vec& y, const Vec& 
 }
 
 ASolution PoloidalProblem::solve(int verbose, double newton_tol, int max_newton) {
+  PoloidalNewtonOptions o;
+  o.newton_tol = newton_tol;
+  o.max_newton = max_newton;
+  return solve(o, verbose);
+}
+
+ASolution PoloidalProblem::solve(const PoloidalNewtonOptions& opt, int verbose) {
   Timer timer;
   auto red = reduce();
   const Reduction& R = *red;
   const int nc = R.nc;
   const bool nonlinear = std::any_of(roles_.begin(), roles_.end(), [](const ARole& r) { return !r.master && r.bh; });
+  const newton::Fault fault = newton::test_fault();
+  // the initial guess: 0 = y = 0; else a linear solve with the law elements at a fixed reluctivity (assemble_at)
+  const int guess = !nonlinear || opt.initial_guess == "zero" ? 0
+                    : opt.initial_guess == "transparent"      ? 1
+                    : opt.initial_guess == "linear"           ? 2
+                                                              : 3;
 
   // Reduced Lagrangian L(y, I) = E(P y + u0) - Iext . y - I . (lambda(y)/2pi - lambda0/2pi)
   Vec y = Vec::Zero(R.nred);
@@ -967,23 +1089,23 @@ ASolution PoloidalProblem::solve(int verbose, double newton_tol, int max_newton)
   if (R.Vdtn.cols() > 0) chol.set_low_rank(R.Vdtn, R.dtn_coef);
   double symbolic_s = 0, factor_s = 0, solve_res = 0;
   long fill = 0;
+  bool analyzed = false, solved_once = false;
   bool converged = false;
   int it = 0;
   double res0 = -1, res = 0;
-  Assembled a;
-  for (; it < max_newton; ++it) {
-    Vec u = R.full(y);
-    assemble_at(R, u, true, a);
-    Vec g = R.P.transpose() * a.grad - R.Iext;
-    if (nc > 0) g -= R.Cr * Icur;
-    Vec gI = nc > 0 ? Vec(-R.linkage(u)) : Vec();
-    res = std::sqrt(g.squaredNorm() + (nc > 0 ? gI.squaredNorm() : 0.0));
-    if (res0 < 0) res0 = std::max(res, 1e-300);
-    SpMat Kr = R.P.transpose() * a.K * R.P;
-    if (it == 0) {
+
+  // The Newton system at an assembled state: factorize and solve for (dy, dI), and check the solve. A failure of the
+  // very first factorization or solve (nothing solved yet) raises; a later one returns false (the stage ends with
+  // linear_solve_failed). `fail`: the test hook's failure.
+  // factor_only: factorize (its guards and failures as for a step) and return, without solving
+  auto newton_system = [&](const Reduction& S, const Assembled& a, const Vec& g, const Vec& gI, bool fail, Vec& dy,
+                           Vec& dI, bool factor_only = false) -> bool {
+    SpMat Kr = S.P.transpose() * a.K * S.P;
+    if (!analyzed) {
       Timer ts;
       chol.analyzePattern(Kr);
       symbolic_s = ts.seconds();
+      analyzed = true;
     }
     {
       Timer tf;
@@ -993,124 +1115,351 @@ ASolution PoloidalProblem::solve(int verbose, double newton_tol, int max_newton)
     // AXMP_TEST_AXI_FACTORIZATION_FAILURE=1 reports a failed factorization (tests of the SolverFailure path)
     const char* forced = std::getenv("AXMP_TEST_AXI_FACTORIZATION_FAILURE");
     const bool forced_failure = forced && std::string(forced) == "1";
-    if (chol.info() != Eigen::Success || forced_failure) {
+    if (chol.info() != Eigen::Success || forced_failure || fail) {
+      if (solved_once) return false;
       throw SolverFailure("the field system could not be factorized (singular or indefinite)", "",
                   "Typical causes: a floating region with no reference (e.g. iron or vacuum completely enclosed "
                   "without a defined state), or a zero-volume region.");
     }
-    if (it == 0) fill = chol.nonzeros_L();
-    Vec dy, dI;
+    if (!solved_once) fill = chol.nonzeros_L();
+    if (factor_only) return true;
     if (nc > 0) {
       // Newton on [g; gI] = 0 with gI = dL/dI = -linkage:
       //   K dy - C dI = -g ;  -C^T dy = -gI   ->  dy = a0 + B dI,  (C^T B) dI = gI - C^T a0
       Vec a0 = chol.solve(Vec(-g));
       Eigen::MatrixXd B = chol.solve(R.Cr);
-      Eigen::MatrixXd S = R.Cr.transpose() * B;
-      dI = S.ldlt().solve(gI - R.Cr.transpose() * a0);
+      Eigen::MatrixXd Sm = R.Cr.transpose() * B;
+      dI = Sm.ldlt().solve(gI - R.Cr.transpose() * a0);
       dy = a0 + B * dI;
     } else {
       dy = chol.solve(Vec(-g));
     }
-    {
-      // Check the solve instead of trusting it: the Newton system is
-      //   K dy - Cr dI = -g,   -Cr^T dy = -gI,
-      // with K = Kr + the exterior-map update, so this also verifies the Woodbury application of that
-      // update.  Each block residual is measured against the size of the terms that must cancel, not
-      // against one of them: with a persistent circuit the first iterate has g = 0 exactly (all the
-      // drive is in the flux-linkage constraint), and the constraint's own target is often exactly
-      // zero.  Measured 1e-14 to 6e-10 from 2.6e4 to 1.9e5 unknowns (it grows with the condition
-      // number); anything near 1 means the factor is unusable.
-      const Vec Kdy = chol.apply(Kr, dy);
-      Vec r = Kdy + g;
-      double scale = Kdy.norm() + g.norm();
-      if (nc > 0) {
-        const Vec CdI = R.Cr * dI;
-        r -= CdI;
-        scale += CdI.norm();
+    // Check the solve instead of trusting it: the Newton system is
+    //   K dy - Cr dI = -g,   -Cr^T dy = -gI,
+    // with K = Kr + the exterior-map update, so this also verifies the Woodbury application of that
+    // update.  Each block residual is measured against the size of the terms that must cancel, not
+    // against one of them: with a persistent circuit the first iterate has g = 0 exactly (all the
+    // drive is in the flux-linkage constraint), and the constraint's own target is often exactly
+    // zero.  Measured 1e-14 to 6e-10 from 2.6e4 to 1.9e5 unknowns (it grows with the condition
+    // number); anything near 1 means the factor is unusable.
+    const Vec Kdy = chol.apply(Kr, dy);
+    Vec r = Kdy + g;
+    double scale = Kdy.norm() + g.norm();
+    if (nc > 0) {
+      const Vec CdI = R.Cr * dI;
+      r -= CdI;
+      scale += CdI.norm();
+    }
+    double rel = r.norm() / std::max(scale, 1e-300);
+    if (nc > 0) {
+      // the multiplier block, componentwise against |Cr|^T |dy| (the terms that cancel in the dot
+      // product), which is main's linkage_scale_Wb in the same spirit
+      const Vec Cty = R.Cr.transpose() * dy;
+      const Vec aty = R.Cr.cwiseAbs().transpose() * dy.cwiseAbs();
+      for (int c = 0; c < nc; ++c) {
+        const double den = std::max(std::max(std::fabs(gI(c)), aty(c)), 1e-300);
+        rel = std::max(rel, std::fabs(gI(c) - Cty(c)) / den);
       }
-      double rel = r.norm() / std::max(scale, 1e-300);
-      if (nc > 0) {
-        // the multiplier block, componentwise against |Cr|^T |dy| (the terms that cancel in the dot
-        // product), which is main's linkage_scale_Wb in the same spirit
-        const Vec Cty = R.Cr.transpose() * dy;
-        const Vec aty = R.Cr.cwiseAbs().transpose() * dy.cwiseAbs();
-        for (int c = 0; c < nc; ++c) {
-          const double den = std::max(std::max(std::fabs(gI(c)), aty(c)), 1e-300);
-          rel = std::max(rel, std::fabs(gI(c) - Cty(c)) / den);
+    }
+    solve_res = std::max(solve_res, rel);
+    if (!(rel < 1e-5)) {
+      if (solved_once) return false;
+      throw SolverFailure(strcat("the factorized field system did not solve (relative residual ", rel, " with the ",
+                                 chol.solver_name(), " backend and the ", chol.ordering(), " ordering)"),
+                          "", "Try a different solver backend (AXMP_ORDERING=amd|metis|strumpack, or "
+                              "AXMP_STRUMPACK_MIN_DOFS) and please report the design.");
+    }
+    solved_once = true;
+    return true;
+  };
+  // the gradient, the circuit residual and their norm at a state
+  auto gradient = [&](const Reduction& S, const Assembled& a, const Vec& u, const Vec& I, Vec& g, Vec& gI) {
+    g = S.P.transpose() * a.grad - S.Iext;
+    if (nc > 0) g -= S.Cr * I;
+    gI = nc > 0 ? Vec(-S.linkage(u)) : Vec();
+    return std::sqrt(g.squaredNorm() + (nc > 0 ? gI.squaredNorm() : 0.0));
+  };
+
+  // the accepted state of the drive continuation (newton_continuation.hpp), and the record of the stage that produced
+  // the current state
+  Vec y_acc = y, I_acc = Icur;
+  int stage_no = 0;
+  json steps = json::array(), check;
+  double stage_factor = 1.0, stage_res = 0, stage_merit = 0;
+  bool stage_res_known = false;
+  // the design with every drive times f (null for f = 1: R itself)
+  auto scaled_reduction = [&](double f) -> std::unique_ptr<Reduction> {
+    if (f == 1.0) return nullptr;
+    auto T = std::make_unique<Reduction>(R);
+    T->u0 *= f;
+    T->Iext *= f;
+    T->lam0 *= f;
+    if (T->fbg.size() > 0) T->fbg *= f;
+    for (auto& b : T->bgq)
+      for (double& v : b) v *= f;
+    T->drive = f;
+    return T;
+  };
+  auto stage = [&](double f, double from, bool extend) -> newton::StageOutcome {
+    const std::unique_ptr<Reduction> scaled = scaled_reduction(f);
+    const Reduction& S = scaled ? *scaled : R;
+    const int sidx = stage_no++;
+    hist = json::array();
+    check = json();
+    converged = false;
+    it = 0;
+    res0 = -1;
+    res = 0;
+    stage_factor = f;
+    stage_res_known = false;
+    newton::Reason reason = newton::Reason::iteration_cap;
+    Assembled a;
+    bool stopped = false;
+    if (extend) {
+      // the extension of the previous (capped) stage: from its own final iterate, y and Icur as it left them
+    } else if (from == 0.0) {
+      y.setZero();
+      Icur.setZero();
+    } else {
+      y = y_acc;
+      Icur = I_acc;
+    }
+    if (guess != 0 || from != 0.0 || extend) {
+      // the stage's reference: the residual at y = 0 (the size of the stage's drive)
+      Vec g, gI;
+      const Vec u0 = S.full(Vec::Zero(R.nred));
+      assemble_at(S, u0, false, a);
+      res0 = std::max(gradient(S, a, u0, Vec::Zero(nc), g, gI), 1e-300);
+    }
+    if (guess != 0 && from == 0.0 && !extend) {
+      // the initial guess: one linear solve with the law elements at the guess's reluctivity
+      Vec u = S.full(y), g, gI, dy, dI;
+      assemble_at(S, u, true, a, guess);
+      gradient(S, a, u, Icur, g, gI);
+      if (!newton_system(S, a, g, gI, false, dy, dI)) {
+        reason = newton::Reason::linear_solve_failed;
+        stopped = true;
+      } else {
+        y += dy;
+        if (nc > 0) Icur += dI;
+      }
+    }
+    double last_step = 1.0;
+    for (; !stopped && it < opt.max_newton; ++it) {
+      Vec u = S.full(y);
+      assemble_at(S, u, true, a);
+      Vec g, gI;
+      res = gradient(S, a, u, Icur, g, gI);
+      if (fault.nonfinite_at(sidx, it)) res = std::numeric_limits<double>::quiet_NaN();
+      if (res0 < 0) res0 = std::max(res, 1e-300);
+      if (!std::isfinite(res)) {  // a law value that is not finite: the stage stops at the last finite iterate
+        // with nothing solved yet, the system's own checks speak first (a thin magnetic layer's pivot guard, a
+        // singular system: they raise, as before the reason existed), unless the law itself is not finite at this
+        // iterate: the system then holds its values, and its factorization would blame the system for the law
+        if (!solved_once && law_finite_at(S, u)) {
+          Vec dy0, dI0;
+          newton_system(S, a, g, gI, false, dy0, dI0, true);
+        }
+        reason = newton::Reason::law_not_finite;
+        stopped = true;
+        break;
+      }
+      if (opt.rtol > 0 && nonlinear && (it == 0 || last_step >= 0.25) && res <= opt.rtol * res0) {
+        converged = true;
+        reason = newton::Reason::converged;
+        stage_res = res;
+        stage_res_known = true;
+        stopped = true;
+        break;
+      }
+      Vec dy, dI;
+      if (!newton_system(S, a, g, gI, fault.linear_solve_at(sidx, it), dy, dI)) {
+        reason = newton::Reason::linear_solve_failed;
+        stopped = true;
+        break;
+      }
+      const Vec Inew = nc > 0 ? Vec(Icur + dI) : Icur;
+      const double merit_sign = fault.merit_sign() ? -1.0 : 1.0;
+      auto merit = [&](const Vec& yy, const Vec& uu, double E) {
+        double v = E - S.Iext.dot(yy);
+        if (nc > 0) v -= Inew.dot(S.linkage(uu));
+        return merit_sign * v;
+      };
+      const double Pi = merit(y, u, a.energy);
+      if (!std::isfinite(Pi)) {
+        reason = newton::Reason::law_not_finite;
+        stopped = true;
+        break;
+      }
+      double step = 1.0, Pnew = Pi;
+      // line search (Armijo) on the Lagrangian at the updated multipliers; convex in y for monotone B-H laws
+      Vec gm = S.P.transpose() * a.grad - S.Iext;
+      if (nc > 0) gm -= S.Cr * Inew;
+      const double slope = gm.dot(dy);
+      // With circuits and a background the first step (from y = 0) is taken at full length: the linkage constraints
+      // are linear, so after a full Newton step every later iterate meets them, and the line search then works on a
+      // feasible Lagrangian, which is convex for a monotone law.
+      const bool full_step = nc > 0 && R.bg_law && it == 0;
+      bool found = true;
+      if (nonlinear && !full_step) {
+        // Armijo decrease of the Lagrangian. Near convergence the energy change drops below round-off;
+        // there a step is accepted only if it reduces the residual norm (a full step can overshoot on
+        // piecewise B-H laws while the energy looks unchanged).
+        Assembled an;
+        found = false;
+        for (int ls = 0; ls < 30; ++ls) {
+          Vec yn = y + step * dy;
+          Vec un = S.full(yn);
+          assemble_at(S, un, false, an);
+          Pnew = merit(yn, un, an.energy);
+          if (Pnew <= Pi + 1e-4 * step * slope) {
+            found = true;
+            break;
+          }
+          if (std::fabs(Pnew - Pi) <= 1e-12 * std::fabs(Pi)) {
+            Vec gn = S.P.transpose() * an.grad - S.Iext;
+            if (nc > 0) gn -= S.Cr * Inew;
+            double rn = gn.squaredNorm();
+            if (nc > 0) rn += S.linkage(un).squaredNorm();
+            if (std::sqrt(rn) < res) {
+              found = true;
+              break;
+            }
+          }
+          step *= 0.5;
         }
       }
-      solve_res = std::max(solve_res, rel);
-      if (!(rel < 1e-5)) {
-        throw SolverFailure(strcat("the factorized field system did not solve (relative residual ", rel, " with the ",
-                                   chol.solver_name(), " backend and the ", chol.ordering(), " ordering)"),
-                            "", "Try a different solver backend (AXMP_ORDERING=amd|metis|strumpack, or "
-                                "AXMP_STRUMPACK_MIN_DOFS) and please report the design.");
+      if (fault.collapse_at(sidx, it)) found = false;
+      if (!found && opt.keep_no_step) {
+        // no step qualifies: the iterate is kept, and the merit is checked against the residual along the direction
+        // the merit's round-off: 1e-12 of the sum of its terms' magnitudes
+        const double roundoff = 1e-12 * (std::fabs(a.energy) + std::fabs(S.Iext.dot(y)) +
+                                         (nc > 0 ? std::fabs(Inew.dot(S.linkage(u))) : 0.0));
+        Assembled an;
+        const newton::DirectionalCheck dc = newton::directional_check(
+            slope,
+            [&](double h) {
+              Vec yn = y + h * dy;
+              Vec un = S.full(yn);
+              assemble_at(S, un, false, an);
+              return merit(yn, un, an.energy);
+            },
+            roundoff);
+        check = {{"slope", dc.slope}, {"finite_difference_slope", dc.fd_slope},
+                 {"relative_difference", dc.relative_difference}, {"step", dc.step}, {"passed", dc.passed},
+                 {"conclusive", dc.conclusive}, {"roundoff", dc.roundoff}, {"units", "J/rad"}};
+        hist.push_back({{"iter", it}, {"residual", res}, {"step", 0.0}, {"update", 0.0}, {"merit_J_per_rad", Pi}});
+        if (verbose > 1) log(2, strcat("  newton ", it, " res ", res, ": no step decreases the merit (slope ", slope, ")"));
+        ++it;
+        reason = newton::Reason::line_search_collapsed;
+        stopped = true;
+        break;
+      }
+      y += step * dy;
+      if (nc > 0) Icur = Inew;
+      last_step = step;
+      double dnorm = step * dy.norm() / std::max(y.norm(), 1e-300);
+      hist.push_back({{"iter", it}, {"residual", res}, {"step", step}, {"update", dnorm}, {"merit_J_per_rad", Pi}});
+      if (verbose > 1) log(2, strcat("  newton ", it, " res ", res, " step ", step, " du ", dnorm));
+      if (!nonlinear) {
+        converged = true;
+        ++it;
+        break;
+      }
+      if (opt.rtol > 0) continue;  // the residual test is made at the start of the next iteration
+      // converged: small update from an (almost) full Newton step, and a reduced residual.
+      // A tiny update from a collapsed line search is stagnation, not convergence.
+      if (dnorm < opt.newton_tol && step >= 0.25 && (res <= 1e-8 * res0 || dnorm < 1e-13)) {
+        converged = true;
+        ++it;
+        break;
       }
     }
-    const Vec Inew = nc > 0 ? Vec(Icur + dI) : Icur;
-    auto merit = [&](const Vec& yy, const Vec& uu, double E) {
-      double v = E - R.Iext.dot(yy);
-      if (nc > 0) v -= Inew.dot(R.linkage(uu));
-      return v;
-    };
-    const double Pi = merit(y, u, a.energy);
-    double step = 1.0, Pnew = Pi;
-    // line search (Armijo) on the Lagrangian at the updated multipliers; convex in y for monotone B-H laws
-    Vec gm = R.P.transpose() * a.grad - R.Iext;
-    if (nc > 0) gm -= R.Cr * Inew;
-    const double slope = gm.dot(dy);
-    if (nonlinear) {
-      // Armijo decrease of the Lagrangian. Near convergence the energy change drops below round-off;
-      // there a step is accepted only if it reduces the residual norm (a full step can overshoot on
-      // piecewise B-H laws while the energy looks unchanged).
-      Assembled an;
-      for (int ls = 0; ls < 30; ++ls) {
-        Vec yn = y + step * dy;
-        Vec un = R.full(yn);
-        assemble_at(R, un, false, an);
-        Pnew = merit(yn, un, an.energy);
-        if (Pnew <= Pi + 1e-4 * step * slope) break;
-        if (std::fabs(Pnew - Pi) <= 1e-12 * std::fabs(Pi)) {
-          Vec gn = R.P.transpose() * an.grad - R.Iext;
-          if (nc > 0) gn -= R.Cr * Inew;
-          double rn = gn.squaredNorm();
-          if (nc > 0) rn += R.linkage(un).squaredNorm();
-          if (std::sqrt(rn) < res) break;
-        }
-        step *= 0.5;
+    if (converged) {
+      reason = newton::Reason::converged;
+    } else if (!stopped || reason == newton::Reason::line_search_collapsed) {
+      // the cap, or a collapsed line search (the iterate kept): converged on the final state when its residual meets
+      // the stopping test (a collapse at the residual's floor is not a failure)
+      Assembled af;
+      Vec g, gI;
+      const Vec u = S.full(y);
+      assemble_at(S, u, false, af);
+      stage_res = gradient(S, af, u, Icur, g, gI);
+      stage_res_known = true;
+      const bool small = opt.rtol > 0 ? (last_step >= 0.25 && stage_res <= opt.rtol * res0) : stage_res <= 1e-8 * res0;
+      if (nonlinear && small) {
+        converged = true;
+        reason = newton::Reason::converged;
       }
     }
-    y += step * dy;
-    if (nc > 0) Icur = Inew;
-    double dnorm = step * dy.norm() / std::max(y.norm(), 1e-300);
-    hist.push_back({{"iter", it}, {"residual", res}, {"step", step}, {"update", dnorm}, {"energy_per_rad", Pi}});
-    if (verbose > 1) log(2, strcat("  newton ", it, " res ", res, " step ", step, " du ", dnorm));
-    if (!nonlinear) {
-      converged = true;
-      ++it;
-      break;
+    if (opt.record || (!converged && f != 1.0)) {
+      // the stage's final residual and merit (the merit at the state's own multipliers)
+      Assembled af;
+      Vec g, gI;
+      const Vec u = S.full(y);
+      assemble_at(S, u, false, af);
+      stage_res = gradient(S, af, u, Icur, g, gI);
+      stage_res_known = true;
+      stage_merit = af.energy - S.Iext.dot(y) - (nc > 0 ? Icur.dot(S.linkage(u)) : 0.0);
     }
-    // converged: small update from an (almost) full Newton step, and a reduced residual.
-    // A tiny update from a collapsed line search is stagnation, not convergence.
-    if (dnorm < newton_tol && step >= 0.25 && (res <= 1e-8 * res0 || dnorm < 1e-13)) {
-      converged = true;
-      ++it;
-      break;
+    const double stage_rel = stage_res_known ? stage_res / std::max(res0, 1e-300)
+                                             : std::numeric_limits<double>::quiet_NaN();
+    if (opt.record) {
+      steps.push_back({{"factor", f}, {"from_factor", from}, {"converged", converged}, {"reason", newton::name(reason)},
+                       {"newton_iterations", it}, {"relative_residual", stage_rel}, {"merit_J_per_rad", stage_merit}});
+      if (extend) steps.back()["extension"] = true;
     }
-  }
+    if (converged) {
+      y_acc = y;
+      I_acc = Icur;
+    }
+    // the residuals of the stage's iterates (each entry's at its start, then the final one): whether a capped stage is
+    // still progressing
+    newton::StageOutcome o{reason, it, stage_rel};
+    if (stage_res_known) {
+      std::vector<double> rr;
+      for (const auto& e : hist) rr.push_back(e.value("residual", std::nan("")) / std::max(res0, 1e-300));
+      rr.push_back(stage_rel);
+      o.recent_min_residual = newton::recent_minimum(rr);
+    }
+    return o;
+  };
+  newton::ContinuationSchedule sched;
+  sched.automatic = opt.automatic;
+  sched.factors = opt.factors;
+  const newton::ContinuationResult cr = newton::continuation(sched, stage);
+  converged = cr.reason == newton::Reason::converged;
   if (!converged) {
-    log(1, strcat("warning: Newton did not converge in ", max_newton, " iterations (residual ", res, ")"));
+    log(1, strcat("warning: Newton did not converge in ", opt.max_newton, " iterations (residual ", res, ")"));
   }
 
   // ------------------------------------------------------------ outputs
-  ASolution s = outputs(R, y, Icur);
-  {
+  // The written state: the final one when the solve converged; otherwise the last accepted stage's (a solution of the
+  // design at its factor) when one converged, else the last stage's own iterate at that stage's factor. The outputs
+  // are the design's at that factor (diagnostics newton.state_factor); the residual reported is the last stage's.
+  double state_factor = 1.0;
+  bool state_is_last = true;
+  if (!converged) {
+    if (cr.reached_factor > 0) {
+      y = y_acc;
+      Icur = I_acc;
+      state_factor = cr.reached_factor;
+      state_is_last = false;
+    } else {
+      state_factor = stage_factor;
+    }
+  }
+  const std::unique_ptr<Reduction> state_scaled = scaled_reduction(state_factor);
+  const Reduction& SR = state_scaled ? *state_scaled : R;
+  ASolution s = outputs(SR, y, Icur);
+  if (state_is_last && stage_factor == 1.0) {
     // residual of the returned solution (not of the last Newton iterate)
     double rf = 0;
     for (double v : s.residual_y) rf += v * v;
     for (double v : s.residual_circuit) rf += v * v;
     res = std::sqrt(rf);
-    if (nonlinear && !converged && res <= 1e-8 * res0) converged = true;  // converged on the final update
+  } else if (stage_res_known) {
+    res = stage_res;  // the last stage's own problem (its drives scaled)
   }
   s.diagnostics["nonlinear"] = nonlinear;
   s.diagnostics["newton_iterations"] = it;
@@ -1131,7 +1480,81 @@ ASolution PoloidalProblem::solve(int verbose, double newton_tol, int max_newton)
   s.diagnostics["symbolic_seconds"] = symbolic_s;
   s.diagnostics["factorization_seconds"] = factor_s;
   s.diagnostics["seconds"] = timer.seconds();
+  if (opt.record) {
+    json nl = {{"initial_guess", opt.initial_guess}, {"line_search", "armijo"},
+               {"total_newton_iterations", cr.iterations}, {"state_factor", state_factor}};
+    if (!converged) nl["reason"] = newton::name(cr.reason);
+    if (opt.continuation_given || cr.continued || cr.steps.size() > 1) {  // or an extension
+      int sum = 0;
+      for (const auto& st : cr.steps) sum += st.iterations;
+      nl["continuation"] = {{"mode", opt.automatic ? "auto" : "factors"},
+                            {"started_after", cr.continued ? json("iteration_cap") : json(nullptr)},
+                            {"reached_factor", cr.reached_factor},
+                            {"newton_iterations", sum},
+                            {"steps", steps}};
+    }
+    if (!check.is_null() && cr.reason == newton::Reason::line_search_collapsed) nl["directional_derivative_check"] = check;
+    nl["regions"] = law_statistics(SR, SR.full(y), opt.region_of);
+    s.diagnostics["newton"] = nl;
+  }
   return s;
+}
+
+// Saturation statistics of the elements with a law at the state u (the background included), per region.
+json PoloidalProblem::law_statistics(const Reduction& R, const Vec& u,
+                                     const std::function<std::string(int)>& region_of) const {
+  std::map<std::string, newton::LawRegionStats> stats;
+  const RefTable& tab = sp_.table(sp_.quad_rule());
+  PointEval pe;
+  for (int e = 0; e < R.ne; ++e) {
+    const ARole& ro = roles_[e];
+    if (ro.master || !ro.bh) continue;
+    const auto& d = edofs(e);
+    const int n = static_cast<int>(d.size());
+    newton::LawRegionStats& st = stats[region_of ? region_of(e) : std::string("iron")];
+    for (int q = 0; q < tab.nq; ++q) {
+      sp_.eval(e, tab, q, pe);
+      double Br = 0, Bz = 0;
+      for (int i = 0; i < n; ++i) {
+        Br += u(d[i]) * (-pe.dN[2 * i + 1]);
+        Bz += u(d[i]) * (pe.dN[2 * i] + pe.N[i] / pe.r);
+      }
+      if (R.bg_law && !R.bgq[e].empty()) {
+        Br += R.bgq[e][2 * q];
+        Bz += R.bgq[e][2 * q + 1];
+      }
+      st.add(*ro.bh, std::sqrt(Br * Br + Bz * Bz), 2.0 * pi * pe.w * pe.r);
+    }
+  }
+  json out = json::object();
+  for (const auto& [name, st] : stats) out[name] = st.to_json();
+  return out;
+}
+
+bool PoloidalProblem::law_finite_at(const Reduction& R, const Vec& u) const {
+  const RefTable& tab = sp_.table(sp_.quad_rule());
+  PointEval pe;
+  for (int e = 0; e < R.ne; ++e) {
+    const ARole& ro = roles_[e];
+    if (ro.master || !ro.bh) continue;
+    const auto& d = edofs(e);
+    const int n = static_cast<int>(d.size());
+    for (int q = 0; q < tab.nq; ++q) {
+      sp_.eval(e, tab, q, pe);
+      double Br = 0, Bz = 0;
+      for (int i = 0; i < n; ++i) {
+        Br += u(d[i]) * (-pe.dN[2 * i + 1]);
+        Bz += u(d[i]) * (pe.dN[2 * i] + pe.N[i] / pe.r);
+      }
+      if (R.bg_law && !R.bgq[e].empty()) {
+        Br += R.bgq[e][2 * q];
+        Bz += R.bgq[e][2 * q + 1];
+      }
+      const double b = std::sqrt(Br * Br + Bz * Bz);
+      if (!std::isfinite(ro.bh->H(b)) || !std::isfinite(ro.bh->dHdB(b)) || !std::isfinite(ro.bh->energy(b))) return false;
+    }
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- sensitivity support

@@ -1,0 +1,7 @@
+{
+  "law": "smooth_knee",
+  "mu_r": 1000.0,
+  "B_sat_T": 1.6,
+  "knee_width_T": 0.1,
+  "source": "a C1 piecewise-linear saturation model: initial relative permeability 1000, knee at 1.6 T of width 0.2 T, then slope 1/mu0; illustrative parameters"
+}

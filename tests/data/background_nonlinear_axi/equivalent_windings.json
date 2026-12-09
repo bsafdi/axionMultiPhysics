@@ -1,0 +1,267 @@
+{
+ "case": "equivalent_windings",
+ "purpose": "The same saturating iron ring driven (A) by a solenoid winding and (B) by that winding's vacuum field given as a grid background (loop fields summed over the winding's cross-section, tests/_axi_background_cases.py), with each of two pickups: B_tot, L_p, Psi, Gamma, the iron's force and the sweeps agree to the grid's interpolation error plus the discretization error of the winding's own field in (A). A pickup, loss or RF permeability evaluated at the reaction field instead of the total field fails it (in (B) the two differ by the background).",
+ "design": {
+  "schema": "axionmultiphysics.design/1",
+  "name": "equivalent_windings_ring",
+  "materials": {
+   "soft": {
+    "kind": "iron",
+    "bh": "knee",
+    "mu_r": 1000.0,
+    "B_sat": 1.5
+   }
+  },
+  "regions": [
+   {
+    "name": "core",
+    "shape": {
+     "rect": {
+      "r": [
+       0.06,
+       0.1
+      ],
+      "z": [
+       -0.08,
+       0.08
+      ]
+     }
+    },
+    "material": "soft",
+    "mesh_size": 0.005,
+    "surface_size": 0.005
+   },
+   {
+    "name": "coil",
+    "shape": {
+     "rect": {
+      "r": [
+       0.3,
+       0.32
+      ],
+      "z": [
+       -0.4,
+       0.4
+      ]
+     }
+    },
+    "material": "vacuum",
+    "mesh_size": 0.01,
+    "surface_size": 0.01
+   }
+  ],
+  "mesh": {
+   "order": 2,
+   "size": 0.02,
+   "surface_size": 0.005,
+   "domain_radius": 0.7
+  }
+ },
+ "mesh_note": "both designs hold the region 'coil' (a winding in A, vacuum in B) with its own surface_size, so their meshes are the same (the mesher refines winding boundaries otherwise); the global size 0.02 m resolves the winding's field in the vacuum around the ring (with 0.05 m and different meshes the fields near a superconducting ring differed by 0.5 %, measured)",
+ "pickups": {
+  "coax": {
+   "description": "a closed copper coax around the ring (the ring touches its inner conductor), read out through a port at its bottom (poloidal port, TM family): Psi = int A_lab . B_pick, L_p from the toroidal pickup problem with the iron's permeability, the TM sweep",
+   "regions": [
+    {
+     "name": "coax",
+     "shape": {
+      "union": [
+       {
+        "rect": {
+         "r": [
+          0.05,
+          0.06
+         ],
+         "z": [
+          -0.15,
+          0.16
+         ]
+        }
+       },
+       {
+        "rect": {
+         "r": [
+          0.2,
+          0.21
+         ],
+         "z": [
+          -0.15,
+          0.16
+         ]
+        }
+       },
+       {
+        "rect": {
+         "r": [
+          0.06,
+          0.2
+         ],
+         "z": [
+          0.15,
+          0.16
+         ]
+        }
+       }
+      ]
+     },
+     "material": "copper",
+     "mesh_size": 0.005
+    },
+    {
+     "name": "port",
+     "shape": {
+      "rect": {
+       "r": [
+        0.06,
+        0.2
+       ],
+       "z": [
+        -0.15,
+        -0.14
+       ]
+      }
+     },
+     "material": "vacuum"
+    }
+   ],
+   "pickup": {
+    "type": "poloidal",
+    "port": "port",
+    "inside_point": [
+     0.13,
+     0.0
+    ]
+   },
+   "fullwave": {
+    "frequencies": [
+     1000000.0,
+     100000000.0
+    ],
+    "families": [
+     "TM"
+    ],
+    "modes": 0
+   }
+  },
+  "ring": {
+   "description": "a slit superconducting ring and a copper ring on the ring's outer face (azimuthal pickup, TE family): L_p from the poloidal pickup problem with the iron's permeability, the surface loss factors Gamma with iron on their field side, the TE sweep (Psi is zero: no toroidal static field)",
+   "regions": [
+    {
+     "name": "pickup_ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.105
+       ],
+       "z": [
+        -0.03,
+        0.03
+       ]
+      }
+     },
+     "material": "nb",
+     "mesh_size": 0.0025
+    },
+    {
+     "name": "cu_ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.105
+       ],
+       "z": [
+        0.04,
+        0.07
+       ]
+      }
+     },
+     "material": "copper",
+     "mesh_size": 0.0025
+    }
+   ],
+   "superconductors": [
+    {
+     "body": "pickup_ring",
+     "azimuthal_slit": true
+    }
+   ],
+   "pickup": {
+    "type": "azimuthal",
+    "conductor": "pickup_ring"
+   },
+   "fullwave": {
+    "frequencies": [
+     1000000.0,
+     100000000.0
+    ],
+    "families": [
+     "TE"
+    ],
+    "modes": 0
+   }
+  }
+ },
+ "winding": {
+  "region": "coil",
+  "material": "winding",
+  "winding": {
+   "name": "magnet",
+   "region": "coil",
+   "type": "azimuthal",
+   "ampere_turns": 400000.0
+  }
+ },
+ "drive_note": "4e5 ampere-turns put 91 % of the ring above B_sat = 1.5 T, with |B| from 0.93 to 2.02 T (measured with the winding, design A): the knee runs through the ring",
+ "grid": {
+  "spacing_m": [
+   0.02,
+   0.01
+  ],
+  "half_width_m": 0.96,
+  "description": "r = 0 .. half_width, z = -half_width .. half_width at each spacing; the finer spacing is the test, the coarser one shows that the difference falls with the spacing"
+ },
+ "variants": {
+  "drive": [
+   "winding",
+   "background"
+  ],
+  "pickup": [
+   "coax",
+   "ring"
+  ]
+ },
+ "sample_points": {
+  "description": "inside the ring (several points, saturated and not) and in the vacuum around it",
+  "rho_m": [
+   0.065,
+   0.07,
+   0.08,
+   0.09,
+   0.095,
+   0.08,
+   0.08,
+   0.15,
+   0.15,
+   0.03,
+   0.12
+  ],
+  "z_m": [
+   0.0,
+   0.05,
+   -0.07,
+   0.07,
+   0.0,
+   0.0,
+   0.075,
+   0.0,
+   0.1,
+   0.0,
+   -0.1
+  ]
+ },
+ "reference": {
+  "source": "design (A), the winding solved in the same engine (no background)"
+ }
+}

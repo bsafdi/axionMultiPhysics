@@ -8,10 +8,11 @@ Four cases with known answers:
   point-dipole gradient force -(pi a^3/mu0) d(B^2)/dz of the thin-loop on-axis field, and the
   reaction on the loop must be equal and opposite (Newton's third law);
 * the CORE template: up/down symmetric, so the exact Fz on every body is zero and the closure
-  residual is the error of the Maxwell-pressure integral on the cavity;
+  residual measures the force post-processing (the volume form of the Maxwell stress on the cavity);
 * the toroid template: also symmetric, with a poloidal winding (no self-force estimate).
 
-Each case also checks that the distributed loads integrate to the net force.
+Each case also checks that each distributed load integrates to its own net value (`distributions.<body>.Fz_N`;
+for a superconductor that is the surface integral of the pressure, not the reported volume-form force).
 
 The solver's working directories are large and are not part of the record: they go to a temporary
 directory, or to WORKDIR if one is given.

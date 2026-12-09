@@ -58,7 +58,7 @@ See [optimization.md](optimization.md).
   "name": "my_core",
   "description": "free text",
   "parameters": {"Rc": 1.0, "b": "2.5*Rc"},
-  "materials": {"steel": {"kind": "iron", "bh": "table", "B": [...], "H": [...]}},
+  "materials": {"steel": {"kind": "soft_magnetic", "bh": "table", "B": [...], "H": [...]}},
   "conductors": {"coil": {"law": "nbti_bottura", "T_op": 4.2, "fill_factor": 0.3}},
   "regions": [ ... ],
   "curves": [ ... ],
@@ -165,7 +165,7 @@ docs/validation/thin_magnetic_layer.md.
     superconducting region crossed by a layer stays one body and cuts the layer, as a crossing sheet does.
   - Layers may meet and cross each other.
   - **Refused:**
-    - a layer that ends on a magnetic region (|μ_r − 1| > 1 %, or iron) that none of its end faces runs along
+    - a layer that ends on a magnetic region (|μ_r − 1| > 1 %, or `soft_magnetic`) that none of its end faces runs along
       (the rule is per region): its flux cannot pass into the region. Mesh the junction as a region, make both
       parts layers, or run the layer along the region;
     - a sheet drawn on a layer's own path: offset it by about an element;
@@ -181,7 +181,7 @@ docs/validation/thin_magnetic_layer.md.
   - the number of split DOFs;
   - `min_h_perp_over_d`, over the field sides.
 - **Refused** (with an error naming the curve):
-  - `iron` (nonlinear) layers, and layers next to nonlinear iron;
+  - `soft_magnetic` (nonlinear) layers, and layers next to a nonlinear soft-magnetic region;
   - the junctions listed above;
   - toroidal-field problems (poloidal windings, port pickups);
   - the `fullwave`, `cavity`, `hts`, `electrostatics` and `mechanics` analyses, and `mesh.adapt`;
@@ -212,12 +212,350 @@ Built in:
   `T_K`, otherwise identical). Use it for like-for-like comparisons with a
   classical impedance boundary condition (e.g. COMSOL's); its cavity losses warn in
   the anomalous regime.
-- `iron` and `iron_knee` (warm soft iron; knee law μr = 1000, B_sat = 2 T).
+- `iron` and `iron_knee` (warm soft iron, of kind `soft_magnetic`; knee law μr = 1000, B_sat = 2 T).
 
-Custom materials: `{"kind": "vacuum" | "linear" | "iron" | "superconductor" | "conductor", "mu_r", "eps_r", "bh": "knee" | "table", "B_sat", "B": [...], "H": [...], "density", "warm", "cost_per_kg", "mechanical": {...}, "thermal": {...}}`
+Custom materials: `{"kind": "vacuum" | "linear" | "soft_magnetic" | "superconductor" | "conductor", "mu_r", "eps_r", "bh": "knee" | "table" | {object, below}, "B_sat", "B": [...], "H": [...], "density", "warm", "cost_per_kg", "mechanical": {...}, "thermal": {...}}`
 (`mechanical` and `thermal` are used by the mechanics and thermal analyses, see below).
+
+`soft_magnetic` is a material with a nonlinear B-H law (soft iron, steel, mu-metal, permalloy, ferrite, ...). Its
+older name `iron` is still accepted and is the same kind: a design gives the same results under either name, and the
+outputs that repeat a material's kind (`resolve`, the scene's region roles) repeat the name the design used (the
+built-in `iron` and `iron_knee` show `iron`). Result keys keep their names (`forces["iron:<region>"]`,
+`geometry.iron_mass_kg`, `benchmarks.<name>.cost.iron_MCHF`), and so does the design key `cost.iron_cost_per_kg`.
+
+### Tabulated B-H law: the object form of `bh`
+
+A material of kind `soft_magnetic` may give its law as an object, a table of measured or tabulated rows:
+
+```json
+"materials": {
+  "steel": {"kind": "soft_magnetic",
+    "bh": {"law": "table",
+           "H_A_m": [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 10000, 100000],
+           "B_T":   [0, 0.0125, 0.0248, 0.0609, 0.1182, 0.2233, 0.4781, 0.7718, 1.1139, 1.5177, 1.7266, 1.9812, 2.1225],
+           "resolution": {"B_T": 0.001},
+           "curve": "normal",
+           "out_of_range": "saturation",
+           "source": "Froehlich-Kennelly law, Js = 2.0 T, initial relative permeability 1e4 (Froehlich 1881; Kennelly 1891)"}}
+}
+```
+
+(The rows are the stated law at those H, rounded to 0.1 mT; every example states where its numbers come from, and no
+built-in material is added.) The keys:
+
+| key | default | meaning |
+|---|---|---|
+| `law` | required | `"table"` here; the other kinds are in the next section (all are listed by the error `law.unknown_kind`) |
+| `H_A_m` | required | the field H of each row, A/m (numbers or expression strings), first quadrant, strictly increasing |
+| `"B_T"`, `"M_A_m"` or `"J_T"` | exactly one | the second column: flux density B (T), magnetization M (A/m) or polarization J = mu0 M (T) |
+| `resolution` | 1e-3 x the column's largest value | `{column: number >= 0}`: the absolute resolution of a column (keys `"H_A_m"` and the second column); a JSON number does not record how many digits were given, and 1e-3 suits four-digit data: a sheet printed to 0.01 T needs `"resolution": {"B_T": 0.01}` |
+| `repair` | none | `"monotone_fit"`: replace M by its monotone (isotonic) fit even where it falls by more than the resolution |
+| `curve` | `"unknown"` | `"anhysteretic"`, `"initial"`, `"normal"` or `"unknown"`: what the data are; stored and reported, and read by the small-signal problems (`law.small_signal_unmodelled`, below) |
+| `interpolation` | `"monotone_cubic"` | the only value (`"linear"` is refused: a piecewise-linear table has a differential permeability that jumps at every row, which breaks Newton's quadratic convergence) |
+| `out_of_range` | `"saturation"` | the continuation beyond the data: `"saturation"`, `"approach_to_saturation"` or `"error"` (`"clamp"` is refused: constant H makes dH/dB zero and the Newton matrix singular) |
+| `Ms_A_m` | fitted | the saturation magnetization of `"approach_to_saturation"`; only with that value |
+| `T_K` | none | the temperature at which the data were taken: stored and reported, it does not change the law |
+| `at_T_K` | none | the operating temperature, which must equal `T_K` (a one-member family; it changes nothing); see temperature below |
+| `source` | `""` | where the data come from; stored and reported |
+| `small_signal` | `{"model": "differential"}` | the permeability that a small signal about the static state sees in the pickup problems (below) |
+
+`mu_r` beside an object `bh` is checked and then replaced; `B`, `H` and `B_sat` belong to the string forms and are
+refused (`law.not_applicable`). The legacy forms (`"bh": "knee"`, `"bh": "table"` with `B` and `H`) are unchanged.
+
+**The law.** The table is converted to the magnetization M = B/mu0 - H (or M, or J/mu0), a row (0, 0) is added when
+the table does not start at H = 0, and M is interpolated by the monotone piecewise cubic of Fritsch and Butland against
+s = asinh(H/H*), where H* is the field at which M reaches half its largest value (asinh is linear below H* and
+logarithmic above it, so the law is regular at H = 0 and smooth in log H, as data sheets sample). A monotone M means a
+differential permeability of at least mu0 by construction. The interpolant is resampled once into a C1 piecewise cubic
+of H against B (to a relative deviation of 1e-8 of the interpolant, `resolve`'s `bh.resampling`); the solver
+evaluates that cubic, its exact derivative and its exact integral, so the residual, the tangent and the energy are
+consistent. The interpolation does not smooth: noise in the data is in the law. Accuracy: for tables that sample the
+linear range (log-spaced rows starting below about a thirtieth of the knee field) the initial permeability is within
+a few percent of the generating curve's; a coarse table whose first row is past the knee is not determined there
+(`law.initial_slope_undetermined`).
+
+**Checks, with codes** (errors carry the user's JSON pointer and the row numbers, 0-based, of the user's arrays):
+
+- `law.not_monotone`: H not strictly increasing, or B falling by more than its resolution (a B that stays equal
+  within the resolution goes to the next check; with `"repair"` the B check is skipped and the magnetization decides).
+- `law.below_vacuum`: M falls below its running maximum by more than the resolution, i.e. the curve would be less
+  permeable than vacuum (usually a unit error: a polarization given as B, H in the wrong unit). The details give the
+  rows, the largest drop, the resolution and `resolution_needed`, the resolution that would accept the table. A fall
+  within the resolution is accepted and M is replaced by its monotone fit (reported in `bh.checks.below_vacuum` with
+  `rows_changed` and `flat_segments`; a warning `law.below_vacuum` when it changes more than max(3, 10 %) of the rows).
+  With `"repair": "monotone_fit"` a larger fall is fitted too and reported as a warning.
+- `law.table_invalid`: structure (lengths, fewer than two rows with H > 0, negative H, a remanent origin, no
+  magnetization, a resolution key that is not a column or a negative resolution, `Ms_A_m` <= 0, an inadmissible tail,
+  a table that could not be resampled).
+- Warnings (listed by `validate` and `resolve` and in the results, never for the string forms):
+  `law.units_suspect` (initial relative permeability above 2e6, or saturation polarization above 4 T: a plausibility
+  limit, usually B in gauss or mT, or H in kA/m; 1 Oe = 79.5775 A/m, 1 G = 1e-4 T), `law.ends_before_saturation` (the
+  table ends where its differential relative permeability is still above 10 or d ln M / d ln H above 0.05) and
+  `law.initial_slope_undetermined` (the initial slope is exactly 1, or the first row already carries a tenth of the
+  magnetization). These are heuristics. A material-level `mu_r` that differs from the table's initial relative
+  permeability by more than 10 % is refused (`law.initial_slope_mismatch`).
+
+**`mu_r`.** The material's `mu_r` is the law's initial relative permeability (the slope at the origin), so every
+consumer that reads `mu_r` of iron (the linear start, background fields, the critical-state analysis, `resolve`) sees
+it. The full wave does not: it takes the law's reversible data (below).
+
+**Beyond the data.** The law is always evaluated with its continuation during the iteration; `out_of_range` decides
+what the converged state does. `"saturation"` holds M constant after a C1 blend over the last data interval (the
+slope of H against B rises linearly to 1/mu0); `"approach_to_saturation"` continues with M = Ms (1 - a/H - b/H^2),
+matched in value and slope at the last row (Ms given or fitted from the last rows; refused when it is not monotone);
+`"error"` is `"saturation"` plus the mark below. At the converged state a warning `law.extrapolated` lists the
+regions whose quadrature points exceed the table (`details.points`, `B_max_T`, `B_data_max_T`) for object laws only.
+With `"out_of_range": "error"` the results are also marked: top-level `status` `"law_out_of_range"`,
+`static.nonlinear.reason` (`static.toroidal.solver.reason` for the static toroidal field) the same,
+`Results.converged` false, and `axmp solve` exits with status 3 (the same marks as a solve that did not converge, but
+the record's `converged` stays true). Nothing is decided during the iterations: a start far beyond the table is
+harmless.
+
+**Small-signal model (`small_signal`).** The pickup problems (`pickup`: L_p, Ψ and `pickup.losses`, in both engines)
+are linear problems about the converged static state. For an object law the permeability they use is chosen by
+`"small_signal": {"model": ...}` inside the `bh` object, on the material's own law of any kind (not on a member of a
+temperature family or the base of an effective curve):
+
+- `"differential"` (the default): the law's tangent dH/dB at the static field B0 (B_tot with a background), the tensor
+  ν_s (I − e eᵀ) + ν_d e eᵀ with e = B0/|B0|, ν_s = H/B and ν_d = dH/dB: the differential reluctivity along the static
+  field and the secant one across it. It is the static Newton tangent, so where the pickup problem and the static
+  problem have the same bodies and constraints (a normal conductor is a body of the pickup problem only), L_p is the
+  derivative of the pickup's static flux with respect to its own current. In 3D it is the 3x3 tensor per quadrature
+  point; in the axisymmetric engine the 2x2 tensor for the azimuthal pickup over a poloidal static field, dB/dH for
+  the port pickup over a toroidal static field, and the secant, which is the tangent's transverse component, for a port
+  pickup over a poloidal static field or an azimuthal pickup over a toroidal one; iron without a static field has its
+  initial permeability. The elements of the 3D infinity shell keep the secant.
+- `"secant"`: ν(|B0|) I in every direction (what the legacy forms use).
+- `"reversible"`: measured data, `"mu_r_parallel"` and `"mu_r_transverse"`, the complex relative permeability along and
+  across the static field, each `{"f_Hz": [...], "B_T": [...], "re": [[...]], "im": [[...]]}` with one row per frequency
+  (increasing, > 0) and one column per static |B| (increasing, >= 0). The tensor is ν_t (I − e eᵀ) + ν_p e eᵀ with
+  ν = 1/(μ0 μ_r). The quasi-static pickup problems read the real part of the lowest-frequency row, linear in |B0|
+  between columns and constant beyond them; the imaginary part (the loss) does not enter them, nor `pickup.losses`.
+  `pickup.small_signal.<material>` reports the frequency read (`f_Hz_read`), that row's largest |im/re|
+  (`max_im_over_re`) and the last column (`B_last_column_T`), and the warning `law.reversible_data_limits` says when
+  that row is lossy (|im/re| above 0.1) or when the static |B| of the material exceeds the last column. The data are
+  checked at parse time: im >= 0 (passive in the engines' e^{-iωt} convention; data written for e^{+jωt} as μ' − jμ''
+  are entered as re = μ', im = μ''), re > 0 in the lowest-frequency row, both tables required, and refused with another
+  model (`law.not_applicable`). At zero bias an isotropic material has no direction, so the two tables must agree there
+  (their first columns, which also hold below them, at every frequency, to a relative 1e-6; `law.table_invalid`); the
+  tensor is then continuous in B0. Rayleigh's law of the initial curve illustrates why the data matter: its reversible
+  permeability at any point of the curve is the initial permeability μ_i, while the curve's differential permeability
+  is μ_i + 2ηH (Bozorth, *Ferromagnetism*, 1951, ch. 18).
+
+L_p from the energy is the pickup operator's own quadratic form (½ curl A · K curl A), so it equals L_p from the
+fluxoid, and Γ in `pickup.losses` takes the tangential part of H = K B_pick on an iron field side, the operator of the
+solve (with the anisotropic tensor H has a normal component where the static field is oblique to the wall; the wall
+loss is set by the tangential H). The results report each object-law material in `pickup.small_signal`
+(`{"<material>": {"model", "source", "max_bias_T"}}`, `source` `"default"` or `"given"`, `max_bias_T` the largest
+static |B| in it). The tangent is the response of the static law: it holds well below the material's relaxation and
+gyromagnetic frequencies.
+
+The warning `law.small_signal_unmodelled` marks a pickup solve through an object law without reversible data whose data
+do not say what a small signal sees: a curve `"anhysteretic"` or `"unknown"` (the default), at any bias (the slope of an
+anhysteretic curve exceeds the reversible permeability, most at zero field); and a `"normal"` or `"initial"` curve under
+a significant static bias, by either of two tests: the bias exceeds 1 % of the law's saturation polarization (the law
+report's `J_saturation_T`, which every analytic, expression and composite kind gives; for a table its continuation's;
+else 1 % of the law's largest B of data, and for a law with neither any bias counts), or the curve's slope at the
+largest bias, μ_d = 1/(μ0 dH/dB), differs from its initial permeability μ_i (the slope at B = 0) by more than 5 %,
+whatever the bias. The second test catches the Rayleigh region of a material with a small μ_i: with μ_i 200 and η 25 m/A
+the slope μ_i + 2ηH is five times μ_i at 0.012 T, below 1 % of saturation. The finding's details give `mu_r_initial`,
+`mu_r_differential_at_max_bias`, `slope_change`, `bias_threshold_T` and the tests that fired (`criteria`:
+`"bias_above_threshold"`, `"slope_change"`). A temperature family takes its members' common curve kind (and warns, with
+reason `mixed`, when they differ); an effective (amplitude) curve always warns: its slope is not a small-signal
+permeability. The slope of a normal or initial curve is the small-signal permeability at zero bias only: under bias a
+small signal follows a minor loop, whose reversible permeability is below the curve's slope, by up to an order of
+magnitude near the knee of soft iron, so the `differential` result along the bias is an upper bound, which the warning's
+details say (`upper_bound`, `max_bias_T`). Give reversible data for a quantitative L_p. Legacy string laws keep the
+secant in every consumer, with none of these outputs.
+
+**Full wave (`fullwave`).** The tangent and the secant of the static law are its response well below the material's
+relaxation and gyromagnetic frequencies (between MHz and low GHz for soft ferrites and alloys), which full-wave sweeps
+reach. A full-wave sweep through a region of an object law therefore needs `"model": "reversible"` data whose frequency
+rows (of both tables) cover every swept frequency: the `frequencies` list, the points of `f_min`/`f_max`, the ends of a
+3D `adaptive` band. Otherwise `validate`, `resolve`, `mesh` and `Design(...)` refuse the design with
+`law.reversible_data_required` (`where` under `/materials/<m>`, `details.material`, and `uncovered_f_Hz` with the rows'
+range when the data do not cover the sweep); the default `differential` and `secant` are refused alike. A design
+without a sweep needs no reversible data. Eigenmodes (`fullwave.modes`) through an object-law region are refused
+(`route.not_implemented` at `/fullwave/modes`): with data that depend on the frequency the eigenproblem is nonlinear in
+it; sweep the frequency and read the resonance from Z.
+
+The sweep takes, at each point, the relative permeability tensor μ_t(f, |B0|) (I − e eᵀ) + μ_p(f, |B0|) e eᵀ of the
+static total field B0 = |B0| e and the sweep frequency f, complex (Im μ > 0 is a magnetic loss); the operators take
+ν = μ⁻¹, of the same form:
+
+- axisymmetric engine: a TM readout (toroidal RF H) over a toroidal static field sees μ_p, over a poloidal one μ_t; a
+  TE readout (poloidal RF H) over a toroidal static field sees μ_t, over a poloidal one the 2x2 tensor of the r-z
+  plane. Iron that carries both static fields follows the poloidal one, as the static solve does; the report then says
+  `toroidal_bias_ignored: true` and the sweep repeats the static solve's warning (an approximation: the bias's
+  magnitude and direction are both incomplete there).
+- 3D: the 3x3 tensor at each quadrature point, from B0 = curl A_lab plus a background.
+- without a static field (`fw2d`, the imported-mesh engine; 3D `rf_only`): the data at B = 0, which the two tables
+  share (isotropic).
+
+**Interpolation of the data.** In the frequency, the monotone piecewise-cubic Hermite interpolant (PCHIP: Fritsch and
+Carlson 1980, with the slopes of Fritsch and Butland 1984 and shape-preserving ends, as scipy's `PchipInterpolator`) in
+ln f, of the real and of the imaginary part separately; in |B0|, linear between columns; held constant beyond the last
+column (a sweep outside the rows is refused). On each interval it stays between its two data: passive data keep
+Im μ ≥ 0 (zero between two lossless rows), and nothing overshoots. Its derivative in f is continuous within the rows.
+Lossless data whose real part changes sign between neighbouring rows or columns (or a lossless zero) would pass through
+μ = 0, where the operator is singular: refused with `law.table_invalid` at `.../re`, the entries in `details.rows`.
+The accuracy is that of the rows. For a Debye relaxation (measured over four decades with scipy):
+
+| rows per decade | μ between rows (largest relative error) | dμ/d ln f where it matters (relative) | linear in f, for comparison |
+|---|---|---|---|
+| 3 | 2.0e-2 | 0.20 | 1.1e-1 |
+| 5 | 5.7e-3 | 0.12 | 3.9e-2 |
+| 10 | 1.3e-3 | 0.06 | 9.6e-3 |
+| 20 | 3.1e-4 | 0.03 | 2.4e-3 |
+
+Z follows μ − 1 at about the same relative error; `dZ_domega_H`, `L_eff_H` and the tuned Q carry the slope's error. For
+1 % in Z give about 5 rows per decade over the swept range of a relaxing material; for the derivatives, about twice as
+many for the same accuracy.
+
+A resonance line needs rows that resolve its width f0/Q, which is narrow in ln f: about 1/Q. For the line
+μ = 4 + 26/(1 − (f/f0)² − i f/(Q f0)), measured over four decades around f0 with scipy (the largest relative error of μ
+between rows):
+
+| rows per decade | Q = 2.5 | Q = 10 |
+|---|---|---|
+| 10 | 1.9e-1 | 1.3 |
+| 20 | 4.6e-2 | 5.4e-1 |
+| 40 | 1.4e-2 | 1.6e-1 |
+| 80 | 3.3e-3 | 3.3e-2 |
+| 160 | 1.0e-3 | 7.3e-3 |
+
+The error follows the rows per line width, N/(Q ln 10) for N rows per decade: about 3.5 rows across the width give
+3 % to 5 %. For about 1.5 % or better give 16 Q rows per decade (40 for Q = 2.5, 160 for Q = 10: 1.4 % and 0.7 %) from
+f0/10 to 10 f0. The rows need not be evenly spaced: 5 per decade outside that span kept those errors (dense rows over
+f0/3 to 3 f0 only gave 1.6 % and 2.1 %).
+
+**The tensor is the reciprocal part only.** The response of a magnetized material has, by symmetry, a third,
+antisymmetric term i κ(f, |B0|) [e]ₓ (Polder), which makes multiport Z non-reciprocal and rotates the polarization
+(Faraday); κ/(μ_t − 1) is about f/f0 with f0 = (28 GHz/T) μ0 H_internal, so it matters when f approaches f0 (about 28 MHz
+in iron of μ_r 1000 at 1 T). This model has no such term: single-port impedances are off at second order in κ/μ, and in
+the axisymmetric engine the term would also couple TE and TM. The report says so (`tensor`).
+
+Its consequences, in every consumer of the operator:
+
+- The magnetic dissipation (ω/2) ∫ H* · Im(μ) H dV is part of the material's entry in `bulk_losses` (2D; summed with
+  its electric loss), of `R_bulk_ohm` (both engines) and of the 2D `power_balance_rel`.
+- The surface-loss factor Γ takes the tangential part of H = ν B of the same operator on an object law's field side
+  (2D TE; 3D `surface_losses`); with the anisotropic tensor H has a normal component where the bias is oblique to the
+  wall. On such a side `H_normal_share` sums |ν_t B_n|² (B_n vanishes on a perfect conductor whatever the bias).
+- The 2D TM impedance −iω (1/I²) ∫ μ H_MQS · H dV takes μ(f) in its leading term (the pickup's L_p and the source of
+  the correction H' = H − H_MQS), not only in the correction, so the loss and the dispersion of the data enter at
+  leading order; Ψ likewise.
+- In a 2D TM cavity enclosed by conductors the total RF flux stays the MQS field's, by a constraint whose weights hold
+  μ(f) and whose right-hand side is the change of the MQS field's flux. With complex μ its multipliers, a discretization
+  residual, do work, reported per row as `constraint_power_W` and part of the power balance (input = radiated + bulk +
+  that work), which therefore closes to round-off. `constraint_power_share` is that work over the input power ½ Re Z
+  (signed; reported where the balance is); `R_bulk_ohm` differs from Re Z by that share, and above 1e-3 a warning
+  says so. Its size depends on the design and the mesh: 2e-8 to 3e-8 of the input for the sealed coax with both stubs
+  filled alike (converging as h⁴); with one stub filled 4.6e-5 to 7.1e-5, 5.7e-4 to 8.6e-4 with the mesh sizes doubled,
+  3.9e-3 to 5.8e-3 with them quadrupled, and 2.4e-2 to 3.5e-2 at element order 1. Above the warning's level check
+  the result on a finer mesh of the cavity.
+- 3D: `dZ_domega_H` includes the curl-curl term of dν/dω where the data depend on the frequency, so it and `L_eff_H`
+  stay derivatives of the solved Z (of the interpolated data, as good as the rows are dense; `dZ_domega_scope` says
+  so). Beyond the rows, where the data are held, it would be withheld (`dZ_domega_withheld`); the parser refuses such a
+  sweep. With dispersive data the stored energies (`energy_*_J_per_A2`) are not exported and
+  `energy_derivative_identity_valid` is false; with magnetic loss `d_ImZ_domega_from_energy_H` is not exported either,
+  and the energies of lossy data that do not depend on the frequency are formal (`energy_scope`: B · Re(ν) B / 4; a
+  lossy medium is dispersive by causality).
+- 3D adaptive sweeps: Z(ω) is smooth only between the rows of dispersive data (the interpolant's second derivative
+  jumps at each row, which a single rational model answers with spurious poles next to the row). An adaptive band is
+  therefore split at those rows, a region's or an impedance or sheet group's: each interval is swept and fitted by its own model, a row of two intervals is solved
+  once, `max_solves` is shared, and `fullwave.adaptive` merges them (`split_at_rows_Hz`; `intervals[k]` with its
+  settings, history, model, poles and dense curve; the joined `dense` curve; `self_resonances` from every interval
+  when all converged). `circuit.fullwave_model` evaluates each frequency with its interval's model.
+- 3D, the consumers that take one permeability per element or material: the error indicator's estimate is withheld
+  (`error_indicator.withheld`); a PML layer region of an object law is refused at parse (`route.not_implemented` at
+  `/fullwave/pml/<i>/regions/<k>`). An impedance or sheet Robin group made of an object law takes its data at B = 0
+  (isotropic) in its Robin coefficient, as does a scattering group on an object law's region; the groups are listed
+  in `fullwave.robin_object_law_groups`, and `fullwave.small_signal` lists an impedance or sheet group's material with
+  its `boundary_groups`. Its rows split an adaptive band as a region's do, its slope enters `dZ_domega_H` through the
+  Robin term, and its loss is boundary power (`R_boundary_ohm`), not bulk. The zero-bias result is not a bound on a
+  biased one: a static bias can lower or raise the permeability and its loss. A scattering group on such a region with
+  a cylindrical wave (it would need a real permeability) is refused when the sweep starts (`route.not_implemented`). A
+  group's material is named by the mesh's boundary groups, so its data are checked at the sweep's start
+  (`law.reversible_data_required`), in both engines on imported meshes.
+  In this version a Robin group always runs without a static field: Robin groups come only from an imported mesh's
+  boundary groups, mesh import needs `fullwave.rf_only`, and `rf_only` sweeps without one (its object-law regions take
+  their data at B = 0 too). The engine's branches for a static field, a warning for impedance and sheet groups (their
+  bias would not be known, the static problem not holding their material) and a refusal for a scattering group (its
+  absorbing condition would need the bias tensor at the wall), are therefore not reached; they are kept for a static
+  solve on imported meshes.
+- The mesh checks of the sweep (`mesh_kh_max`, the skin depth) use the largest |μ| of the data at the highest
+  frequency.
+
+The results report `fullwave.small_signal.<material>`: `model`, `source`, `regions`, `static_field` (2D: the
+orientations met, `"poloidal"`, `"toroidal"`, `"none"`; 3D: the field the bias comes from), `max_bias_T` and
+`points_beyond_last_column` (of `points`, the quadrature points of its elements) against `B_last_column_T`,
+`f_Hz_rows` (the rows both tables cover), `magnetic_loss`, `dispersive`, `interpolation`, `tensor`, 2D
+`toroidal_bias_ignored` when it applies, and `boundary_groups`, the impedance or sheet groups of the material (with
+`regions` empty if no region holds it; 3D `boundary_group_permeability`). A static solve that did not converge marks the full-wave block as every
+derived output (`status`; in 3D `static_status` beside `"provisional"`), since its bias comes from that state; at a
+state where the law is not finite (`law_not_finite`) the bias leaves out the static solution's field (2D: the data at
+B = 0, `static_field` `["none"]`; 3D: the background's field alone, `static_field` naming the reason), as the pickup
+does there. A plug-in law is an object law here: it takes its reversible data (`small_signal`), and without them a
+sweep is refused with `law.reversible_data_required` before the plug-in is loaded. Legacy
+string laws keep each consumer's present behaviour: the secant at the static field in the 2D full wave; the unbiased
+`mu_r`, with its warning, in the 3D full wave, its Robin boundaries and surface losses, and in `fw2d`.
+
+**Resolution near saturation.** There the differential permeability moves tens of times faster than the bias: d ln μ_d /
+d ln B is about −63 in an iron sphere biased to 1.99 T, so a 1 % error in the bias is a 60 % error in μ_d. dL then needs
+second-order elements and a resolved bias. Measured on a sphere of radius 2 cm in 0.67 T (the pickup's dL against the
+axisymmetric engine at order 3, h 2 mm):
+
+| engine, mesh in the sphere | bias at the centre (T) | error of dL |
+|---|---|---|
+| 2D, order 2, h 2 mm | 1.985655 | +0.2 % |
+| 2D, order 2, h 4 mm | 1.985079 | +1.0 % |
+| 2D, order 1, h 2 mm | 1.963571 | +51 % |
+| 3D, order 1, h 6 mm | 1.879504 | 2.07x |
+| 3D, order 1, h 3 mm | 1.947395 | 1.77x |
+| 3D, order 2, h 6 mm | 1.983432 | +6.6 % |
+| 3D, order 2, h 4 mm | 1.984986 | +1.9 % |
+
+Agreement of L_p with finite differences of the static solve, or of the two L_p estimates, says nothing about this:
+check that L_p is converged in the mesh and the order.
+
+**Data uncertainty.** The law report's `mu_r_differential_spread` s (the largest relative difference between two
+interpolants of the table's differential permeability) bounds how much ν_d along the static field depends on the
+interpolation of the rows. The results carry `pickup.L_p_data_uncertainty_H` = (1/I²) ∫ (e·B_pick)² s ν_d dV over the
+elements of the `differential` model: a first-order bound on the change of L_p under that spread, since L_p is
+stationary in the pickup field, so holding the field is exact to first order. They also carry
+`pickup.losses.surfaces.<b>.Gamma_data_uncertainty` = (2/I²) ∫ |H_t · δH_t| dA with δH = s ν_d (e·B_pick) e: a partial
+estimate, not a bound. It holds the pickup field, whose change under the same perturbation is of the same order and
+of either sign. The secant across the field (the curve's own) and reversible data are not perturbed. Laws whose report
+gives no spread (the closed forms, expressions, temperature families and effective curves) carry none: their own
+uncertainty is not modelled. Neither number is a total error: s is an interpolation sensitivity of the table, not the
+measurement uncertainty of its data, and neither number contains the discretization error of the bias and of the
+pickup field, which dominates near saturation on a coarse mesh (see "Resolution near saturation" above: on its 3D
+sphere at order 1, h 6 mm, `L_p_data_uncertainty_H` is 4e-12 H while dL, about 1e-9 H, is 2.07 times the converged
+value).
+
+**Inductances (`static.inductance`).** A design with an object law and windings reports, for its current-driven
+windings in design order (a winding of a persistent circuit is not one), per turn squared:
+`{"windings": [...], "incremental_H_per_turn2": [[...]], "apparent_H_per_turn2": [...] | null, "note"}`.
+`incremental_H_per_turn2[i][j]` = d(flux per turn of i)/d(ampere-turns of j) about the static state: the static model
+linearized, the superconductors' fixed fluxes and net currents and the persistent linkages held, the background fixed.
+It is symmetric. In 3D every B-H law takes its tangent (whatever the pickup's model). In the axisymmetric engine the
+poloidal (azimuthal windings) and toroidal (poloidal windings) static problems are decoupled, and each incremental
+problem follows its own: the tangent of a poloidal static field, dB/dH of a toroidal one; iron that carries a toroidal
+static field only takes its initial permeability in the azimuthal windings' problem, as the static poloidal solve does.
+Their mutual terms are 0, except when iron carries both static fields: the static model then follows the poloidal
+field only, and the mutual terms are null, with `incremental_null_reason`. `apparent_H_per_turn2[i]` = flux per turn of
+i over its ampere-turns where winding i is the only source of its linkage: null, with `apparent_null_reasons`, for a
+winding without current or when another winding carries current (the flux per turn then holds the mutual terms); the
+whole entry null, with `apparent_null_reason`, with a background field, a superconductor with trapped flux or a net
+current, a persistent circuit holding a linkage, or a static solve that did not converge. The flux per turn of an
+azimuthal winding is the mean over its section of the flux through its turns (`windings.<name>.flux_per_turn_Wb` in
+2D); of a poloidal winding the toroidal flux through its turns, weighted by the fraction of turns that encircle each
+point. In 3D the incremental solves' constraint records in `solver.body_constraint_solves` carry
+`"problem": "inductance:<winding>"`.
+
 `eps_r` (relative permittivity, default 1), `tan_delta` (dielectric loss tangent) and `sigma_S_m` (bulk
-conductivity of a non-PEC medium: `vacuum`, `linear` or `iron` kinds) only enter full-wave analyses, where
+conductivity of a non-PEC medium: `vacuum`, `linear` or `soft_magnetic` kinds) only enter full-wave analyses, where
 they give a complex permittivity ε'(1 + i tanδ) + iσ/ω. Bulk eddy currents are resolved by the mesh (a
 warning flags elements larger than the skin depth); good conductors are better modelled as `conductor`
 (perfect at RF) with an `rf` surface-resistance model.
@@ -262,7 +600,8 @@ is then an uncontrolled estimate), with `bcs` (use `flux_flow`) and together wit
 - **Geometric factor:** for every conductor or superconductor surface region,
   Γ = ∮ |H_I|² dA / I² over its faces to the field region (the readout field per unit current, H on the
   field side). On an iron field side H = B/μ uses the secant permeability of the pickup solve (both engines;
-  the initial `mu_r` would underestimate H next to saturated iron).
+  the initial `mu_r` would underestimate H next to saturated iron); for an object-form law, the tangential part of
+  H = K B with the pickup solve's small-signal tensor K (`small_signal` under "Tabulated B-H law").
 - **Per surface with an `rf` block:** `R_eff_ohm` = R_s(f) Γ and `Q` = 2πf L_p / R_eff at the scan band edges
   (`f_min`, `f_max`), plus `T_K` and `T_over_Q_K`. Only conductor and superconductor surfaces count; an `rf`
   block on another kind of material is ignored, with a warning.
@@ -290,14 +629,184 @@ interpolated with monotone cubics and continued with slope 1/μ0.
 
 Iron is nonlinear in every static field: Newton for poloidal fields; in a
 static toroidal field H = G/r is exact in current-free regions and B = B(H) is
-applied pointwise. The stored energy is ∫H·dB. The RF pickup problems use the
-secant permeability B/H of the full static field, which is exact for RF fields
+applied pointwise. The stored energy is ∫H·dB. With a legacy law (`"bh": "knee"` or `"table"`) the RF pickup
+problems use the secant permeability B/H of the full static field, which is exact for RF fields
 perpendicular to the static field (toroid, solenoid and CORE topologies) and an approximation
-otherwise.
+otherwise; an object-form law uses its small-signal model, by default the tangent (`small_signal` under "Tabulated
+B-H law").
 
 `copper` is transparent to the static field and a perfect conductor at RF. Ψ
 then includes the axion current that flows inside the copper walls, an O(t/R)
 modelling choice (about 0.5 % for t = 0.005 R).
+
+### Analytic, expression, temperature and effective B-H laws
+
+Besides `"table"`, the object form of `bh` has twelve more kinds. Every one is a single-valued law H(B) (no hysteresis; the curve kind, `curve`, says whether it is anhysteretic, initial or normal)
+(odd in B) with an exact derivative and an energy, admissible by construction (H strictly increasing in B with
+dH/dB between 0 and 1/mu0, so the differential permeability never falls below that of vacuum), by a parameter check,
+or by a reported cut. `law.unknown_kind` lists them: `table`, `langevin`, `brillouin`, `tanh`, `froehlich_kennelly`,
+`arctan`, `brauer`, `marrocco`, `smooth_knee`, `knee`, `expression`, `temperature`, `effective`. The keys common to
+every single law are `curve` (as for tables), `T_K` (the temperature of the data), `at_T_K` (see below) and `source`.
+A material's `mu_r` is the law's initial relative permeability 1/(mu0 dH/dB(0)), and `J_saturation_T` (the supremum of
+J = B - mu0 H, reported with its source) is the saturation polarization. Parameters are checked with
+`law.parameter_invalid` (the details give the key, the value and the domain); `law.units_suspect` applies as for tables
+(not to `effective`, whose polarization is the energy methods' definition).
+
+**Analytic families** (M(H) for H >= 0, x = H/a, odd in H; the law is B = mu0 (H + M(H)), inverted by a safeguarded
+Newton iteration to round-off; the energy is the Legendre form H B - mu0 (H^2/2 + int M dh) with the integral in closed
+form):
+
+| `law` | M(H) | initial slope M'(0) | a from `mu_r_initial` |
+|---|---|---|---|
+| `langevin` | Ms (coth x - 1/x) | Ms/(3 a) | Ms/(3 (mu_r_initial - 1)) |
+| `brillouin` (with `J`) | Ms [p L(p x) - q L(q x)], p = (2J+1)/(2J), q = 1/(2J) | Ms (J+1)/(3 J a) | Ms (J+1)/(3 J (mu_r_initial - 1)) |
+| `tanh` | Ms tanh x | Ms/a | Ms/(mu_r_initial - 1) |
+| `froehlich_kennelly` | Ms x/(1 + x) | Ms/a | Ms/(mu_r_initial - 1) |
+| `arctan` | (2 Ms/pi) atan x | 2 Ms/(pi a) | 2 Ms/(pi (mu_r_initial - 1)) |
+
+Give exactly one of `Ms_A_m` and `Js_T` (Ms = Js_T/mu0) and exactly one of `a_A_m` and `mu_r_initial` (> 1); `J` > 0
+(physical values are half-integers from 1/2; J = 1/2 is `tanh`, J -> infinity is `langevin`). The saturation
+polarization is mu0 Ms. References: Langevin (1905); Brillouin (1927; Kittel, *Introduction to Solid State Physics*,
+chapter 11); Jiles and Atherton (J. Magn. Magn. Mater. 61, 1986) for the anhysteretic Langevin form; Froehlich (1881)
+and Kennelly (1891). The accurate series of the elementary functions at low field are in the code.
+
+**Brauer and Marrocco** (reluctivity laws, H = nu(B) B): `brauer` has nu = k1 exp(k2 B^2) + k3 (`k1_m_H`, `k2_1_T2`,
+`k3_m_H`; Brauer, IEEE Trans. Magn. 11, 1975, p. 81), `marrocco` has nu = (1/mu0) [epsilon + (c - epsilon) y],
+y = B^(2 alpha)/(B^(2 alpha) + tau) (`alpha`, `tau`, `c`, `epsilon`; Marrocco, Ann. Sci. Math. Quebec 1, 1977,
+p. 271). Neither stays above the permeability of vacuum at every field, so both are **cut** where dH/dB reaches 1/mu0
+and continued from there with slope 1/mu0 (constant magnetization, a C1 continuation). The cut is part of the law: the
+parse-time warning `law.continued` gives it (`cut_B_T`, `cut_H_A_m`, `J_cut_T`), and a converged field beyond it is
+not an extrapolation. A Brauer law with k1 + k3 >= 1/mu0 is less permeable than vacuum at the origin
+(`law.below_vacuum`); Marrocco needs a cut (`c > 1`, or `c = 1` with `alpha > 1/2`), otherwise
+`law.parameter_invalid` at `c`. The energy of `marrocco` is tabulated (8-point Gauss-Legendre per interval of the
+sample below).
+
+**Knees.** `smooth_knee` (`mu_r`, `B_sat_T`, `knee_width_T` default 0.05 B_sat): dH/dB is 1/(mu0 mu_r) below
+B_sat - d, rises linearly to 1/mu0 at B_sat + d and stays there: C1, admissible, the energy is exact.
+`knee` is the object form of the legacy knee (H = B/(mu0 mu_r) below B_sat, then slope 1/mu0), with the same bits;
+its differential permeability jumps at B_sat, so Newton's method loses its quadratic convergence there:
+`law.not_smooth` is an error unless `"allow_c0": true`, then a warning.
+
+**Expression laws.**
+
+```json
+"bh": {"law": "expression", "of": ["B_mag"], "gives": "nu_m_H", "expr": "k1*exp(k2*B_mag^2) + k3",
+       "parameters": {"k1": 30, "k2": 2, "k3": 120}, "range": {"B_mag": [0, 2.2]}}
+```
+
+`of` is one field, `B_mag` or `H_mag` (the field names `T`, `p` and `c_<species>` are refused here: `law.not_applicable`).
+`gives`: of `B_mag`, `"H_A_m"` (H(B)) or `"nu_m_H"` (nu(B), H = B nu); of `H_mag`, `"B_T"` (B(H)) or `"M_A_m"`
+(M(H), B = mu0 (H + M)). `range` is required, `{field: [0, x]}` (`law.range_missing`, `law.parameter_invalid`).
+`parameters` are numbers local to the expression; they win over design parameters. The grammar is the
+field-expression grammar (numbers, the field, parameters, `pi`, `e`, `mu0`, `+ - * / ^`, parentheses, `sqrt exp log
+log10 sin cos tan asin acos atan atan2 abs min max pow`: nothing else is a name; no attribute, no code), at most 4096
+characters, derivatives exact. `out_of_range` is `"saturation"` (default) or `"error"` (`"clamp"` and
+`"approach_to_saturation"` are refused). The expression must be finite on its whole range (value and derivative,
+`law.expression_invalid`), pass through the origin (`value_at_0`), and be monotone (`law.not_monotone`); a law less
+permeable than vacuum at the origin is `law.below_vacuum`. Admissibility is **checked at sample points**: 4001 uniform
+points and 4000 log-spaced from 1e-8 of the range (8000 points; spacing range/4000; 500 per decade), reported as
+`"check": "sampled"` with the spacing; an excursion narrower than the spacing is not seen. Where the differential
+permeability reaches that of vacuum the law is cut (bisection to 4 ulp) and continued like Brauer's (`law.continued`
+with `of` and `cut_at`); otherwise the law is the expression up to the range end and continues with the saturation
+blend of the tables over a tenth of the end (`B_blend_end_T` = 1.1 x the end, `J_continued_T`). The energy is tabulated
+once from the sample by 8-point Gauss-Legendre per interval (compensated sum); every value at a Gauss node is checked
+finite. A law given as B(H) or M(H) is inverted like the families.
+
+**Temperature.**
+
+```json
+"bh": {"law": "temperature", "at_T_K": 50.0, "curves": [
+         {"law": "table", "T_K": 4.2, "H_A_m": [...], "B_T": [...]},
+         {"law": "langevin", "T_K": 293.0, "Js_T": 1.9, "mu_r_initial": 3000}]}
+```
+
+`curves` are laws of any kind but `temperature` and `effective`, each with `T_K`, strictly increasing; `at_T_K` is the
+operating temperature (the interpolation is linear in T, the only value of `interpolation`). `at_T_K` equal to a
+member's `T_K` gives that member exactly (the same bits; the report says `"interpolation": "member"`). Between two
+members the **magnetization is interpolated linearly in T at fixed H** and inverted: B(H; T) = (1 - theta) B_1(H) +
+theta B_2(H), theta = (T - T_1)/(T_2 - T_1). A convex combination of admissible M(H) is admissible, has one knee at the
+interpolated saturation polarization and is exact for a family whose saturation magnetization varies linearly in T;
+interpolating H at fixed B would smear the knee over the members' saturation polarizations. The rule is an assumption
+(not exact for the initial permeability: a susceptibility proportional to 1/T is overestimated midway between 77 K and
+293 K by 52 %); add a curve near the operating temperature to remove it. The law is **not extrapolated** in
+temperature (`law.temperature_out_of_range`, with the temperatures of the curves). Any single law may also carry
+`at_T_K`: it must equal its `T_K` and changes nothing. The converged-state marks follow the members (`"error"` if
+either member says so).
+
+**Effective curves** for time-harmonic problems (the amplitude of a sinusoid; the static law is unchanged):
+
+```json
+"bh": {"law": "effective", "method": "first_harmonic", "sinusoidal": "H",
+       "of_law": {"law": "tanh", "Js_T": 1.8, "mu_r_initial": 5000}, "range": {"B_mag": [0, 2.5]}}
+```
+
+`method`: `"simple_energy"` (equal peak energy), `"average_energy"` (equal cycle-averaged energy; Paoli, Biro and
+Buchgraber, IEEE Trans. Magn. 34 (1998) 2625) or `"first_harmonic"` (the describing function: the fundamental of the
+response; Gelb and Vander Velde, *Multiple-Input Describing Functions*, 1968). `sinusoidal` `"H"` (the field H is the
+sinusoid, the curve is B_eff(H0)) or `"B"` (the curve is H_eff(B0); the energy forms are the dual definitions with
+energy in place of co-energy). `range.B_mag` is the **effective** B: for the energy methods an energy-equivalent
+amplitude, not the peak flux density (it tends to 2 Js, simple energy, or (8/pi) Js, average energy; the first
+harmonic tends to (4/pi) Js). Without `range` the base law's data end is used (a base without one needs `range`:
+`law.range_missing`); a range beyond the base's data is refused (`law.parameter_invalid` with the largest admissible
+end), so that an effective law never hides the extrapolation. For a linear base every method returns the base.
+The curve is computed once (adaptive Gauss-Kronrod 7-15 quadrature of the phase integrals, split at the joints and the
+scale of the base, to a relative 1e-13) and stored as one C1 cubic refined until it follows the exact curve to 1e-8 at three check points per segment (a dense check measured 1.03e-8 at worst); a
+construction that fails an admissibility guard is refused with `law.table_invalid`. The base of a table, or of a
+temperature family that holds a table, is itself a stored cubic with a jump of its second derivative at each of its
+hundreds of resampling nodes, which the cubic only reproduces to 1e-8: its phase integrals are computed to a relative
+1e-9 instead (`quadrature.relative_tolerance` says which), and for sinusoidal B on a temperature mixture the integrals
+evaluate a cubic that follows the mixture to 1e-10. The result agrees with an independent adaptive integration of the
+base law to 1e-9 (sinusoidal B) and 5e-9 (sinusoidal H), inside the 1e-8 bound. **Cost:** about 0.02 s for a closed-form
+or knee base, 0.2 s to 1.5 s for a table or a mixture of tables (one core; the first parse of the document only: a
+constructed law is kept in a process-wide cache of the 64 most recently used laws, keyed on every input, so validate then
+solve, the COMSOL export and the perturbation of another parameter do not construct it again). The report and the summary of a law are deterministic and carry no
+time; a construction over 10 s carries the warning `law.construction_slow`, whose details give `construction_seconds` and the budget. Beyond `b` the law continues with
+the saturation blend over 0.1 b. A static solve with an effective law is allowed; it is meant for amplitude problems.
+
+**The report.** `axmp material design.json NAME` prints every check, finding and assumption of the law of a material of
+kind `soft_magnetic` (`--json`: the report object; `--at B1,B2,...`: H, dH/dB and the energy at those B; `--repair OUT.json`:
+write the monotone fit of a table that the design refuses, and never touch the design). The same report is
+`Design.material_report(name, B_T=None)`, `axionmultiphysics.bh.material_report(design, name, B_T=None)` and the MCP
+tool `material_report`. It samples the law at B = 0 and 401 points log-spaced from 1e-4 to 10 times the data end (the
+saturation polarization for a closed-form law), gives the largest secant and differential permeabilities and the
+smallest differential permeability, states the admissibility result, the continuation, the resampling and the
+assumptions (anhysteretic single-valued curve; the magnetic state after cooling; mechanical stress; the curve kind; the
+interpolation in temperature). `axionmultiphysics.bh.read_curve(path, columns=None, source=None)` reads a delimited
+text file of H and B (or J or M) with unit conversion (A/m, kA/m, A/cm, Oe; T, mT, G, kG; emu/cm3) into a `table`
+`bh` object whose `source` records the file and the conversions. Example curves, each with its source, are in
+`examples/materials/`.
+
+### Plug-in B-H laws
+
+A material of kind `soft_magnetic` may take its law from a shared library that you compile against the C interface
+`axionmultiphysics/magnetic_law_plugin.h` (`axmp_magnetic_law_v1`; the header ships with the package,
+`axionmultiphysics.plugin_include_dir()`):
+
+```json
+"bh": {"law": "plugin", "library": "plugins/libmy_law.so", "parameters": {"Js_T": 1.8, "mu_r": 5000},
+       "sha256": "<64 hexadecimal digits, optional>", "source": "optional text"}
+```
+
+`library` (required, a non-empty path; a relative path is resolved against the working directory of the solve),
+`parameters` (an object, default `{}`, passed to the law as JSON text with its numbers also as names and values),
+`sha256` (optional: the library's SHA-256, checked before the file is opened) and `source`. **Parsing loads nothing.**
+Only `axmp solve --allow-plugins` and `Design.solve(allow_plugins=True)` load a plug-in (on every MPI rank of a 3D
+solve), before meshing; every other way to solve, and the MCP server, refuses the design with `law.plugin_not_allowed`.
+`validate` lists a `deferred` finding `law.plugin_refused` at the law, `resolve` and the law report show the plug-in
+object with `"status": "deferred"`, and the material's `mu_r` is decided at the solve: 1/(mu0 dH/dB(0)) of the loaded
+law (a `mu_r` beside the law is checked, as for every object law, and replaced). At load the law is checked on a fixed
+sample (finite values, H(0), the tangent and the energy against differences, symmetry, 0 < dH/dB <= 1/mu0, the
+thread-safety declaration) and refused with `law.plugin_refused` and the measured defect; the library is read once into a
+sealed copy whose SHA-256 is checked and recorded, and that copy is what is loaded. A plug-in is an object law: it takes
+`curve` and `small_signal` with their meaning for every object law (the pickup problems' small-signal model,
+differential by default); a plug-in that is not
+isotropic, declares a tangent that is not symmetric or declares law state is refused by the engines of this version
+with `route.not_implemented` after its checks. A law without `AXMP_LAW_THREAD_SAFE` needs `OMP_NUM_THREADS=1`. The
+results gain `plugins` (one entry per plug-in material: the library, its SHA-256, the declarations, the parameters and
+every check's measured defect). A plug-in cannot be a member of a temperature family or the base of an effective curve.
+The MCP server refuses designs that name a plug-in unless it was started with `--accept-plugin-designs`.
+The cross-section solver and the full-wave solver of an imported mesh do not load plug-ins. The authoring guide, with
+a complete example and the tolerances of the checks, is [Plug-in magnetic laws](guides/plugin_laws.md).
 
 ## Conductors (critical surfaces Jc(B, T))
 
@@ -394,8 +903,8 @@ The solver applies this automatically.
 ## Background field
 
 An external static field (e.g. a magnet mapped in COMSOL) that the design sits
-in. Superconductors and persistent circuits respond to it; W_mag and the cost
-exclude it (warning).
+in. Superconductors, persistent circuits and magnetic regions respond to it; W_mag and the cost
+exclude it (warning). With a nonlinear magnetic law the stored energy is not defined (below).
 
 ```json
 {"type": "uniform", "Bz": 0.01}
@@ -417,8 +926,191 @@ exclude it (warning).
 - Linear magnetic regions and thin magnetic layers respond to the background in the static (poloidal)
   solve (a μ_r = 10 sphere in a uniform 1 T background has 2.500 T inside). The full-wave TM sweep uses that
   static field and is consistent.
-  Nonlinear iron with a background is refused. So is the critical-state (`hts`) analysis with a background and
-  a linear region of μ_r ≠ 1, because its source does not include that drive yet.
+  The critical-state (`hts`) analysis with a background and a linear region of μ_r ≠ 1 is refused, because its
+  source does not include that drive yet.
+- The edge of a grid inside magnetic material (iron, or `linear` with μ_r ≠ 1) is a current sheet there: the
+  background jumps to zero across the edge. It is decided on the material, whatever the regions are called: an
+  element across the edge, or a face between two magnetic elements (of any regions) on its two sides. When a region
+  on the cut has a nonlinear law the design is refused (`background.grid_edge_in_magnetic_region`, at `/background`,
+  naming every region on the cut; `details.regions` lists each with `tangential_B_T`, the tangential background at
+  the cut from inside, and `sheet_current_A_per_m` = that / μ0). When they are all linear the design solves as
+  before and gains the same code as a finding (`findings` only, not `warnings`). Magnetic material wholly outside
+  the grid sees no background (the grid's field is zero outside it) and is not refused; it gains the finding
+  `background.magnetic_region_outside_grid` (`details.regions`; in `warnings` too for a design with a nonlinear
+  law, in `findings` only otherwise). A bilinear grid (`"interpolation": "bilinear"`) has kinks, so its curl acts
+  as currents inside magnetic material: refused with a nonlinear law, a finding with linear magnetic regions
+  (`background.bilinear_grid`, at `/background/interpolation`). The Hermite grid's field is divergence-free but
+  not exactly curl-free: its curl is the interpolation error, which falls with the grid spacing (checked below).
+
+### General background kinds (beta)
+
+Beyond the uniform field and the (r, z) grid about the z axis through the origin, a background can be a uniform field
+or a grid about any axis, a circular loop, a point dipole, a 3D grid of the vector potential, or a sum of these. The
+3D static engine takes every kind; the axisymmetric engine takes those that are axisymmetric about the z axis; full
+wave takes the uniform field and the (r, z) grid about the z axis only. The physics, the pickup flux with its exterior
+term and the measured accuracy are in [physics/general_backgrounds.md](physics/general_backgrounds.md).
+
+```json
+{"type": "uniform", "B": [0.0, 0.002, 0.01], "center": [0.05, 0.0, 0.0]}
+{"type": "uniform", "Bz": 0.01, "axis": [0.0, 1.0, 1.0], "center": [0.0, 0.1, 0.0]}
+{"type": "grid", "r": [...], "z": [...], "Br": [...], "Bz_grid": [...], "center": [0.0, 0.3, 0.0], "axis": [0.0, 1.0, 1.0]}
+{"type": "loop", "center": [0.0, 0.0, 0.4], "axis": [0.0, 0.0, 1.0], "radius": 0.5, "ampere_turns": 2.0e4}
+{"type": "dipole", "center": [1.2, 0.0, 0.0], "moment_A_m2": [0.0, 0.0, 150.0]}
+{"type": "grid_A", "x": [...], "y": [...], "z": [...], "Ax": [...], "Ay": [...], "Az": [...], "gauge": "free_space"}
+{"type": "grid_A", "file": "stray_field_A.json", "gauge": "unspecified", "psi": false}
+{"type": "sum", "scale": 1.0, "terms": [{"type": "grid", "...": "..."},
+                                        {"type": "uniform", "B": [2.0e-5, 0.0, -4.5e-5], "psi": false},
+                                        {"type": "loop", "center": [0, 0, -0.3], "axis": [0, 0, 1], "radius": 0.4,
+                                         "ampere_turns": -350.0}]}
+```
+
+| kind | keys (beyond `type`, `scale`, `psi`, `source`, `notes`) | meaning |
+|---|---|---|
+| `uniform` | `Bz` **or** `B`; `center` (default the origin); with `Bz` also `axis` (default `[0, 0, 1]`) | The field of a magnet axisymmetric about the line through `center` along the field: A = B x (x - center)/2. `Bz` is the component along `axis`; with `B` the axis is the direction of B and `axis` is refused. The fields do not depend on `center`; the pickup flux does (below). A dipole-type magnet (uniform along a transverse direction) has another potential: give it as a `grid_A` |
+| `grid` | the (r, z) grid's keys; `center` (default the origin), `axis` (default `[0, 0, 1]`) | The table laid about the line through `center` along `axis`; z is measured from `center` along `axis`. Hermite only: `"bilinear"` with `center` or `axis` is refused |
+| `loop` | `center`, `axis` (default `[0, 0, 1]`), `radius` > 0, `ampere_turns` (non-zero) | A filamentary circle; the current is right-handed about `axis` for positive `ampere_turns` |
+| `dipole` | `center`, `moment_A_m2` (non-zero) | A point dipole |
+| `grid_A` | `x`, `y`, `z` (each strictly increasing, at least 2 nodes), `Ax`, `Ay`, `Az` (T m, `nx ny nz` values each, index `(iz ny + iy) nx + ix`), **or** `file`; `gauge`: `"unspecified"` (default) or `"free_space"` | The vector potential on a box; zero outside. `file` names a JSON file with exactly the keys `x y z Ax Ay Az` (an absolute path, or one relative to the working directory, as `mesh.file`); the arrays and `file` exclude each other. B is the curl of a C1 tricubic interpolant of A (five-point slopes): divergence-free, O(h^3). Above 256 MiB (24 bytes per node, per MPI rank) the design is refused (`background.grid_too_large`), decided from the arrays' lengths before the potential is converted; a `file` is read as a stream, its peak memory about the grid's own size (measured, 8e6 nodes, 183 MiB of potential: 204 to 210 MiB resident; a node axis longer than the limit allows is counted, not stored), while inline arrays sit in the design document, which is held whole |
+| `sum` | `terms`: 1 to 256 objects of the other kinds, at most one of them `grid` or `grid_A` | B and A add; the top-level `scale` multiplies every term's. A nested sum, a second grid term or more terms is `background.sum_unsupported` |
+
+- Vectors are arrays of three numbers; a direction need not be normalized; a zero vector is refused at its path. A key
+  that does not belong to the stated kind is refused, and the hint lists that kind's keys (every kind's when `type`
+  is missing or unknown).
+- `"psi": false` keeps a term (or, on a sum, every term) out of the pickup flux; it still acts on the static
+  problem (fields, forces, materials, superconductors, circuit linkages). A design with a pickup lists such terms in
+  the warning `background.psi_term_excluded`.
+- **The default path.** A spelling whose potential is today's uniform field or grid about the z axis through the
+  origin is reduced to it when the document is read (`B` along z becomes `Bz`; `axis` `[0, 0, s]` with s > 0, a grid's
+  `center` at the origin, a uniform field's `center` on the z axis and `"psi": true` are dropped), so it runs the same
+  code and gives the same results, and full wave accepts it.
+- **The axisymmetric engine** takes a background whose every term is axisymmetric about the z axis: a uniform field
+  along z with its centre on the axis, a grid along +z with its centre on the axis (shifted along z), a loop on the
+  axis along z, a dipole on the axis along z, sums of these. Anything else (a `grid_A` always) is
+  `background.not_axisymmetric` at the offending term's path, with `details.kind`, `center` and `axis`.
+- **Full wave** (both engines) refuses every background off the default path: `route.not_implemented` at
+  `/fullwave`, `details.background` the kinds. A cross-section or planar design takes a uniform `Bz` only.
+- **Sources near material.** An analytic source (a loop's wire, a dipole) within two element diameters of a non-air
+  element (superconductor, magnetic material, winding, conductor) is refused before the solve
+  (`background.source_in_material`, `details.region`, `distance_m`, `element_size_m`, `term`, `interior_element`). A
+  superconductor sees the background through its surface only: its interior elements refuse only a source within
+  one of their diameters (one that may run inside the body; if the source lies outside, the body's interior is
+  coarser than the source's distance, and the region's `mesh_size` cures it). In 2D the curves that see the
+  background, superconducting sheets and thin magnetic layers, are held to the same two diameters of the elements
+  next to them (`details.curve`). The largest h |grad B| / |B| of the background over each region's elements (a
+  superconductor's surface elements only; in 2D also each sheet's or thin layer's edges, under the curve's name) is
+  reported (`static.poloidal.background_source_resolution` in 2D, `static.background.source_resolution` in 3D:
+  `regions` with `region`, `value` and `threshold`); above its threshold the warning `background.source_near_material`
+  names the region with the same three keys. The value is an indicator, not a bound, and the error it marks depends
+  on the engine and the order. Thresholds: 1.5 in 2D, 1.0 in 3D, 1.5 for superconductors in both, set where the
+  measured force on a sphere near a dipole or a loop's wire approaches 1 % at order 2 (2D within 8.8e-3 up to the
+  refusal; 3D, the volume form on air of `mesh.size` 0.03 m, within 7.2e-3 below 1.0 and 8.5e-3 above; superconductors
+  within 1.5e-3); order 1 is a percent-level method throughout (0.02 % to 3.4 % in 2D, 0.3 % to 8.0 % in 3D, near a
+  source or not), order 3 within 3e-4 (2D). The indicator looks at the body's elements only: where the air of a
+  body's force layer reaches near a dipole (an element nearer to it than half its diameter), the force falls back to
+  the surface form with a warning that says how to refine the gap (`forces`, `touches`: "the neighbourhood of a
+  background dipole"; docs/physics/forces.md, "Limits"). Table and cases: [physics/general_backgrounds.md](physics/general_backgrounds.md), "Sources near
+  material". A loop
+  may lie in the meshed air; a point dipole must lie outside the domain sphere (`background.dipole_in_domain`, for every
+  analysis: its 1/r^2 potential is not integrated accurately by the elements around it, an error of a few % of the
+  pickup flux that refining does not reduce; place it outside, or model the source as a loop or a winding); with a
+  pickup it must lie at least 0.1 R1 outside the sphere (`source_on_domain_sphere` below).
+- **The pickup flux** with a background is the reciprocal form over the domain plus an exterior term on the domain
+  sphere, which every background whose potential is not azimuthal about an axis through the sphere's centre has (a
+  uniform field whose magnet's axis misses the centre, an off-axis or tilted loop, a `grid_A`). It is reported in
+  `checks.Psi_exterior`: `value_SI_H_T_m2`, `fraction` (of Psi), `pickup_moment_A_m2_per_A` (the total moment of the
+  pickup problem per readout ampere), `by_degree` (the part of degree l = 1, 2, ...), `L`, `tail`, `quadrature`,
+  `form`, `interface_faces` and `interface_faces_shared` (the faces between the shell and the elements inside it whose
+  moments were summed, and how many of them lie between two MPI ranks); all oriented as the reported Psi. `checks.Psi_reported_form` then names the exterior term. Three keys share
+  the name: `checks.Psi_exterior` is this static 3D term of the background's potential outside the domain sphere;
+  `fullwave.sweep[].Psi_exterior` is, in the axisymmetric engine, the static lab field's part of the reciprocal form
+  outside the sphere (windings and superconductor reactions, without the background) and, in the 3D engine, the
+  exterior part of the primary form (below): they are different quantities. The flux needs the
+  free-space potential of the background's sources on the domain sphere; a design with a pickup is refused with
+  `background.psi_not_established` (`details.reason`) when a term that enters the flux does not provide it:
+  `gauge_unspecified` (a `grid_A` not declared `"gauge": "free_space"`), `uniform_axis_unspecified` (a uniform field
+  given off the default path without `center`), `domain_sphere_outside_grid` (a placed grid or a `grid_A` that does
+  not contain the domain sphere; `details.needed` gives the box), `source_on_domain_sphere` (a wire or dipole within
+  0.1 R1 of the sphere), `not_divergence_free` (a `grid_A` whose divergence on the sphere, eta = R1 rms(div A) /
+  rms|A|, exceeds 0.05; above 1e-3 the warning `background.div_check`). `validate` decides it for a generated mesh
+  (centred at the origin, radius `mesh.domain_radius`); with an automatic domain radius it is decided before the
+  solve. When the series has not converged to 1e-5 of Psi by degree 24 the warning
+  `background.psi_exterior_truncated` says why. The word `"coulomb"` for `gauge` is refused: div A = 0 leaves the
+  harmonic gradients free, and those change the flux.
+- `static.background` (3D, off the default path only) lists the kinds, frames, the memory of a `grid_A`
+  (`memory_bytes`), `axisymmetric_about_z`, `psi_established` and per term `terms[k].psi`. The curl-free indicator of a
+  design with a nonlinear law fits a uniform current density in any direction off the default path
+  (`static.background_checks.not_curl_free.regions[*].current_density_vector_A_per_m2`).
+- Python (`axionmultiphysics.background`): `loop_field`, `dipole_field` (the closed forms), `coil_loops` (a thick coil
+  as a `sum` of loops at Gauss-Legendre points of its section), `A_from_B_grid` (a `grid_A` block from B-only data on a
+  box by the homotopy formula, in the Poincare gauge about a centre: `"psi": false`, with its curl and divergence
+  checks) and `evaluate_background` (B and A of any block, as the engines evaluate it).
+
+### Nonlinear iron in a background field (axisymmetric)
+
+The axisymmetric static solve evaluates the B-H law of `soft_magnetic` regions at the **total** field
+B_tot = B_bg + curl u, with u the reaction (reduced) field the solver computes: in iron the weak form uses the field
+F = H(B_tot) − ν0 B_bg (A/m), with the background at each quadrature point; vacuum and linear regions are as above.
+Newton's residual reference contains the background's drive (a design driven by the background alone converges by
+the residual test); with persistent circuits the first Newton step is taken at full length (the linkage constraints
+are linear). Everything that reads the static permeability of the iron (the toroidal static field, the pickup
+problems, the surface losses `pickup.losses`, the full-wave sweeps) reads its secant at B_tot, as for iron without a
+background. For a small signal on a saturated bias that is exact transverse to B_tot; along B_tot the response is the
+differential reluctivity dH/dB, which is larger, and in a background deep saturation is common, so treat the pickup
+and RF results of strongly saturated iron with a legacy law as approximate there. An object-form law (`"bh": {"law":
+...}`) takes its small-signal model in the pickup problems instead, by default the tangent at B_tot (`small_signal`
+under "Tabulated B-H law"). The 3D engine solves nonlinear iron in a background
+too ("Nonlinear iron in a background (3D)" under "3D designs"), and the critical-state (`hts`) analysis is refused
+with a background and a nonlinear law (by `validate`, `route.not_implemented` at `/hts`: it linearizes iron at μ_r
+and does not drive magnetic regions by a background). A bilinear grid with a nonlinear law is refused by `validate`
+too (`background.bilinear_grid`); whether a grid's edge crosses the nonlinear material is decided on the mesh, and
+`validate` lists that check as `deferred`.
+
+The stored energy of such a design is **not defined** (the secant form of the reaction field is not an energy, and
+the energy of the background magnet is outside the model). The results say so instead of reporting a number:
+
+- `static.poloidal.energy_J`, `coupling.W_mag_J`, `coupling.g_factor` and, per benchmark, `W_mag_at_req_J` and
+  `cost` are present and **null**; each benchmark has `cost_note` ("not defined (static.energy_undefined): ...")
+  and no `cost_optimal_size`; its `note` says that amplitude scaling is a first estimate (nonlinear iron, and a
+  background that does not scale with the windings). Ψ, L_p, 𝓕, the amplitude scale, the fields and the forces are
+  reported as usual.
+- `static.poloidal.reaction_secant_form_J` = (1/2) ∫ H_u · B_u dV with B_u = curl u and H_u = ν(|B_tot|) B_u: the
+  energy the reaction field alone would have in a linear medium frozen at the operating secant reluctivity (equal to
+  `energy_quadratic_J`; in the linear limit the `energy_J` of the same design with a linear material). For a sphere
+  of volume V magnetized uniformly (M) in a uniform background it is V μ0 M² [1/9 + (2/9) μ0 ν_s] with
+  ν_s = H_in / B_in (the exterior dipole's μ0 m² / (12 π R³) plus the interior's (1/2) ν_s (2 μ0 M / 3)² V). It is not
+  an energy of the design, no force derives from it, and it is not the interaction energy with the background: for
+  a linear sphere (μ_r 1000, radius 0.1 m) in 0.3 T it is 298.8 J, against (1/2) m B0 = 448.7 J.
+- The finding `static.energy_undefined` (kind `warning`, at `/background`) says why. Every consumer of the energy
+  refuses it with that code: adaptive refinement watches the reaction's secant form in place of `W_mag` in its
+  default list (`adapt.watch` = Psi, L_p, `reaction_secant_form`; a second finding, at `/mesh/adapt/watch`;
+  `adapt.history[].W_mag_J` is null and the rows carry `reaction_secant_form_J`) and refuses a `watch` list that
+  names `W_mag` (an explicit list cannot name the secant form); sensitivities refuse `W_mag`, `g_factor`,
+  `W_at_req`, `cost` and `cost_optimal` (default objectives Psi, L_p, F); the optimizers (`axmp.optimize` with
+  either method, the MCP `optimize`, `optimize_design` and `optimize_global` tools), `global_opt.quantity` and the
+  MCP server's cost metrics raise an error with `code` = `static.energy_undefined` at the first evaluation;
+  `Results.W` and `Results.g` are None and the summary prints "not defined".
+- Two indicators check the background; their values are always in `static.poloidal.background_checks`
+  (`threshold`, `not_curl_free`, `cancellation`), and each becomes a finding (kind `warning`, at `/background`) above
+  1 %:
+  `background.not_curl_free`: the background's curl inside a magnetic region (from its load on the shape functions
+  inside the region) acts as a current; over the region's thickness it changes the field by about `field_T` (a
+  scale, not a computed change), compared with the reference field: the smallest RMS |B_tot| over the named regions
+  that are neither magnetic nor superconducting (name the quiet volume, for example a shielded bore, so that the
+  check compares with its field), or, without one, over the magnetic regions (the hint then says so);
+  `reference_region` names the region that sets it. Per region:
+  `current_density_A_per_m2`, `sheet_current_A_per_m`, `field_T`, and `evaluated: false` for a region without a
+  shape function wholly inside it (one element across). `background.cancellation`: where the reaction cancels the
+  background (a shielded volume), the background's interpolation error in the finite-element space enters the
+  computed field through the reaction; the indicator weights that error by the cancelled fraction
+  c = clip(−⟨curl u, B_bg⟩ / ⟨B_bg, B_bg⟩, 0, 1) and divides by |B_tot|, over each element and its neighbours, over
+  every solved element (the unnamed air included) of the patches that are shielded (RMS |B_tot| below half the RMS
+  |B_bg| on the patch: elsewhere, inside a winding whose field is the background for example, the reaction does not
+  carry −A_bg and the background's interpolation error is not amplified) and lie wholly inside a grid (where A_bg
+  jumps to zero at a grid's edge the interpolant's error is the grid's truncation, not a shielding error); `max`, its
+  place (`r_m`, `z_m`, `region`, null for the unnamed vacuum) and the largest value per region are reported. It is a lower estimate of the error of the shielded field,
+  not a bound (the reaction's own multipoles are not in it); refine the mesh there or raise the order.
+- Every finding of such a design is also written to `warnings`, as `"<code>: <message>"`; the warning "W_mag and
+  cost exclude the background magnet" is not written for it.
 
 ## Full-wave analysis beyond MQS (`fullwave`, axisymmetric)
 
@@ -474,8 +1166,11 @@ R = `coupling.device_radius_m`, the outer radius of all regions):
   `L_over_MQS`; `R_rad_ohm` the radiation resistance and `Q_rad` = ωL/R.
 - `F_SI_T4_H2_m8` = |Ψ|⁴/L(ω)² (omitted above the first self-resonance, where
   L(ω) < 0, with a warning).
-- `radiated_W` (from the exterior map) and `power_balance_rel` (|½ Re Z − P_rad|
-  relative; round-off level).
+- `radiated_W` (from the exterior map) and `power_balance_rel` (|½ Re Z − P_rad − P_bulk − P_c|
+  relative; round-off level). P_c is `constraint_power_W`, reported only for a TM cavity enclosed by conductors that an
+  object magnetic law fills in part: the work of its flux constraint's multipliers, a discretization residual whose
+  share of the input, `constraint_power_share` (a warning above 1e-3), depends on the design and the mesh (see "Full
+  wave" under "Tabulated B-H law").
 - `bulk_losses` per lossy material (power, resistance, Q) with `R_bulk_ohm`, `Q_bulk`; `R_rad_ohm` and
   `Q_rad` are then the radiation part of Re Z alone.
 - `surface_Gamma` per conductor body: Γ = ∫|H|² dA / I² with the full-wave
@@ -511,8 +1206,10 @@ quarter of that frequency, use the axisymmetric results as the uniform-feed limi
 full-wave solve. The m = 0 radiation resistance itself (dominant at low frequency) is exact.
 
 Modelling: superconductors and `conductor` materials are perfect conductors
-(with perturbative RF surface loss when specified in 2D), iron uses the RF secant permeability as in the MQS
-pickup, and every cavity sealed by conductors keeps zero RF flux. When
+(with perturbative RF surface loss when specified in 2D), iron with a legacy (string) law uses the RF secant
+permeability at the static field as in the MQS pickup (also in Γ of its TE surfaces), iron with an object law its
+reversible data at the static field and the sweep frequency (see "Tabulated B-H law", "Full wave"), and every cavity
+sealed by conductors keeps zero RF flux. When
 frequencies are given, the mesh is refined to about 12 nodes per wavelength
 (order 2); `mesh_kh_max` reports the largest k·h and a warning flags coarse
 meshes. Validation: docs/validation/fullwave.md.
@@ -546,7 +1243,10 @@ Results per frequency include `Psi_*`, `Z_*`, `L_H`, `R_rad_ohm`, `Q_rad`, `F_*`
 true GMRES residuals. `fullwave.self_resonances` identifies sign changes of L(ω) between sweep points (an adaptive
 sweep reports its model's poles instead, below);
 `modes` gives closed-sphere eigenmodes with residual, mass-orthogonality and completeness diagnostics.
-In 3D iron uses its linear `mu_r`, without static-bias correction.
+In 3D iron with a legacy (string) law uses its linear `mu_r`, without static-bias correction (the warning "3D full
+wave: iron uses its linear permeability mu_r (no static bias)", decided over all ranks); iron with an object law takes
+its reversible data at the static total field and the sweep frequency, a tensor at each point (see "Tabulated B-H
+law", "Full wave").
 
 **Surface losses (3D).** Every sweep row and every `port_solutions` entry carries the perturbative
 RF surface losses of the conductor and superconductor surfaces at that frequency
@@ -823,7 +1523,7 @@ a `disk` is placed by `center` [x, y] or by `pivot` [x, y] (default [0, 0]), `ar
 + arm (cos, sin)(angle), angle from +x towards +y): a tuning rod on a rotating arm. The meshed domain is the union of
 the regions; its boundary is the cavity wall (material `cavity.wall_material`). Conductor/superconductor regions
 inside are PEC posts and vanes; `curves` are zero-thickness PEC partitions (E_z = 0 on them; TE_z split). Linear
-regions are dielectrics (`eps_r`, `mu_r`, `tan_delta`, `sigma_S_m`). Iron is rejected.
+regions are dielectrics (`eps_r`, `mu_r`, `tan_delta`, `sigma_S_m`). A `soft_magnetic` material is rejected.
 
 | key | meaning |
 |---|---|
@@ -1142,6 +1842,107 @@ estimate and the capacitance C = 1/((2πf)²L_p) that reproduces it. A 3D
 replace the terminal faces) when the design has an `electrostatics` section; `vs_fullwave` is axisymmetric
 only.
 
+## Energies and forces with magnetic materials
+
+Both static engines report the energy, a co-energy or a force potential, and the forces on magnetic bodies, for any
+magnetic law (linear, `knee`, `table`, object laws). Formulas and accuracy: [physics/forces.md](physics/forces.md).
+
+**Without a background.** `energy_J` = ∫ w(B) dV (w = ∫₀^B H db, the stored energy; for a linear material
+B²/(2μ0μ_r)), as before. A design whose static problem has magnetic material (a region of iron, or of a `linear`
+material with μ_r ≠ 1) also reports `coenergy_J` = ∫ (H·B − w) dV: axisymmetric `static.poloidal.coenergy_J` and
+`static.toroidal.coenergy_J`, 3D `static.coenergy_J`. For linear media the two are equal; with saturating iron
+W + W' = Σ I Λ over the windings, ∂W'/∂I = Λ at fixed currents and ∂W/∂Λ = I at fixed linkages. The force on a
+body is +∂W'/∂x at fixed currents (driven windings) and −∂W/∂x at fixed linkages (persistent circuits) and fixed
+fluxoids; with driven and persistent sources together neither is the potential. A design with a persistent circuit
+therefore also reports `interaction_potential_J` without a background (below, with B_bg = 0: W less Σ I Λ over the
+driven windings), so that one potential serves every case.
+
+**With a background.** The stored energy of the reaction field is not defined with a nonlinear law (`energy_J`
+null, "Nonlinear iron in a background field"). What is defined, whatever the laws, is the **interaction potential**,
+axisymmetric `static.poloidal.interaction_potential_J`, 3D `static.interaction_potential_J`:
+
+Π_c = ∫ [ w(B_tot) − |B_bg|²/(2μ0) − B_bg · B_u / μ0 ] dV − ∫ J · (A_u + A_bg) dV − Σ_k I_k Φ_k
+
+with B_u = curl A_u the computed reaction field and B_tot = B_bg + B_u. The integral runs over all space: the
+exterior beyond the mesh (the axisymmetric exterior map, the 3D mapped shell), the elements of superconducting bodies
+(where B_tot = 0 and the integrand is |B_bg|²/(2μ0)), and nothing of the 3D gauge mass. In vacuum the integrand is
+|B_u|²/(2μ0), so the integral converges absolutely. J is the current density of the windings driven at a fixed
+current (standalone windings and `current` circuits); the windings of a `persistent` circuit carry no such term,
+because Π_c is then the Lagrangian at the solution and the circuit's current is its multiplier (the term
+I_c (Λ_c − Λ_target) vanishes). The last sum runs over the superconducting bodies (3D: their loops) with a prescribed
+net current I_k, Φ_k being their total flux (fluxoid). For a linear body without windings Π_c = −(1/2) ∫ M · B_bg dV.
+
+Minus the derivative of Π_c under a rigid displacement or rotation of a body is the force or torque on it **at fixed
+currents in driven windings, fixed linkages in persistent circuits and fixed fluxoids of superconductors**. On one
+mesh it is the derivative with respect to the background: in B_z = B0 + G z, moving the device by d along z is the
+same as changing B0 by G d, so F_z = −G ∂Π_c/∂B0 (a central difference of two solves on the same mesh, without
+remeshing). `interaction_potential_parts` gives `exterior_J` (axisymmetric: beyond
+`exterior_radius_m`, the domain radius; 3D: the mapped shell, beyond its inner radius), `superconductors_J` (the
+superconductors' elements) and `windings_background_J` (−∫ J · A_bg dV of the driven windings) as separate numbers.
+
+**Forces on magnetic bodies.** Each region of magnetic material is one body (axisymmetric engine:
+`forces["iron:<region>"]` for a `soft_magnetic` region, whichever name the design uses, `forces["magnetic:<region>"]`
+for a `linear` one; 3D: `static.forces.magnetic_materials[<region>]`), with
+`method`:
+
+- `"volume (eggshell) Maxwell stress"`: an isolated body (no other magnetic material, winding, superconductor, thin
+  magnetic layer, grid edge, background loop's wire or outer boundary touches it). The force is F = −∫ T ∇g dV over
+  a vacuum layer around the body; the surface integral of the Maxwell traction is kept as `Fz_surface_N` (3D `F_surface_N`). The axisymmetric
+  engine uses the smooth layer of the superconductors (it converges at the energy's rate): `layer_thickness_m` gives
+  its thickness and `layer_min_elements` its thinnest local thickness in element heights; where an obstacle squeezes
+  it, the coded finding `forces.layer_squeezed` says so: a warning below one element next to a superconductor (the
+  body or the squeezing obstacle; there the force's error reached several percent), of kind info below two otherwise
+  (about 1e-4 of the force next to iron or a winding). The 3D engine uses the one-element layer of the
+  vacuum elements that share a vertex with the body (g the P1 function that is 1 on its vertices,
+  `layer_min_elements` 1), more accurate than the smooth layer on the meshes tested, and the smooth layer when that
+  one-element layer meets something other than vacuum.
+- `"surface Maxwell stress with the virtual gap at contacts"`: a body that shares faces with another magnetic region.
+  The force is the gap-opening force: the Maxwell traction of the vacuum field on the body's other faces plus, on each
+  contact face, the stress of an infinitesimal vacuum gap, t = [(B_g·n) B_g − |B_g|² n/2]/μ0 with
+  B_g = B_n n + μ0 H_t (B_n the mean of the two sides' normal components, H_t from the side of lower secant
+  permeability, the mean of the two sides' at equal permeability, so that a bonded contact of one material balances
+  exactly). Opposite forces act on the neighbour. `contact` lists, per neighbour, its part (`Fz_N`, 3D `F_N`), the
+  same part with each side's H_t alone (`Fz_Ht_body_N` and `Fz_Ht_neighbour_N`, 3D `F_Ht_body_N` and
+  `F_Ht_neighbour_N`), the contact's meridional length (`length_m`) or area (3D `area_m2`), and
+  `Ht_jump_relative`, the L2 norm of the difference of the two sides' H_t over the contact relative to that of B_g/μ0
+  (the tangential H is only weakly continuous in the potential formulation; a large value says the contact is not
+  resolved). A contact with a tangential field converges slowly (its part moves by a few percent per halving of the
+  mesh, [physics/forces.md](physics/forces.md), "Accuracy, measured"). The error bar of the contact part is the range
+  spanned by the reported part and the two one-sided parts, not the spread of the two one-sided parts alone: with
+  one nonlinear law on both sides the point-by-point choice of the less permeable side makes the reported part
+  larger in magnitude than either one-sided part, and the reference lay between the reported part and the pair in
+  every case measured. Quote that range and the cluster's residual (below).
+- `"surface Maxwell stress"`: a body that touches another source of stress (a winding, a superconductor: there the
+  traction is −(μ0|H_t|²/2) n with H_t from the body; a layer; the outer boundary). `touches` names what it touches
+  besides its magnetic neighbours, also for a body that has contacts; the axisymmetric engine adds the coded finding
+  `forces.surface_form` of kind info (in `findings` only), the 3D engine a warning.
+
+**Clusters of touching bodies.** Bodies that touch one another, superconducting and magnetic in any mix (windings are
+not bodies here), form a cluster, listed in `forces.clusters` (3D `static.forces.clusters`) with its `bodies` and
+`regions`. The cluster as a whole is isolated, so the volume form around it gives its total: `Fz_N` (3D `F_N` and
+`torque_Nm`), with `method`, `layer_thickness_m` and `layer_min_elements`. Each body's own force stays the surface
+form with the contact tractions, which are opposite on the two sides of each contact, so the bodies' forces add up
+to the surface form around the cluster, `bodies_Fz_sum_N` (3D `bodies_F_sum_N`); `residual_Fz_N` (3D `residual_F_N`)
+is that sum less the total and `residual_relative` its ratio to the cluster's largest force, a lower bound on the
+error of the split (opposite errors of two bodies cancel in it). Above 1 %, and for every cluster with a
+superconductor, the coded warning `forces.contact_split` says so. For a superconductor touching
+magnetic material the split is **not** the force through a closing gap: the stress of a vanishing gap,
+μ0|H_t|²/2, is right on the faces, but a force concentrated along the contact line, where superconductor, magnetic
+material and vacuum meet, is carried by no face traction. A superconducting disc flush on an iron cylinder gave
+per-body forces 300 N off the resolved-gap values (the disc's with the wrong sign), while the cluster's total closes
+with the winding. Quote the cluster's total; for the forces between the bodies, resolve a small vacuum gap between
+them. A cluster that touches a winding, a thin layer, a grid's edge or the outer boundary has no total (`touches`
+names what it touches).
+
+The virtual gap defines the force between touching bodies as the force that opens a vacuum gap between them, the
+holding force of the contact. A resolved gap of width g approaches it as g^α, not as a polynomial in g, with an
+exponent that depends on the regime (measured 0.77 to 0.84 with the flux across the contact, 0.6 to 1.1 with a
+tangential field in saturating iron, 0.3 to 0.4 for μ_r = 20 with a tangential field: the field at the gap's mouth),
+and through a magnetic circuit of length L only for g ≪ L/μ_r. A sweep over meshed gaps therefore needs gaps far
+below that and an extrapolation; Aitken's over halving gaps and the linear one through the two smallest gaps differ
+by 0.2 to 0.7 %, which bounds what such a sweep certifies ([physics/forces.md](physics/forces.md), "Bodies in
+contact").
+
 ## Mechanics and thermal (`mechanics`, `thermal`, axisymmetric and 3D)
 
 Two optional auxiliary analyses run on the same mesh as the magnetostatic solve, each only when its
@@ -1186,14 +1987,47 @@ Small-strain axisymmetric elasticity in (u_r, u_z): ε_rr = ∂_r u_r, ε_zz = �
 - **Lorentz body force** in windings, f = J×B with the total static field. Azimuthal windings:
   f = J_φ(B_z r̂ − B_r ẑ). Poloidal windings: f = −J_z B_φ r̂ + J_r B_φ ẑ.
 - **Maxwell surface pressure** on superconductors, t = −(B²/2μ0)n̂ with B on the vacuum side (the
-  same integral as `forces`). A zero-thickness superconducting sheet (`curves`) reports no stress of
+  same surface integral as the body's `distributions`). A zero-thickness superconducting sheet (`curves`) reports no stress of
   its own, but its surface traction (B_in² − B_out²)n̂/(2μ0) **is** applied to whichever region it
   lies on (`mechanics.magnetic_pressure_sheets` lists the sheets that load the structure; a sheet
   with no structural region on either side gets a warning saying the load goes nowhere). Only the
   pressure part of the Maxwell traction is applied: the full traction has an extra (B·n̂)B/μ0, which
   vanishes identically on an ideal superconductor, and
   `checks.maxwell_traction_Bn_over_B_max` reports how large |B·n̂|/|B_poloidal| actually is on those
-  faces (4e-14 on the validation case).
+  faces (4e-14 on the validation case). On a face shared with magnetic material the pressure is μ0|H_t|²/2
+  with H_t from the material (the stress of a vanishing vacuum gap, as in the force). The load is the surface
+  traction, so its resultant is the surface form of the force, not the reported one (the volume form,
+  [physics/forces.md](physics/forces.md)): `checks.magnetic_pressure_net_load` lists per superconducting body
+  the applied surface load (`applied_Fz_N`; 3D `applied_F_N`) next to its force (`force_Fz_N`; 3D `force_F_N`) and
+  the load scale. The net load is then corrected to the force, as for magnetic bodies (below).
+- **Magnetic loads on magnetic bodies** (iron, or a `linear` material with μ_r ≠ 1, with a `mechanical` block;
+  [physics/forces.md](physics/forces.md), "Magnetic loads for the mechanics"): the Maxwell traction on every face
+  of the region whose other side is another region (the vacuum traction of that side's field; the virtual-gap
+  traction on a face shared with another magnetic region, equal and opposite on a bonded contact; −(μ0|H_t|²/2)n̂
+  on a face shared with a superconductor) and the **interior magnetic stress** τ = sym(H Bᵀ) − π I as the volume
+  load −∫ τ : ε(v) dV, which has no resultant and no moment. π = μ0|H|²/2 (the dipole, or Kelvin, form) by default;
+  `"magnetic_stress_form": "minkowski"` selects π = H·B − w. A surface traction alone is not offered (it would
+  strain a weakly magnetic body by the free-space Maxwell stress). **Net loads**: for each group whose force is a
+  volume form, an isolated magnetic body, an isolated superconducting body or a cluster of touching bodies (its
+  total; all its regions structural), the difference between that force and the resultant of the magnetic surface
+  loads applied to the group (in 3D also the torque) is added as a body force over the group (uniform; in 3D plus
+  the field of a rigid rotation about its centroid), so that the applied net load is the reported force.
+  `checks.magnetic_net_load` lists per group the `bodies`, `regions`, the surface loads' resultant
+  (`applied_surface_Fz_N`; 3D `applied_surface_F_N` and `applied_surface_torque_Nm`), the force, the correction and
+  the load scale (the integral of the loads' magnitude); the coded finding `mechanics.net_load_correction` gives the
+  correction's ratio to the load scale: info from 1e-3 to 1e-2 (the surface form's error at practical meshes), a
+  warning above (the surface load is poorly resolved; for touching bodies with a superconductor, the force along the
+  contact line that the split misses). A cluster only some of whose bodies are structural gets no correction (its
+  total cannot be applied to a part of it): the load applied to the structural bodies is their part of the surface
+  split, which for a superconductor on magnetic material is not the closing-gap force, and the coded warning
+  `mechanics.cluster_partly_structural` says so. `mechanics.magnetic_traction_bodies` lists the
+  loaded regions (and `mechanics.magnetic_stress_form` the form used); a magnetic region without a `mechanical`
+  block is named in a warning. The reported stresses are the **total** stress, τ included. A structural region
+  that is magnetic and carries a winding's current is refused with the code `mechanics.magnetic_current_region`
+  (div τ already contains the force on the current, which the Lorentz load would add again). The magnetic loads take
+  the law at the static field: where it is not finite there (a static solve that ended with `law_not_finite`), the
+  loads are not finite, the elasticity is not solved, `mechanics` is null (present), its other findings and warnings
+  are left out, and the coded warning `mechanics.load_not_finite` says so.
 - **`pressures`**: a uniform normal pressure (positive = compressive) on the faces region `on` shares
   with region `from`, or with the non-structural surroundings (`"from": "vacuum"`, the default).
 - **`cooldown`**: the uniform stress-free strain −α of each material.
@@ -1239,7 +2073,8 @@ sink; `heat_removed_W` (what the absorbing sinks take, i.e. the cold-stage heat 
 scaled by the largest of the three.
 
 `Results.sample_mech(r, z)` samples `u_r`, `u_z`, `sigma_rr`, `sigma_zz`, `sigma_hoop`, `sigma_rz`,
-`von_mises` and `T_K`, with `in_structure` / `in_thermal_domain` flags. Outside the structure, outside
+`von_mises` (the total stress), `tau_rr`, `tau_zz`, `tau_hoop`, `tau_rz` (its interior magnetic part, 0 outside
+magnetic material) and `T_K`, with `in_structure` / `in_thermal_domain` flags. Outside the structure, outside
 the thermal domain or outside the mesh the value is **NaN**, not 0 (0 is a legitimate displacement and
 0 K a legitimate temperature). Validation:
 [validation/mechanics_thermal.md](validation/mechanics_thermal.md); formulation and limitations:
@@ -1368,8 +2203,10 @@ The same keys, material blocks and result layout, solved with H1 elements of ord
   loads warns (the assembly cannot be in equilibrium). Parts that touch only along an edge or at a point are a
   mechanism and are rejected.
 - **Loads**: Lorentz f = J×B in windings with the static source current density J of the 3D solve (azimuthal,
-  poloidal and `loop` windings, circuits); Maxwell pressure on superconductor faces (B from the field side);
-  `pressures`; `cooldown`.
+  poloidal and `loop` windings, circuits); Maxwell pressure on superconductor faces (B from the field side;
+  μ0|H_t|²/2 on a face bonded to magnetic material; its net value per body is listed next to the body's force in
+  `checks.magnetic_pressure_net_load`, and net loads are corrected to the reported forces, `checks.magnetic_net_load`,
+  as in the axisymmetric engine); `pressures`; `cooldown`.
 - **`mechanics.external_field`**: a prescribed static field in the format of `fullwave.source`
   (`{"file": ...}` or an inline `{"kind": "segments" | "uniform" | ...}`) added to B in the **Lorentz load of the
   windings only**: the field of sources that are not in the model (e.g. the other coils of a toroid when one
@@ -1560,8 +2397,7 @@ its own round-off). The same numbers appear in `checks` as "Newton's third law:
 total axial force on all bodies". `caveats` lists what invalidates it: an
 external `background` field (its source is outside the model), nonlinear iron
 (the iron force is the Maxwell stress just outside, which converges slowly at
-corners) and poloidal windings (no self-force estimate). On CORE the residual
-is dominated by the slowly converging Maxwell pressure on the cavity.
+corners) and poloidal windings (no self-force estimate).
 
 ## HTS critical state (`hts`, axisymmetric)
 
@@ -1641,7 +2477,12 @@ again, until the watched quantities change by less than `tol` between cycles or 
 error per cycle (the energy-norm estimate; with `"Gamma"` watched in 3D it includes the surface term below);
 the last change is an error bar on the reported numbers.
 - **`watch`:** the quantities of the stopping test, from `"Psi"`, `"L_p"`, `"W_mag"` (the
-  default is all three) and `"Gamma"`.
+  default is all three) and `"Gamma"`. A design with a background field and a nonlinear law watches the reaction's
+  secant form in place of `W_mag` (see "Nonlinear iron in a background field").
+  - **Nothing to converge (a background with a nonlinear law, axisymmetric).** For such a design, when none of the
+    watched quantities is nonzero in two successive cycles (for example `watch: ["Psi", "L_p"]` without a pickup),
+    the loop stops: `results.adapt.converged` is false, and `results.adapt.reason` and a warning say so. Every other
+    design keeps the stopping test it had (zero changes count as converged).
   - **What `"Gamma"` compares.** It compares the pickup's losses (`pickup.losses`): the R_eff at the band bottom
     f_min of the surfaces with `rf` data, which use `Gamma_magnetoresistance` where it applies. Without rf data it compares every
     surface's Γ. Surfaces below 1 % of the total are skipped, so a negligible one cannot hold the loop.
@@ -1813,15 +2654,202 @@ for an enabled region of a document meshed here, that is, without `mesh.file`; t
 keys in sorted order (the core keeps JSON objects sorted; the order of keys carries no meaning in JSON), so a patch of a
 hand-formatted file rewrites it in that order.
 
+## Static nonlinear solves: the `solver` key, the record, non-convergence
+
+A design with a nonlinear magnetic law (a material of kind `soft_magnetic`) solves its static field by Newton's method: the
+axisymmetric poloidal field (2D), the 3D field, and, for iron in a static toroidal field, a pointwise secant fixed
+point. The optional root key `solver` sets how; every key may be left out (the engine's default):
+
+```json
+"solver": {"static": {
+  "initial_guess": "linear",
+  "continuation": "auto",
+  "newton_rtol": 1e-9,
+  "max_iterations": 40,
+  "gauge_refresh": 3,
+  "linear": {"tolerance": "eisenstat_walker", "preconditioner": "tangent", "krylov": "pcg", "lagging": 3}
+}}
+```
+
+| key | default | meaning |
+|---|---|---|
+| `initial_guess` | 2D `"zero"`; 3D `"transparent"` with a background, else `"linear"` | the start of the first Newton stage: `"zero"` (y = 0; axisymmetric designs only), `"transparent"` (one linear solve with iron at the vacuum permeability, so that it starts at the background plus the field of the other sources), `"linear"` (iron at the material's `mu_r`, an object law's initial permeability; with a background, its linear load), `"secant_background"` (iron at its secant permeability at the background, per quadrature point; needs a `background`) |
+| `continuation` | `"auto"` | `"auto"`: one stage at the full drive; only if it stops at the iteration cap, a continuation in a drive factor follows (below). `{"scale": "sources", "factors": [f_1, ..., 1]}`: the explicit schedule, strictly increasing in (0, 1] and ending at exactly 1; `[1]` switches continuation off |
+| `newton_rtol` | each engine's own rule | a stage converges when its relative residual is at most this after a step of at least 1/4 (in (0, 1e-3]); 2D against the residual of the stage's drive at y = 0, 3D against max(\|b\|, \|f_bg\|) (a design driven only by its superconducting bodies, with neither: against \|K u_e\| on the free DOFs, the load that the bodies' values u_e put there through the linear operator) |
+| `max_iterations` | 2D: `AXMP_AXI_MAX_NEWTON` or 60; 3D: 40; toroidal secant iteration: 30 | the cap per stage (1 to 1000; it overrides `AXMP_AXI_MAX_NEWTON`); for the toroidal secant iteration the cap on its passes |
+| `gauge_refresh` | automatic | the proximal gauge refresh (3D designs only): n (1 to 3) forces up to n stages, 0 forbids it; without the key it runs, up to 3 stages, where the gauge-bias estimate exceeds 1e-6 (see "Nonlinear iron in a background (3D)") |
+| `linear` | absent | the options of the linear solves inside the 3D Newton iteration (3D designs only; below). Absent or present, the options take their defaults; the record `static.nonlinear.linear` is written when the key is present or the steps are inexact. A design outside the scope rule below without the key is solved exactly as before the options existed, with no record |
+
+**`solver.static.linear` (3D).** Each Newton step solves the tangent system K_T du = −F with AMS-preconditioned
+Krylov iterations. The options (each optional):
+
+| key | default | meaning |
+|---|---|---|
+| `tolerance` | `"eisenstat_walker"` within the scope rule, else `"fixed"` | `"fixed"`: every step solved to the solver's tolerance (1e-11, `AXMP_SOLVER_TOL`). `"eisenstat_walker"`: inexact Newton, the step of iteration k solved to the forcing term η_k of Eisenstat and Walker (1996, choice 2: γ = 0.9, α = 2, with their safeguard against a fast fall and Kelley's (1995) against oversolving the last step, never tighter than 1e-11), at most `eta_max` and `eta_max` for the first step of a stage. Under the default cap 1e-2 the forcing term is 1e-2 until the residual drops more than about tenfold in one step, then 0.9 (r_k/r_{k-1})^2, raised by Kelley's floor near the stopping test; the fast-fall safeguard never acts below the cap. The tolerance is the Krylov method's own relative reduction (PCG: of the preconditioned residual), so a step whose true relative residual \|K d + F\| / \|F\| is above 0.3 is solved again tenfold tighter (measured up to 17 times the forcing term at 1e-2). With it a stage converges on the residual test alone (not on the step size). The lift solves of superconducting bodies with a prescribed net current stay at 1e-11 (they enter the constraint of the net current) |
+| `eta_max` | `1e-2` | the largest forcing term, and the first of each stage, of `"eisenstat_walker"` (in (0, 1); recorded in `static.nonlinear.linear`). Eisenstat and Walker's 0.9 (first 0.5) leaves the steps too loose at a sharp knee: at μ_r 5e4 the solve does not converge with 0.9 or 0.1 without the fallback below, and takes about the exact iteration's number of steps from 3e-2 down to 1e-3 (docs/validation/ams_robustness.md, "The largest forcing term"). Ignored with `"fixed"` |
+| `preconditioner` | `"tangent"` | the operator AMS is built on: the Newton tangent being solved, or `"secant"`, the isotropic secant operator ν(\|B_tot\|) I at the same iterate (the linear reluctivity elsewhere), which is cheaper to precondition but differs from the tangent where the law is anisotropic (a saturating knee: up to μ_r), so the iteration count can grow (docs/validation/ams_robustness.md) |
+| `krylov` | `"pcg"` | `"pcg"` or `"fgmres"` (flexible GMRES, restart 50) for the Newton stages' solves; without the key `AXMP_SOLVER_FGMRES` decides, as for every other solve |
+| `lagging` | `0` | 0: an AMS hierarchy built for every Newton step. A factor f in [1, 100]: the hierarchy is kept while a step's Krylov iterations per requested decade of reduction stay at or below f times those of the step that built it (each stage builds its first one; both counts are taken as at least 10 iterations, below which a solve measures CG's start-up rather than the hierarchy). A kept hierarchy serves every solve of the step: the step solve, its retries and the lift solves. Experimental: it paid off on the smooth laws at low μ_r only (docs/validation/ams_robustness.md); only the step's first solve on a kept hierarchy is capped at the rule's budget and repeated on a new one when it fails, while the lift solves and the retries on it run uncapped and a failure there ends the stage `linear_solve_failed` (measured on the ring: lifts of 409 to 416 PCG iterations on the kept hierarchy against 33 on a fresh one) |
+
+**The default tolerance (scope rule).** Without a written `tolerance` the steps are inexact (`"eisenstat_walker"`,
+`eta_max` 1e-2) when the design's Newton steps are solved with PCG (`krylov` `"pcg"`, or not written and
+`AXMP_SOLVER_FGMRES` off) and AMS built on the tangent for every step (`preconditioner` `"tangent"`, `lagging` 0), its
+laws have an energy (every 3D law today: an isotropic B-H curve), and it has no free master (a superconducting body
+with a prescribed net current: its lift solves stay at the fixed tolerance, so inexact steps did not pay, and the
+masters' increments are not covered by the descent argument) and no circuit. Elsewhere the fixed tolerance, until
+measured. The record says which (`tolerance_source` `"default"` or `"given"`, and `fixed_because`: `free_masters`,
+`circuits`, `fgmres`, `secant_preconditioner`, `lagging` or `law_without_energy`). `"tolerance": "fixed"` switches
+inexact steps off. Measured (docs/validation/ams_robustness.md): the Newton stages take a median 0.16 of the exact
+iteration's Krylov iterations; a design may take a few more Newton steps (the steps are looser, and a stage converges
+on its residual alone), and a solve that does not converge with inexact steps runs again with exact ones (the
+fallback below), so a failure is reported after about twice the time.
+
+Under `"eisenstat_walker"` every direction of a step solve is checked for descent (its slope along the merit,
+g·d < 0, computed after the step's gradient part is removed) before the line search; one that is not is solved again
+from zero a hundredfold tighter, down to 1e-11; at 1e-11 the line search refuses it. PCG from zero decreases its own
+linear model (b·d = d·K d > 0 for the system it solves, at any iteration count), and the computed slope (after the
+step's gradient part is removed, as the exact adjoint of the right-hand side's cleaning) is that value up to the H1
+solves of the projection and, with free masters, the masters' increments; the check guards what remains. (Before the
+projection used the step's free entries only, a free master's lift on the essential DOFs made the slope positive near
+convergence on G0's `iron3d_order1`: +6.4e-9 J against the model's −6.7e-9 J, at every tolerance.) With FGMRES a negative slope
+carries no bound on the angle to the Newton direction: inexact Newton with FGMRES is empirical (measured on the
+study's designs only). **Fallback**: when the drive's inexact stages do not converge (for any reason but
+`law_not_finite`; after the extension of a capped first stage and the continuation have run), the stages run again
+from the initial guess with fixed-tolerance steps before the outcome is reported, so inexact steps can cost time but
+cannot make a solve fail that converges with exact steps (the rerun is the exact iteration itself; from the kept
+iterate there would be no such guarantee). A gauge-refresh stage that does not converge is run again from its start
+with fixed-tolerance steps likewise. The record says so (`fallback_to_fixed`), and the discarded steps are counted in
+`static.nonlinear.linear.fallback`. A failure is then reported after about twice the time.
+A loose step solve is not a failure: it fails only when the Krylov method does not converge within its iteration
+cap and its true relative residual is not below max(1e-6, its tolerance) (no warning and no entry in
+`solver.max_relative_residual` otherwise; its residual is in the history). A step solve on a kept hierarchy may
+take at most the lagging rule's budget of iterations (f times those of the step that built the hierarchy, per
+requested decade): one that does not reach its tolerance within it, or fails, is repeated once on a new hierarchy
+(`"rebuilt_after_failure"`), and the rest of that stage builds a hierarchy for every step (a hierarchy that went stale
+once does not last while the iron's tangent moves). Every decision is taken on quantities identical on every MPI rank (norms
+reduced over the ranks, Krylov counts). The options change the solution only within the accuracy of the Newton
+stopping test, and that is a relative residual, not a field accuracy: in unsaturated high-permeability iron a residual
+r bounds the field only to about c μ_r r (measured at μ_r 5e4: a fixed-tolerance run stopped at r = 9.3e-13 had a
+field 3.6e-7 from a tightly converged solution at one point of the wall, c ≈ 8; the inexact run of the same design was
+closer), so two converged runs may differ by that much there. `last_step_field_change` gives the size of the last step,
+which after a superlinear iteration bounds the distance of the iterate before it to the solution. What the options
+change is the cost (measured in docs/validation/ams_robustness.md, "Nonlinear static solves").
+
+Refusals (at `validate`, with the JSON pointer of the value): an unknown key ("Allowed fields here: ..."), an initial
+guess that is not one of the four, `"zero"` in a 3D design, `"secant_background"` without a background, a
+`continuation` string other than `"auto"`, an explicit schedule without `"scale": "sources"` or whose factors are
+empty, not strictly increasing, outside (0, 1] or not ending at 1, `newton_rtol` outside (0, 1e-3], `max_iterations`
+not an integer 1 to 1000, `gauge_refresh` in a 2D design or not an integer 0 to 3, `linear` in a 2D design (the
+axisymmetric engine factorizes its tangent) or not an object, `linear.tolerance`, `.preconditioner` or `.krylov` not
+one of its two names, `linear.lagging` not a number (a string or a boolean) or neither 0 nor in [1, 100],
+`linear.eta_max` not a number in (0, 1). A model
+document (one with `physics`) refuses `solver` (`model.em_sections_not_combinable`).
+
+**Stages and continuation.** A stage at factor f solves the design with *every* drive multiplied by f: winding
+currents, the background (wherever it enters: the law at the total field, the merit, the superconducting bodies'
+offsets −f Π(A_bg)), fixed fluxoids, prescribed net currents, circuit targets and their background linkage. The
+automatic continuation starts only after the iteration cap at the full drive. A capped full-drive stage that is still
+progressing (the smallest residual of its last three iterates at most 1e-4 of the residual of its drive: Newton's
+endgame, typically the last active-set changes of a law with a kink, where the residual is not monotone while the merit
+falls) is first extended once from its own iterate, with another `max_iterations` (a stage marked
+`"extension": true`), and a converged extension ends the solve without continuation. The rule is a heuristic of bounded
+cost: at most one more cap of iterations, the first stage only.
+The continuation then runs from factor 0 with a step of 1/2: a trial factor min(1, accepted + step) started from the
+last accepted stage, after which the step is the one actually tried (so no stage runs twice from the same state); a
+converged trial is accepted and the step doubles; a trial at the cap is discarded and the step halves, and below
+2^-10 the solve ends with `continuation_step_underflow`. Any other reason ends the solve at once (continuation never hides it). A solve that
+converged through continuation says so in `warnings` ("nonlinear static solve: converged through continuation ...").
+
+**A failed linear solve.** A Newton step whose linear solve misses its tolerance (3D: a true relative residual not
+below 1e-6 for the step or for a prescribed net current's lift; with `solver.static.linear.tolerance`
+`"eisenstat_walker"` a step solve fails only when its Krylov method does not converge and its true relative residual
+is not below max(1e-6, its tolerance); 2D: a factorization that fails) ends the stage with `linear_solve_failed` and
+keeps the iterate of the last completed step; the 3D solve used to continue from such a step with a warning. (A
+failure of the very first 2D factorization, with nothing solved, still raises.)
+
+**Line search.** Newton steps are damped by an Armijo search on the stage's merit (sufficient decrease with
+c1 = 1e-4; within the merit's round-off, a step that lowers the residual). When no trial qualifies the iterate is
+kept and the stage ends with `line_search_collapsed`, unless the kept iterate already meets the stage's stopping test
+(as the iteration cap's final state is judged): then it has converged. After a collapse a directional-derivative check
+compares the merit's central difference along the step with the residual's slope (`directional_derivative_check`). On
+a convex problem with a consistent law a collapse means an inconsistency (a law whose energy does not integrate its H)
+or a slope below the merit's round-off, not a hard problem, and the check says which: it is aware of the merit's
+round-off and says whether its verdict is conclusive.
+
+**The record** `static.nonlinear` (2D and 3D, every solve with a nonlinear law; the 2D `static.poloidal.solver` record
+is unchanged):
+
+| key | value |
+|---|---|
+| `converged`, `newton_iterations`, `relative_residual` | of the last stage run; when `state_factor` < 1 and a stage was accepted, these (and the 3D `history`) describe that last, failed stage, not the written state, which is the accepted stage's (`continuation.steps` lists both) |
+| `state_factor` | the drive factor of the written state: 1 when converged; otherwise the last accepted stage's (`continuation.reached_factor`) when one converged, else the last stage's factor. Every output is the design's at that factor |
+| `history` (3D) | the last stage's iterations (`merit_J`, `slope_J`, `step`, `halvings`, `accepted_by`, `merit_after_J`, `roundoff_J`, `update`); a collapse adds an entry with `step` 0 and `accepted_by` `"none"`. With the record `linear` each entry adds `forcing_term` (η_k; 1e-11 with `"fixed"`), `linear_tolerance` (of the solve that gave the direction used, after descent retries), `krylov_iterations` (the step's solves, retries and a repeat included, not the lifts), `linear_relative_residual` (true, of that solve), `descent_retries`, `residual_retries` (solves repeated tenfold tighter for a true residual above 0.3), `preconditioner` (`"built"`, `"reused"`, `"rebuilt_after_failure"`), with `lagging` the count the lagging rule took for the step (`lagging_count`), and `lift_solves` (per free master: `tolerance`, `krylov_iterations`, `relative_residual`) |
+| `line_search` | `"armijo"` |
+| `initial_guess` | the start used |
+| `total_newton_iterations` | every Newton iteration of the solve: the stages and the gauge-refresh stages |
+| `reason` | only when not converged: `iteration_cap`, `line_search_collapsed`, `linear_solve_failed`, `law_not_finite` (a law value or the residual not finite; the last finite iterate is written; also the static toroidal field's secant iteration when the law has no finite B for the iron's H, or is not finite there), `continuation_step_underflow`, or `law_out_of_range` |
+| `continuation` | when `solver.static.continuation` is given or the automatic continuation ran: `mode` (`"auto"`, `"factors"`), `started_after` (`"iteration_cap"` or null), `reached_factor`, `newton_iterations`, and per stage `factor`, `from_factor`, `converged`, `reason`, `newton_iterations`, `relative_residual`, the stage's final merit (`merit_J` in 3D, `merit_J_per_rad` in 2D) and `extension` (true on the extension of a capped first stage). Also written when an extension ran |
+| `directional_derivative_check` | after a collapse that ends the solve: `slope` (the residual's, along the step), `finite_difference_slope` (the central difference at `step` h, one of 1, 0.1, ..., 1e-4 of the step), `relative_difference`, `roundoff` (the merit's round-off scale r), `passed`, `conclusive`: an h resolves the comparison when \|slope\| h ≥ 100 r, and there the two agree when \|fd − slope\| ≤ 1e-2 max(\|slope\|, \|fd\|) + r/h; the verdict is taken on resolved h only: passed (conclusive) at the largest resolved h that agrees, failed (conclusive) at the smallest resolved h when every resolved h disagrees; when no h resolves (the slope within the merit's round-off) h = 1 is reported with `conclusive` false, `units` (`"J"`, `"J/rad"`) |
+| `fallback_to_fixed` (3D) | when the drive's inexact stages did not converge and ran again with fixed-tolerance steps: `after_iterations` (the inexact steps, discarded), `stages` (the inexact run's stages), the inexact run's `reason` and its `warnings` (moved here: `warnings` and `solver.max_relative_residual` of the result are the exact run's alone); the `continuation` record and `history` are the exact run's, `solver.solves` lists both runs' solves. A gauge-refresh stage run again carries the same key (`after_iterations`, `reason`) in `gauge_refresh.stages` |
+| `last_step_field_change` (3D, with the record `linear`) | the last accepted Newton step's largest relative change of the field in the law's regions, max \|t curl du\| / \|B_tot\| over their quadrature points (\|B_tot\| floored at 1e-6 of its largest value there); null without a step. After a superlinear iteration it bounds the distance of the iterate before that step to the solution, so it says how far the written field may be from the converged one, which the residual test does not: in unsaturated iron it bounds the field only to about μ_r times the relative residual |
+| `regions` | per region with a nonlinear law, at the final state and the total field: `volume_m3` (2D: of revolution), `mu_r_initial`, `B_max_T`, `B_mean_T` (volume mean of \|B\|), `H_max_A_m`, `mu_r_secant_min/max` (B/(μ0 H)), `mu_r_differential_min/max` (1/(μ0 dH/dB)), `saturated_fraction` (the volume where the differential susceptibility μ_d − 1 is below a tenth of the initial one, μ_i − 1; for a law whose permeability first rises above μ_i this is deep saturation), `beyond_data_fraction` (the volume where \|B\| exceeds the law's data), `extrapolated_points`; in a region where the law is not finite at some quadrature point (a `law_not_finite` state), `law_not_finite_points` (their count), and the law's values `H_max_A_m`, the permeability extremes and `saturated_fraction` are null |
+| `gauge_refresh`, `gauge_bias_estimate` (3D) | below |
+| `linear` (3D, with `solver.static.linear` or inexact steps) | the cost of the Newton stages' linear solves, totals over every stage (continuation and gauge-refresh stages): the options used (`tolerance` with `tolerance_source` and, for a default fixed tolerance, `fixed_because`, `preconditioner`, `krylov`, `lagging`, `eta_max`, and the forcing constants `forcing`), `newton_steps` (= `total_newton_iterations`; the steps that a fallback discarded are not in it), `ams_setups` (every hierarchy built for the Newton stages: steps, repeats, retries and lifts), `operator_assemblies` (one tangent per step, plus one secant per hierarchy with `"secant"`), `krylov_iterations` (steps, retries and lifts), `lift_krylov_iterations`, `descent_retries`, `residual_retries`, `lagged_failures`, `fallback` (`solve`: whether the drive's stages ran again with fixed-tolerance steps, `stages`: the gauge-refresh stages run again, and the inexact `discarded_steps` of both), `guess` (`krylov_iterations`, `seconds` of the initial guess's solves; after a fallback, of the exact run's guess), and the wall times `newton_seconds`, `ams_setup_seconds`, `krylov_seconds`, `assembly_seconds`, `line_search_seconds` (means over the ranks) |
+
+The toroidal secant iteration records `converged` and, at its cap, `reason` `"iteration_cap"` in
+`static.toroidal.solver`; when the law is not finite at the iron's field it records `reason` `"law_not_finite"` and
+`law_not_finite_points` (the quadrature points where B(H) or H(B) is not finite at the last pass's field), and the
+results are those of the last finite pass.
+
+**Results of `law_not_finite`.** The written state is one where the law is not finite at some quadrature points (with
+the drive's first iterate already beyond the law's finite range, the starting state). Every output that evaluates the
+law there is null, the rest finite: the residuals of that state (`static.nonlinear.relative_residual`; 2D
+`static.poloidal.solver.final_residual` and `relative_residual`, `checks[].relative_residual`), the law's energies (2D
+`static.poloidal.energy_J`, `energy_quadratic_J`, `reaction_secant_form_J`, `coenergy_J` and
+`interaction_potential_J`; 3D `static.energy_J`, `static.reaction_secant_form_J`, `coenergy_J` and
+`interaction_potential_J`) and what takes them (`coupling.W_mag_J` and `g_factor`, the benchmarks'
+`W_mag_at_req_J` and `cost`), the net currents of superconducting bodies next to the iron (2D
+`static.poloidal.bodies[].net_azimuthal_current_A`, 3D `static.bodies[].generators[].net_current_A`), the forces whose
+stress takes the law there (in `forces`, and the closure check in `checks`), the law's values in the regions where it
+is not finite at some point (`static.nonlinear.regions.<region>.H_max_A_m`, `mu_r_secant_min` and `_max`,
+`mu_r_differential_min` and `_max`, `saturated_fraction`; `law_not_finite_points` counts those points), and in 3D
+`static.nonlinear.gauge.estimated_relative_bias` and `gauge.region` (the estimate needs the tangent at that state: its
+`solve` records `"skipped"`), and `static.nonlinear.last_step_field_change` when no step was accepted (null without a
+step, as always), and the mechanics when it loads magnetic material (`mechanics` null, with the coded warning
+`mechanics.load_not_finite`). The problems linearized about that state use the iron's initial (linear) permeability instead: the
+pickup problems, with their wall losses and `pickup.L_p_data_uncertainty_H` (no term along the static field), the
+windings' incremental inductances (`static.inductance.incremental_H_per_turn2`; the apparent ones are null, the state
+not being the design's), the full wave's object laws (their reversible data without the static solution's field), and
+in 2D the toroidal problems' permeability of iron in the poloidal field. A 3D linear
+system that is not finite (a law that is not finite where the operator or the load evaluates it) is not solved: it is a
+failed solve with `not_finite: true` in its record (`solver.solves[]`, null `relative_residual`) and a warning, and a
+Newton step whose system is not finite ends the stage with `law_not_finite`. In the 2D history
+(`static.poloidal.solver.history`), `merit_J_per_rad` is the line search's merit per radian (with a background, the
+reaction's merit, not an energy).
+
+**Non-convergence (status `not_converged`).** A static nonlinear solve that ends without converging still writes its
+results, from the last accepted stage's state when a stage converged (a solution of the design at that drive factor),
+else from the last stage's iterate, and every output is the design's at that state's factor, `state_factor` (the
+background and the windings' current density included; the 2D per-ampere quantities divide by the design's currents).
+It marks them: the top level, every derived block present (`coupling`, `fields`, `forces`, `pickup`, `fullwave`) and
+every benchmark entry carry `"status": "not_converged"` (a block with a status of its own, as the 3D full wave's
+`"provisional"`, keeps it and carries the mark as `"static_status"`; the full wave's magnetic source is the static
+field), and `warnings[0]` starts with `nonlinear static solve not converged (<reason>)`. Sensitivities of such a
+solve, and finite differences through one, are refused; the MCP optimizer counts it as a failed evaluation. `axmp solve` exits with **exit status 3** on every rank, its summary
+(stdout and the status file) keeps `"ok": true` and adds `status` and `reason`; `Results.status`,
+`Results.converged` and `Results.reason` read them. A converged solve carries none of these keys. A failure of the very
+first linear solve of the axisymmetric engine (nothing solved) is still an error (exit status 1).
+
 ## Results (`results.json`)
 
 | key | contents |
 |---|---|
-| `coupling` | Ψ (SI and natural), L_p, 𝓕, W_mag, g, device size |
-| `static` | static solves: energies, superconductor fluxes and net currents, circuits, solver diagnostics |
-| `pickup` | pickup inductance (two independent estimates for azimuthal pickups); `losses`: the RF surface-loss factor Γ per conductor surface and, with `rf` data, R_eff, Q and T/Q (2D and 3D; see `pickup.losses` under Materials) |
+| `status` | only when a static nonlinear solve did not converge: `"not_converged"` (`"law_out_of_range"` with a law that refuses its state); then `coupling`, `fields`, `forces`, `pickup`, `fullwave` and every `benchmarks[]` entry carry the same `status` (or `static_status` beside a status of their own), `warnings[0]` names the reason and `axmp solve` exits with status 3 (see "Static nonlinear solves") |
+| `coupling` | Ψ (SI and natural), L_p, 𝓕, W_mag, g, device size (`W_mag_J` and `g_factor` null when the stored energy is not defined: a background field with nonlinear iron, see "Background field") |
+| `static` | static solves: energies, superconductor fluxes and net currents, circuits, solver diagnostics (with a background and nonlinear iron, `poloidal.energy_J` null and `poloidal.reaction_secant_form_J`; with a background or a persistent circuit, `poloidal.interaction_potential_J` and `interaction_potential_parts`; without a background and with magnetic material, `poloidal.coenergy_J` and `toroidal.coenergy_J`: "Energies and forces with magnetic materials"); `static.nonlinear`: the record of a nonlinear solve (initial guess, stages, totals, `reason`, saturation statistics per region; see "Static nonlinear solves"); `static.inductance`: the incremental and apparent inductances per turn squared of a design with an object-form B-H law (see "Tabulated B-H law") |
+| `pickup` | pickup inductance (two independent estimates for azimuthal pickups); `losses`: the RF surface-loss factor Γ per conductor surface and, with `rf` data, R_eff, Q and T/Q (2D and 3D; see `pickup.losses` under Materials); `small_signal`: the small-signal model of each object-form B-H law |
 | `fields` | peak \|B\| overall (with location) and per region; superconductor surfaces: peak, its location, `superconductor_surface_regular_T` (excluding 3 element sizes around sharp corners), `superconductor_sharp_corners` (convex corners with interior angle < 150°, sheet edges) |
-| `forces` | per winding `Fz_N` and `radial_force_per_radian_N` (hoop tension), and for a powered azimuthal winding `Fz_self_N` (the numerical self-force; exactly zero in theory, so the error bar on `Fz_N`) and `Fz_excluding_self_N` (the force from every other source — the number to quote for a linear design). Maxwell-pressure `Fz_N` on each superconductor (`superconductor:<body>`), iron body (`iron:<region>`) and magnetizable linear body (`magnetic:<region>`, a `linear` material with mu_r != 1). `closure` is the Newton's-third-law sum over all bodies, which must vanish. `distributions` holds the distributed load of each body (see below) |
+| `forces` | per winding `Fz_N` and `radial_force_per_radian_N` (hoop tension), and for a powered azimuthal winding `Fz_self_N` (the numerical self-force; exactly zero in theory, so the error bar on `Fz_N`) and `Fz_excluding_self_N` (the force from every other source — the number to quote for a linear design). `Fz_N` on each superconductor (`superconductor:<body>`: the volume ("eggshell") form of the Maxwell stress over a vacuum layer around the body, which converges at the energy rate; `method` says which form `Fz_N` is: the surface integral of the magnetic pressure when the body touches a winding, magnetic material, another superconductor, the outer boundary, the edge of a grid background or the wire of a background loop, with a warning; `layer_thickness_m` the layer of the volume form; superconducting regions that share a face are one body, named after the alphabetically first, with `regions` listing them; the surface integral of the pressure is the integral of the regions' `distributions`, but for the contact traction on faces shared with magnetic material; [physics/forces.md](physics/forces.md)), `Fz_N` on each iron body (`iron:<region>`) and magnetizable linear body (`magnetic:<region>`, a `linear` material with mu_r != 1): the volume form over a vacuum layer for an isolated body (`Fz_surface_N` the surface integral of the Maxwell traction, `layer_thickness_m` the layer), the surface traction with the virtual gap at contacts for a body in contact with another magnetic body (`contact`: per neighbour `Fz_N`, `Fz_Ht_body_N`, `Fz_Ht_neighbour_N`, `length_m`, `Ht_jump_relative`), the surface traction for a body that touches another source (`touches`); `method` says which; `clusters`: the total of each cluster of touching bodies by the volume form around it, with the residual of the bodies' split ("Energies and forces with magnetic materials"). `closure` is the Newton's-third-law sum over all bodies, which must vanish. `distributions` holds the distributed load of each body (see below) |
 | `windings` | flux per turn and ampere-turns of each azimuthal winding (mutual inductances) |
 | `benchmarks[]` | 𝓕_req, 𝓕/𝓕_req, field-amplitude scale needed, W, peaks and superconductor fields at the requirement, cost, cost-optimal size (with its scaled fields); `caps_at_req` and `cost_optimal_size.caps` compare with `B_peak_cap`/`sc_wall_cap`/`load_line_cap` (`violation` = max(value/cap − 1, 0)); `conductor_margins` repeats the conductor block at the required amplitude and at the cost-optimal size, where lengths scale by `length_scale` so the current density scales as (field scale)/(length scale). Amplitude scaling is exact only for linear designs without fixed fluxes, circuits or backgrounds (a `note` says so) |
 | `geometry` | cold-envelope area, iron mass |
@@ -1832,6 +2860,7 @@ hand-formatted file rewrites it in that order.
 | `electrostatics` | capacitance matrix, pairwise capacitances and checks (when `electrostatics` is given; see above); `pickup.port_capacitance` carries the readout-gap capacitance and the self-resonance estimate of a port pickup |
 | `mechanics`, `thermal` | stress/displacement and temperature results (when `mechanics` / `thermal` are given; see above) |
 | `mesh`, `timing`, `warnings`, `checks` | provenance and diagnostics (`mesh.info.worst_elements`: the mesh check of a failed solve, below); `checks` includes the static Newton status and every circuit's linkage residual (with `linkage_scale_Wb`, the sum of the absolute contributions to the linkage integral, and `relative`: a zero-flux circuit reaches its target by cancelling large contributions, so the residual is judged against that scale, not against the target). Read `warnings` first: non-convergence, singular corners and approximations are reported there |
+| `findings` | findings about an electromagnetic design that are not refusals, in the order found: each `{"kind", "error", "where", "hint"}`, with `code` and `details` when the finding has them; `kind` is `deferred` or `warning`: a finding that would make the design invalid or unsolvable is a refusal, not an element of this list, so `ok` stays `true` beside it. `axmp validate` and `Design.validate()` also list, as `deferred`, a check that only the mesh decides and that can refuse the design (a grid background with a nonlinear law: `background.grid_edge_in_magnetic_region`, decided at `mesh` and `solve`); results never carry it. Written only when there is one (no key otherwise, not an empty list); `axmp validate` and `Design.validate()` carry the same list, `axmp resolve` the same without the deferred entries, and results.json of the axisymmetric and 3D engines (not yet the full-wave engine on an imported mesh and the cross-section engine, which write their own results.json). The axisymmetric and 3D engines list the findings of a background field with magnetic regions (see "Background field" and "Nonlinear iron in a background (3D)"); for a design with a background and a nonlinear law they are also in `warnings` as `"<code>: <message>"`, for any other design in `findings` only |
 
 ### Mesh check on solver failures
 
@@ -1951,18 +2980,160 @@ through a port region.
   around that loop, right-handed about `axis.direction` (the magnetic moment
   points along it).
 - Nonlinear iron uses Newton with the differential reluctivity tensor; the
-  pickup mode uses the secant permeability.
+  pickup mode uses the secant permeability of a legacy law and the small-signal
+  tensor of an object-form law (by default that same tangent; `small_signal`
+  under "Tabulated B-H law"). `static.nonlinear` reports
+  `newton_iterations`, `converged`, `relative_residual`, `relative_last_step`,
+  `history` (one entry per Newton step: `iter`, `relative_residual` before the
+  step, `merit_J` and `slope_J` of the line-search functional, the applied
+  `step`, `halvings`, `accepted_by` = `merit` | `residual` | `kept` | `none`,
+  `merit_after_J`, `roundoff_J`, `update` = the relative step in the curl-curl
+  energy norm), `line_search` (`decrease`: the first of t = 1, 1/2, ..., 2^-11
+  that does not raise the functional beyond round-off or lowers the residual,
+  else the last, `kept`; `armijo`: see below) and `ranks_with_iron`.
+- **Nonlinear iron in a background (3D).** With a `background` and a material of
+  kind `soft_magnetic`, the solve keeps the reaction field u (B_tot = B_bg + curl u) and
+  evaluates the law at the total field in every magnetic element (iron, and
+  linear materials with μ_r ≠ 1): H(B_tot) − ν_0 B_bg enters the residual, the
+  tangent is dH/dB at B_tot, and every consumer of the static state (the
+  pickup's secant permeability or small-signal tensor, the surface-loss
+  permeability of iron, the pickup energy) reads B_tot. Newton starts from the "transparent" guess (iron at
+  ν_0: B_bg plus the field of the other sources) and steps by an Armijo search on
+  the merit ∫[w(B_tot) − w(B_bg) − ν_0 B_bg·curl u] + gauge − b·u: a step must
+  lower it by at least 1e-4 t times its slope, or, within its round-off
+  (`roundoff_J`: 1e-12 of the size of its terms, the background's 2∫w(|B_bg|)
+  over the magnetic elements included), lower the residual; no step is ever
+  taken that raises it beyond round-off, and none along a direction whose slope
+  is not negative. If none qualifies the iterate is kept, `converged` is false and
+  `static.nonlinear.reason` is `line_search_collapsed` (`iteration_cap` after 40
+  iterations), with a warning. The stored energy of such a design is not
+  defined: `static.energy_J`, `coupling.W_mag_J`, `coupling.g_factor` and, when
+  a pickup gives the benchmark an amplitude, each benchmark's `W_mag_at_req_J`
+  and `cost` are present and null (`cost_note` says why; no
+  `cost_optimal_size`), with the finding `static.energy_undefined`;
+  `static.reaction_secant_form_J` = ½∫ν_sec(B_tot)|curl u|² is reported instead
+  (not an energy; in the linear limit it is the linear design's `energy_J`).
+  Its consumers refuse the energy as for the axisymmetric engine: adaptive
+  refinement watches the reaction's secant form in place of `W_mag` in its
+  default list (a finding at `/mesh/adapt/watch`; the history rows carry
+  `W_mag_J` null and `reaction_secant_form_J`), refuses a `watch` list that
+  names `W_mag`, and stops with `adapt.converged` false and `adapt.reason` when
+  nothing it watches is nonzero; the optimizers, `global_opt.quantity`, the MCP
+  cost metrics and `Results.W`/`Results.g` read the null as there.
+  Checks of the background, each with a code (docs/reference/error_codes.md):
+  where the edge of a grid (the tabulated field ends there: a current sheet
+  ν_0 B_t inside the material) passes through magnetic material, decided at the
+  residual's quadrature points per element and per face between magnetic
+  elements of any regions (so a cut along the interface of two regions counts,
+  and neither material that ends exactly on the edge nor a region of separate
+  pieces with no material at the edge does), the design is refused if any region
+  on the cut has a law, `background.grid_edge_in_magnetic_region`, every such
+  region and its sheet in `details`; a `bilinear` grid (kinks: sheets) with
+  nonlinear iron is refused, `background.bilinear_grid`; magnetic material
+  wholly outside the grid (it sees no background), decided per element, gives
+  the finding `background.magnetic_region_outside_grid` (`details.regions`; the
+  message says for each region whether all of it or a part of it lies outside).
+  Two indicators, each a warning above 1e-2 and always reported in
+  `static.background_checks` (`threshold`; `not_curl_free`:
+  `reference_field_T`, `reference_region`, `reference`, `regions`;
+  `cancellation`: `max`, `r_m`, `z_m`, `location_m`, `region`, `regions`, the
+  same keys as the axisymmetric engine's):
+  `background.not_curl_free`, the background's load inside a magnetic region as
+  an equivalent current density, sheet and field (a scale: μ_0 J t, t = 2V/S),
+  against the smallest RMS field of the named regions that are neither magnetic
+  nor superconducting (name the shielded volume; without one, the magnetic
+  regions' field is the reference and the hint says so; a region one element
+  thick is not evaluated, `"evaluated": false`); and `background.cancellation`:
+  the background's representation error |B_bg − curl(I_h A_bg)| times the
+  cancelled fraction c = clip(−⟨curl u, B_bg⟩/⟨B_bg, B_bg⟩, 0, 1) against the
+  total field, per patch (an element and its face neighbours) over every
+  element but superconductors and the mapped shell, the unnamed air included
+  (the bore of an open shield need not be named), of the patches that are
+  shielded (RMS |B_tot| below half the RMS |B_bg|: elsewhere, inside a winding
+  whose field is the background for example, the reaction does not carry
+  −A_bg and the background's interpolation error is not amplified) and lie
+  wholly inside a grid (the background's jump at its edge is not an
+  approximation error), with the worst patch of each region and its location:
+  where the reaction cancels the background (a shielded volume) it estimates
+  the accuracy of the computed field (from below: it does not see the
+  reaction's own discretization error). Order 1 elements are not adequate for
+  the field of a shielded volume: they often exceed it there, in a non-uniform
+  background especially; order 2 represents a uniform gradient exactly. The tabulated (Hermite) grid is divergence-free, not exactly
+  curl-free: its curl is its interpolation error, which the first indicator
+  measures. Every finding of such a design is also a warning
+  `"<code>: <message>"`. A linear region on a grid's edge, or a bilinear grid
+  with linear magnetic regions only, still solves and gains the finding (in
+  `findings` only), as does a linear region wholly outside the grid. The gauge
+  mass (`AXMP_GAUGE`, κ) acts, to first order, as a current −ε u, which in a
+  shielded volume (u ≈ −A_bg) flows in the volume's own vacuum and biases its
+  small field; one more linear solve with the converged tangent,
+  K_T du = −M_ε u, estimates that bias, and `static.nonlinear.gauge` always
+  reports it (`kappa`, `estimated_relative_bias` = the largest |curl du| / |B_tot| (null, with `solve.skipped`, when the
+  law is not finite at the written state of a `law_not_finite` solve)
+  of any region, RMS over the region or over one of its shielded patches, a
+  patch's sums over its elements of one material class, `threshold`, `method`,
+  `region` and, when a patch sets it, `r_m`, `z_m`, `location_m`; `regions`:
+  `max`, `over_region`, `over_shielded_patches` per region; `solve`: the
+  estimate's linear solve, `iterations`, `relative_residual`, `converged`, not
+  counted in `solver`, and a warning names it if it fails). Above 1e-6 the
+  gauge refresh below runs, and the design carries the warning
+  `static.gauge_bias` only when the bias that remains is still above it (or
+  the refresh is forbidden; a single shielding shell at the default κ is below
+  the threshold, two nested shells above it until one refresh stage). The estimate pins
+  every superconducting body, so for a body with a prescribed net current it is
+  an approximation; in a shielded cavity it is the bias at the cavity's centre
+  to about 1 % (docs/validation/gauge_bias_3d.md). The proximal gauge refresh
+  removes the bias, and runs by itself where the estimate exceeds 1e-6 (up to 3
+  stages; designs below the threshold are not refreshed and their results are
+  unchanged); `solver.static.gauge_refresh` n (1 to 3) forces up to n stages, 0
+  forbids it. After the final Newton stage converged at u_k, a refresh stage is a
+  Newton stage whose functional has ε/2 |u − u_k|² in place of ε/2 |u|² (the
+  right-hand side shifted by M_ε u_k; the operator and the AMS setup are
+  unchanged), warm-started at u_k: iterated Tikhonov regularization, whose source
+  is M_ε times the previous bias instead of M_ε u, so that one stage multiplies
+  the bias by about the bias's own relative size and takes it to the solves'
+  floor (measured against a converged reference, docs/validation/newton_robustness.md).
+  After each stage the one-solve estimate is repeated with the stage's change of
+  u in place of u, K_T du = −M_ε (u_k − u_{k−1}), which to first order is the
+  bias that remains; the stages stop when it is at most 1e-6, and
+  `static.gauge_bias` fires on it as before. (A 3D iron design without a
+  background is refreshed only when it asks; after each of its stages the same
+  one-solve estimate K_T du = −M_ε (u_k − u_{k−1}) gives the bias that remains,
+  the largest ‖curl du‖ / ‖B_tot‖ over each region and over each patch, an element
+  and its face neighbours of its region, among the patches whose RMS field is at
+  least 1e-6 of the RMS field: a bias confined to a shielded volume, which the
+  change of B over the domain, `B_change` = ‖curl(u − u_k)‖ / ‖B_tot‖, cannot see.
+  Its stages stop when that estimate is below 1e-7.) `static.nonlinear.gauge_refresh` =
+  `max_stages` (0 when none may run), `target` (1e-6 with a background, else
+  1e-7), `stages` (per stage `newton_iterations`, `relative_residual`, `B_change`,
+  `gradient_part_norm` = ‖G φ‖ / ‖u‖, the L2 projection of u onto the gradients
+  of H1 of the same order, `seconds`, `estimated_relative_bias` after the stage
+  and the estimate's `estimate_seconds`; without a background also
+  `estimate_region`, `estimate_location_m` (the centre of the patch that set it)
+  and `estimate_solve`), `gauge_bias_estimate` (the estimate after the last stage;
+  also `static.nonlinear.gauge_bias_estimate`; null when nothing was refreshed or
+  measured), and when stages ran `started_by` and `measure`. A stage that does not converge restores u_k and ends the refresh
+  (`reason` in its record, `B_change` null); a stage that starts converged (its
+  proximal shift below the Newton tolerance) and whose first solve does not meet
+  its bound changes nothing (`B_change` null, `reason`, `note`) and ends it.
+  Persistent circuits with nonlinear iron are 2D only: a 3D design with a
+  persistent circuit and a region of kind `soft_magnetic` is refused by `validate`
+  (`route.not_implemented` at `/circuits`).
 - `pickup.losses` (RF surface losses of the pickup) works as in 2D, plus the
   3D-only `Gamma_by_field_region` (see `pickup.losses` under Materials).
 - Open boundary: an "infinity shell" (the outer 20 % of the domain sphere is
   mapped to infinity), so the domain radius only affects cost (default 1.6 ×
   the distance to the bounding-box corner). `Results3D.sample()` maps points
-  beyond the shell's inner radius to the exterior field.
+  beyond the shell's inner radius to the exterior field, and returns zero
+  field (static and pickup) inside a superconductor, as the axisymmetric
+  engine does. The ParaView output (`Results3D.write_vtu()`) holds the
+  discrete field there: round-off, or with a background its interpolation
+  error (about 3 % of the background at order 2).
 - Persistent circuits (azimuthal windings, linear problems) and powered
   circuits work as in 2D. Background fields (`background`, uniform or an
   (r, z) grid) are axisymmetric about the z axis through the origin; the
   solver computes the reaction field (superconductors, circuits, linear
-  magnetic materials; not with nonlinear iron) and reports total fields;
+  magnetic materials, nonlinear iron: see below) and reports total fields;
   W_mag and cost exclude the background magnet. With a background, Ψ is
   the reciprocal form ∫(A_lab + A_bg)·B_pick: the
   primary form ∫A_pick·B_lab cuts the background at the domain sphere and
@@ -1972,13 +3143,25 @@ through a port region.
   background ("3D full wave" above). Zero-thickness curves are not
   available in 3D.
 - `forces`: F and torque about the origin on every winding (∫J×B),
-  superconducting body (Maxwell pressure) and magnetic material
-  (`magnetic_materials`: iron and linear, the volume ("eggshell") form of the
-  Maxwell stress over the vacuum elements touching the body, which avoids the
-  singular field at the body's edges; `F_surface_N` is the surface integral for
-  comparison, and `method` says which one is reported — the surface form, a
-  few-percent estimate, is used when the body touches a winding, a
-  superconductor or another magnetic body), and their sum as a closure check.
+  superconducting body (the volume ("eggshell") form of the Maxwell stress over
+  a vacuum layer around the body, which converges at the energy rate;
+  `F_surface_N` is the surface integral of the magnetic pressure, `method` says
+  which one `F_N` is, the surface form when the body touches a winding, magnetic
+  material, another superconducting body or the outer boundary, with a warning;
+  `layer_thickness_m` the layer; [physics/forces.md](physics/forces.md)) and magnetic material
+  (`magnetic_materials`: iron and linear with μ_r ≠ 1, per region, the volume
+  ("eggshell") form over the one-element vacuum layer of an isolated body;
+  `F_surface_N` is the surface integral for comparison; a body in contact with
+  another magnetic region gets the surface form with the virtual gap at contacts
+  and `contact` (per neighbour `F_N`, `F_Ht_body_N`, `F_Ht_neighbour_N`,
+  `area_m2`, `Ht_jump_relative`); a body that touches a winding or a
+  superconductor the surface form (`touches`, with a warning); `method` says
+  which), `clusters` (the total of each cluster of touching bodies by the volume
+  form around it, and the residual of the bodies' split; "Energies and forces
+  with magnetic materials"), and their sum as a closure check. With a background
+  or a persistent circuit, `static.interaction_potential_J` and
+  `interaction_potential_parts`; without a background and with magnetic
+  material, `static.coenergy_J` (same section).
 - `checks` compares the two reciprocal forms of Ψ (∫A_I·B_lab and ∫A_lab·B_I); `Psi_reported_form` says which one
   `coupling` reports (the reciprocal one with a background, the primary one otherwise).
 - Superconductor surface fields: `superconductor_surface_T` is the raw
@@ -2047,9 +3230,15 @@ through a port region.
   elements are partitioned with METIS; the topology (bodies, cuts, ports) is
   computed on the whole mesh on every rank and projected, so results do not
   depend on N beyond the solver tolerance (benchmarks/mpi_check.py: samples
-  agree to 4e-8 or better on 1, 4 and 8 ranks). Scenes, sampling and the
-  superconductor surface fields use a copy of the fields gathered on the whole
-  mesh (memory per rank grows with the mesh, not with N). hypre/MFEM are built
+  agree to 4e-8 or better on 1, 4 and 8 ranks; tests/test_background_3d.py: a
+  superconductor cut by the partition in a gradient background against one
+  rank, at order 2 on 2 and 8 ranks and at order 3 on 8). On several ranks
+  each entry of `static.bodies` has `mpi_ranks`, the number of ranks that hold
+  elements of that body: more than one means the partition cuts the body. It
+  describes the partition and is not a complete check of rank independence:
+  to check a result, compare it with a one-rank solve. Scenes, sampling and
+  the superconductor surface fields use a copy of the fields gathered on the
+  whole mesh (memory per rank grows with the mesh, not with N). hypre/MFEM are built
   without OpenMP (threading gave no speedup there); mesh generation is
   serial. ND2 solves of 1–3 M unknowns can take tens of minutes on one rank.
 - Imported meshes (`fullwave.rf_only` designs): `mesh.file` (gmsh MSH 2.2, linear or second-order tetrahedra) and

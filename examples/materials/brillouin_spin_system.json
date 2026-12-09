@@ -1,0 +1,8 @@
+{
+  "law": "brillouin",
+  "Ms_A_m": 1200000.0,
+  "a_A_m": 400.0,
+  "J": 1.5,
+  "curve": "anhysteretic",
+  "source": "Brillouin function B_J of a spin J = 3/2 system, M = Ms B_J(H/a) (Brillouin 1927; Kittel, Introduction to Solid State Physics, chapter 11); illustrative parameters"
+}

@@ -2,6 +2,7 @@
 
     python benchmarks/mechanics_thermal.py [workdir]
 
+With AXMP_MT_ONLY=part,part only those parts run (the others are read from their records).
 Writes benchmarks/records/mechanics_{lame,solenoid,sc_pressure,cooldown,templates}.json,
 benchmarks/records/thermal_{uniform,kT}.json and docs/validation/mechanics_thermal.md.
 """
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REC = ROOT / "benchmarks" / "records"
 OUT = ROOT / "docs" / "validation" / "mechanics_thermal.md"
 MU0 = 1.25663706212e-6
-STAMP = {"axionmultiphysics_version": axmp.__version__ if hasattr(axmp, "__version__") else "0.2.0",
+STAMP = {"axionmultiphysics_version": axmp.__version__ if hasattr(axmp, "__version__") else "0.3.0",
          "date": time.strftime("%Y-%m-%d %H:%M")}
 # AXMP_MT_QUICK=1 keeps only the coarsest mesh of every sweep: a smoke test of all code paths.
 QUICK = bool(os.environ.get("AXMP_MT_QUICK"))
@@ -194,16 +195,21 @@ def sc_pressure(wd: Path):
                      "hoop_exact_mean_rel": hoop / (-p * b / t) - 1,
                      "hoop_Pa": hoop, "hoop_thin_shell_Pa": -p * rm / t, "hoop_rel": hoop / (-p * rm / t) - 1,
                      "applied_Fz_N": ck["applied_Fz_N"],
-                     "force_postprocessing_Fz_N": res.data["forces"]["superconductor:sh"]["Fz_N"],
-                     "Fz_rel": ck["applied_Fz_N"] / res.data["forces"]["superconductor:sh"]["Fz_N"] - 1,
+                     # what the load is: the tube's surface traction, integrated in results["forces"]["distributions"]
+                     "distribution_Fz_N": res.data["forces"]["distributions"]["sh"]["Fz_N"],
+                     "Fz_rel": ck["applied_Fz_N"] / res.data["forces"]["distributions"]["sh"]["Fz_N"] - 1,
+                     # the reported force: the volume form of the Maxwell stress, zero by symmetry
+                     "force_Fz_N": res.data["forces"]["superconductor:sh"]["Fz_N"],
                      "equilibrium_Fz_round_off": ck["equilibrium_Fz_round_off"]})
     out = dict(STAMP, check="mechanics_sc_pressure",
                geometry={"a_m": a, "shell_length_m": Ls, "solenoid_length_m": Hs, "ampere_turns": NI},
                reference="zero-field-cooled tube inside a solenoid: external Maxwell pressure p = B^2/2 mu0. "
                          "EXACT thick-wall Lame with free ends, k = -p b^2/(b^2 - a^2): sigma_tt = k(1 + a^2/r^2), "
                          "sigma_rr = k(1 - a^2/r^2), thickness mean -p b/t exactly. The membrane form -p Rm/t is "
-                         "kept as the leading-order comparison. The axial load is cross-checked against the "
-                         "independent surface-force post-processing in results['forces']",
+                         "kept as the leading-order comparison. The axial load is cross-checked against the tube's "
+                         "distributed surface load in results['forces']['distributions'] (the same traction, another "
+                         "quadrature). force_Fz_N is the reported force, the volume form of the Maxwell stress: zero "
+                         "by symmetry, so the applied net load (the traction's resultant) is off by its own value",
                rows=rows)
     (REC / "mechanics_sc_pressure.json").write_text(json.dumps(out, indent=1))
     return out
@@ -305,9 +311,17 @@ def templates(wd: Path):
         # "distributions" and "closure" are reserved keys of results["forces"] and are
         # not bodies, so they have no Fz_N.
         f = {k: v for k, v in res.data["forces"].items() if k not in ("distributions", "closure")}
-        # results["forces"] gives F_z for windings and superconductors but only the radial resultant of
-        # windings, so the axial sum is the complete cross-check and the radial one covers windings only.
-        fz_sum = sum(v["Fz_N"] for v in f.values())
+        # The applied axial load is the windings' Lorentz force plus the superconductors' surface traction, whose
+        # net values are the windings' Fz_N and the superconductors' distributions; their sum is the cross-check of
+        # the load assembly. The superconductors' reported force (the volume form) is kept beside their load: the
+        # difference is the traction's discretization error, which the applied net load carries. results["forces"]
+        # gives only the radial resultant of windings, so the radial cross-check covers windings only.
+        dist = res.data["forces"]["distributions"]
+        sc_keys = [k for k in f if k.startswith("superconductor:")]
+        sc_load = sum(dist[g]["Fz_N"] for k in sc_keys for g in f[k].get("regions", [k[len("superconductor:"):]]))
+        sc_force = sum(f[k]["Fz_N"] for k in sc_keys)
+        fz_sum = sum(v["Fz_N"] for k, v in f.items() if not k.startswith(("superconductor:", "iron:", "magnetic:")))
+        fz_sum += sc_load
         fr_wind = sum(v["radial_force_per_radian_N"] for k, v in f.items()
                       if not k.startswith("superconductor:"))
         rows[name] = {
@@ -316,8 +330,10 @@ def templates(wd: Path):
             "magnetic_pressure_bodies": res.mechanics["magnetic_pressure_bodies"],
             "sc_surface_field_T": res.data["fields"]["superconductor_surface_regular_T"],
             "applied_Fz_N": ck["applied_Fz_N"],
-            "forces_Fz_sum_N": fz_sum,
+            "load_Fz_sum_N": fz_sum,
             "Fz_residual_N": ck["applied_Fz_N"] - fz_sum,
+            "sc_load_Fz_N": sc_load,
+            "sc_force_Fz_N": sc_force,
             "applied_radial_N_per_rad": ck["applied_radial_N_per_rad"],
             "winding_radial_N_per_rad": fr_wind,
             "sc_radial_N_per_rad": ck["applied_radial_N_per_rad"] - fr_wind,
@@ -545,16 +561,20 @@ def report(rec):
           "this comparison look 0.5-2 % off.", "",
           "| t/R | B outside [T] | p [Pa] | max rel. err sigma_tt | max \\|d sigma_rr\\|/p | "
           "mean hoop FE [Pa] | exact -p b/t [Pa] | rel. | membrane -p Rm/t | rel. | "
-          "F_z assembly [N] | F_z from `forces[]` [N] | rel. |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+          "F_z assembly [N] | F_z of the distributed load [N] | rel. | reported force F_z [N] |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for x in r["rows"]:
         L.append(f"| {x['t_over_R']:g} | {x['B_outside_T']:.5g} | {x['p_Pa']:.5g} | "
                  f"{x['err_hoop_exact_thick_wall']:.2e} | {x['err_sigma_rr_over_p']:.2e} | "
                  f"{x['hoop_Pa']:.6g} | {x['hoop_exact_mean_Pa']:.6g} | {x['hoop_exact_mean_rel']:+.2e} | "
                  f"{x['hoop_thin_shell_Pa']:.6g} | {x['hoop_rel']:+.2e} | {x['applied_Fz_N']:.6g} | "
-                 f"{x['force_postprocessing_Fz_N']:.6g} | {x['Fz_rel']:+.1e} |")
-    L += ["", "The axial column is the independent cross-check: the same surface integral computed by the "
-          "Maxwell-pressure post-processing of `cpp/src/model.cpp` (different quadrature order).", ""]
+                 f"{x['distribution_Fz_N']:.6g} | {x['Fz_rel']:+.1e} | {x['force_Fz_N']:.3g} |")
+    fr = [abs(x["force_Fz_N"] / x["applied_Fz_N"]) for x in r["rows"] if x["applied_Fz_N"]]
+    L += ["", "The axial columns are the independent cross-check of the load: the same surface traction integrated "
+          "in `forces.distributions` (another quadrature). The tube is centred, so its exact axial force is "
+          "zero: the applied net load (the traction's resultant) carries the surface form's discretization error, "
+          "while the reported force (`forces[\"superconductor:sh\"].Fz_N`, the volume form of the Maxwell stress, "
+          f"docs/physics/forces.md) is {min(fr):.0e} to {max(fr):.0e} of it.", ""]
 
     r = rec["sc_sheet"]
     g = r["geometry"]
@@ -598,14 +618,20 @@ def report(rec):
           "E = 80 GPa, alpha = 3.0e-3), `nb` (E = 105 GPa, alpha = 1.43e-3) and `copper` (E = 130 GPa, "
           "alpha = 3.26e-3). These are engineering sanity numbers, not a design: the structures are "
           "unsupported, so only the cooldown and the magnetic loads act.", "",
-          "`results[\"forces\"]` reports F_z for windings and superconductors but only the radial resultant "
-          "of windings, so the axial sum is the complete cross-check of the load assembly; the radial residual "
-          "is the superconductor surface pressure, which `forces` does not report.", "",
-          "| template | applied F_z [N] | sum forces[] F_z [N] | residual [N] | applied radial [N/rad] | "
+          "The applied axial load is the windings' Lorentz force plus the superconductors' surface traction, whose "
+          "net values are the windings' `Fz_N` and the superconductors' `forces.distributions.<body>.Fz_N`: their "
+          "sum is the cross-check of the load assembly, to the difference between the two quadratures of the "
+          "traction (the distributions use another one). The superconductors' reported force (the volume form of the "
+          "Maxwell stress) is listed beside their load: the difference is the traction's discretization error, which "
+          "the applied net load carries. `forces` reports only the radial resultant of windings, so the radial "
+          "residual is the superconductor surface pressure.", "",
+          "| template | applied F_z [N] | windings + superconductor loads F_z [N] | residual [N] | "
+          "superconductor load F_z [N] | superconductor force F_z [N] | applied radial [N/rad] | "
           "windings [N/rad] | superconductors [N/rad] | equilibrium round-off |",
-          "|---|---|---|---|---|---|---|---|"]
+          "|---|---|---|---|---|---|---|---|---|---|"]
     for name, t in r["templates"].items():
-        L.append(f"| {name} | {t['applied_Fz_N']:.6g} | {t['forces_Fz_sum_N']:.6g} | {t['Fz_residual_N']:+.1e} | "
+        L.append(f"| {name} | {t['applied_Fz_N']:.6g} | {t['load_Fz_sum_N']:.6g} | {t['Fz_residual_N']:+.1e} | "
+                 f"{t['sc_load_Fz_N']:.4g} | {t['sc_force_Fz_N']:.4g} | "
                  f"{t['applied_radial_N_per_rad']:.6g} | {t['winding_radial_N_per_rad']:.6g} | "
                  f"{t['sc_radial_N_per_rad']:.4g} | {t['equilibrium_Fz_round_off']:.1e} |")
     L += ["", "| template | loaded windings | pressurised bodies | superconductor surface field [T] |",
@@ -702,7 +728,7 @@ def report(rec):
           f"{min(abs(x['hoop_exact_mean_rel']) for x in rec['sc_pressure']['rows']):.0e} |",
           "| superconducting SHEET load on a structure | exact thick-wall Lamé | "
           f"{min(x['err_hoop_exact_thick_wall'] for x in rec['sc_sheet']['rows']):.0e} |",
-          "| superconductor axial load vs forces[] | independent code path | "
+          "| superconductor axial load vs its distributed load | independent quadrature | "
           f"{max(abs(x['Fz_rel']) for x in rec['sc_pressure']['rows']):.0e} |",
           f"| free cooldown displacement | exact | {rec['cooldown']['max_rel_err_u_r']:.0e} |",
           f"| free cooldown stress | zero | {rec['cooldown']['von_mises_over_E_alpha']:.0e} of E alpha |",
@@ -719,14 +745,27 @@ def report(rec):
     return "\n".join(L) + "\n"
 
 
+RECORDS = {"lame": "mechanics_lame", "solenoid": "mechanics_solenoid", "sc_pressure": "mechanics_sc_pressure",
+           "sc_sheet": "mechanics_sc_sheet", "cooldown": "mechanics_cooldown", "templates": "mechanics_templates",
+           "thermal_uniform": "thermal_uniform", "thermal_kT": "thermal_kT", "thermal_two_sinks": "thermal_two_sinks"}
+
+
 def main():
+    """Every part, or with AXMP_MT_ONLY=part,part only those (the others are read from their records), then the
+    page. A part's function returns exactly what it writes to its record, so the page is the same either way."""
     wd = Path(sys.argv[1] if len(sys.argv) > 1 else "mechanics_thermal_runs")
     wd.mkdir(parents=True, exist_ok=True)
     REC.mkdir(parents=True, exist_ok=True)
-    rec = {"lame": lame(wd), "solenoid": solenoid(wd), "sc_pressure": sc_pressure(wd),
-           "sc_sheet": sc_sheet(wd), "cooldown": cooldown(wd), "templates": templates(wd),
-           "thermal_uniform": thermal_uniform(wd), "thermal_kT": thermal_kT(wd),
-           "thermal_two_sinks": thermal_two_sinks(wd)}
+    only = [p for p in os.environ.get("AXMP_MT_ONLY", "").split(",") if p]
+    unknown = sorted(set(only) - set(RECORDS))
+    if unknown:
+        raise SystemExit(f"AXMP_MT_ONLY: unknown parts {unknown}; the parts are {sorted(RECORDS)}")
+    rec = {}
+    for part, name in RECORDS.items():
+        if only and part not in only:
+            rec[part] = json.loads((REC / f"{name}.json").read_text())
+        else:
+            rec[part] = globals()[part](wd)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(report(rec))
     print(OUT)

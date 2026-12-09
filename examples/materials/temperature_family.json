@@ -1,0 +1,28 @@
+{
+  "law": "temperature",
+  "at_T_K": 50.0,
+  "curves": [
+    {
+      "law": "langevin",
+      "T_K": 4.2,
+      "Js_T": 2.0,
+      "mu_r_initial": 4000.0,
+      "curve": "anhysteretic"
+    },
+    {
+      "law": "langevin",
+      "T_K": 77.0,
+      "Js_T": 1.95,
+      "mu_r_initial": 3000.0,
+      "curve": "anhysteretic"
+    },
+    {
+      "law": "langevin",
+      "T_K": 293.0,
+      "Js_T": 1.85,
+      "mu_r_initial": 2000.0,
+      "curve": "anhysteretic"
+    }
+  ],
+  "source": "three Langevin curves at 4.2, 77 and 293 K with illustrative parameters (saturation polarization falling with temperature); the law at 50 K interpolates the magnetization linearly in T at fixed H"
+}

@@ -5,7 +5,22 @@
 
 #include "model3d_impl.hpp"
 #include "body_constraints.hpp"
+#include "body_layer.hpp"
+#include "magnetic_kernels.hpp"
+#include "model_errors.hpp"
+#include "law_statistics.hpp"
+#include "law_scalars.hpp"
+#include "newton_continuation.hpp"
+#include "newton_fault.hpp"
+#include "newton_inexact.hpp"
+#include "law_findings.hpp"
+#include "plugin_laws.hpp"
+#include "newton_marks.hpp"
+#include "newton_line_search.hpp"
+#include "small_signal.hpp"
 #include "surface_losses3d.hpp"
+#include "model3d_psi_exterior.hpp"
+#include "background_terms.hpp"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -14,6 +29,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <limits>
@@ -178,7 +194,11 @@ double allmin(double v) {
 }
 void allsum(double* v, int n) { MPI_Allreduce(MPI_IN_PLACE, v, n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD); }
 double gdot(const mfem::Vector& a, const mfem::Vector& b) { return mfem::InnerProduct(MPI_COMM_WORLD, a, b); }
-double gnorm(const mfem::Vector& a) { return std::sqrt(std::max(0.0, gdot(a, a))); }
+// a NaN entry makes the norm NaN (std::max(0.0, NaN) would make it 0: a residual that is not finite read as zero)
+double gnorm(const mfem::Vector& a) {
+  const double s = gdot(a, a);
+  return std::isnan(s) ? s : std::sqrt(std::max(0.0, s));
+}
 
 // unit azimuthal direction about an axis (origin o, unit direction a) and distance rho
 void azimuthal(const mfem::Vector& x, const spec::Vec3& o, const spec::Vec3& a, double phi[3], double& rho) {
@@ -372,11 +392,52 @@ struct ShellMap {
   }
 };
 
+// The background component tangential to the nearest cut side of a grid at the point (r, z), taken on the edge itself
+// (the r side carries B_z, the z sides B_r; the axis side is not a cut).
+double tangential_at_edge(const BackgroundField& bg, double r_lo, double r_hi, double z_lo, double z_hi, double r,
+                          double z) {
+  r = std::clamp(r, r_lo, r_hi);
+  z = std::clamp(z, z_lo, z_hi);
+  double best = r_hi - r;
+  int side = 0;  // 0: r = r_hi, 1: z = z_hi, 2: z = z_lo, 3: r = r_lo
+  if (z_hi - z < best) best = z_hi - z, side = 1;
+  if (z - z_lo < best) best = z - z_lo, side = 2;
+  if (r_lo > 0 && r - r_lo < best) side = 3;
+  double br = 0, bz = 0;
+  if (side == 0 || side == 3) {
+    bg.B(side == 0 ? r_hi : r_lo, z, br, bz);
+    return std::fabs(bz);
+  }
+  bg.B(r, side == 1 ? z_hi : z_lo, br, bz);
+  return std::fabs(br);
+}
+
+// "'a'", "'a' and 'b'", "'a', 'b' and 'c'"
+std::string quoted_list(const std::vector<std::string>& names) {
+  std::string s;
+  for (size_t i = 0; i < names.size(); ++i) s += (i == 0 ? "" : (i + 1 == names.size() ? " and " : ", ")) + ("'" + names[i] + "'");
+  return s;
+}
+
+// A magnetic element of the reduced-field formulation with a background: outside the mapped shell (the caller checks),
+// with a B-H law or a linear reluctivity other than the vacuum's (nu_attr holds exactly 1/mu0 for every other material).
+inline bool magnetic_element(const BHLaw* law, double nu_e) { return law || nu_e != 1.0 / mu0; }
+
+// The background flux density at the transformation's current integration point (physical elements).
+inline void background_at(const Model3D::Impl& P, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip,
+                          double bb[3]) {
+  mfem::Vector x(3);
+  T.Transform(ip, x);
+  P.bg_at(x, bb);
+}
+
 class NuBCoefficient : public mfem::VectorCoefficient {  // nu(|B|) B (tensor in the shell), for residuals
  public:
+  // bg: the model, when the reduced field of a design with a background and nonlinear iron is solved; then a magnetic
+  // element evaluates the law at B_tot = B_bg + curl A and gives F = H(B_tot) - nu_vac B_bg
   NuBCoefficient(const mfem::ParGridFunction& A, const std::vector<const BHLaw*>& bh, const mfem::Vector& nu_attr,
-                 const ShellMap& sh)
-      : mfem::VectorCoefficient(3), A_(A), bh_(bh), nu_(nu_attr), sh_(sh) {}
+                 const ShellMap& sh, const Model3D::Impl* bg = nullptr)
+      : mfem::VectorCoefficient(3), A_(A), bh_(bh), nu_(nu_attr), sh_(sh), bg_(bg) {}
   void Eval(mfem::Vector& V, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
     T.SetIntPoint(&ip);
     V.SetSize(3);
@@ -389,7 +450,14 @@ class NuBCoefficient : public mfem::VectorCoefficient {  // nu(|B|) B (tensor in
       return;
     }
     const BHLaw* law = bh_[T.ElementNo];
-    V *= law ? law->nu(V.Norml2()) : nu_(T.Attribute - 1);
+    double* v = V.GetData();  // scaled in place, F = nu(|B|) B
+    if (bg_ && magnetic_element(law, nu_(T.Attribute - 1))) {
+      double bb[3];
+      background_at(*bg_, T, ip, bb);
+      magnetic::flux_3d(law, nu_(T.Attribute - 1), v, 0.0, bb, v);
+      return;
+    }
+    magnetic::flux_3d(law, nu_(T.Attribute - 1), v, law ? V.Norml2() : 0.0, nullptr, v);
   }
 
  private:
@@ -397,14 +465,17 @@ class NuBCoefficient : public mfem::VectorCoefficient {  // nu(|B|) B (tensor in
   const std::vector<const BHLaw*>& bh_;
   const mfem::Vector& nu_;
   const ShellMap& sh_;
+  const Model3D::Impl* bg_;
 };
 // Differential (tangent) reluctivity nu I + 2 dnu/dB^2 B B^T, or the secant nu(|B|) I.
 class NuTensorCoefficient : public mfem::MatrixCoefficient {
  public:
-  // A == nullptr: linear values (iron at its initial permeability); shell elements get the mapped tensor
+  // A == nullptr: linear values (iron at its initial permeability); shell elements get the mapped tensor.
+  // bg: the model, for the reduced field of a design with a background and nonlinear iron: the law of an iron element
+  // is evaluated at B_tot = B_bg + curl A
   NuTensorCoefficient(const mfem::ParGridFunction* A, const std::vector<const BHLaw*>& bh, const mfem::Vector& nu_attr,
-                      bool secant, const ShellMap& sh)
-      : mfem::MatrixCoefficient(3), A_(A), bh_(bh), nu_(nu_attr), secant_(secant), sh_(sh) {}
+                      bool secant, const ShellMap& sh, const Model3D::Impl* bg = nullptr)
+      : mfem::MatrixCoefficient(3), A_(A), bh_(bh), nu_(nu_attr), secant_(secant), sh_(sh), bg_(bg) {}
   void Eval(mfem::DenseMatrix& K, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
     T.SetIntPoint(&ip);
     if (sh_.in(T)) {
@@ -412,20 +483,23 @@ class NuTensorCoefficient : public mfem::MatrixCoefficient {
       return;
     }
     K.SetSize(3);
-    K = 0.0;
-    const BHLaw* law = bh_[T.ElementNo];
-    if (!law || !A_) {
-      for (int i = 0; i < 3; ++i) K(i, i) = nu_(T.Attribute - 1);
-      return;
+    const BHLaw* law = A_ ? bh_[T.ElementNo] : nullptr;  // without A_: the linear values
+    double c[3] = {0.0, 0.0, 0.0}, b = 0.0, bb[3];
+    const double* Bbg = nullptr;
+    if (law) {
+      mfem::Vector B(3);
+      A_->GetCurl(T, B);
+      b = B.Norml2();
+      for (int i = 0; i < 3; ++i) c[i] = B(i);
+      if (bg_) {
+        background_at(*bg_, T, ip, bb);
+        Bbg = bb;
+      }
     }
-    mfem::Vector B(3);
-    A_->GetCurl(T, B);
-    const double b = B.Norml2();
-    for (int i = 0; i < 3; ++i) K(i, i) = law->nu(b);
-    if (secant_) return;
-    const double d2 = 2.0 * law->dnu_dB2(b);
+    double Kc[3][3];
+    magnetic::tangent_3d(law, nu_(T.Attribute - 1), c, b, Bbg, secant_, Kc);
     for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j) K(i, j) += d2 * B(i) * B(j);
+      for (int j = 0; j < 3; ++j) K(i, j) = Kc[i][j];
   }
 
  private:
@@ -434,6 +508,50 @@ class NuTensorCoefficient : public mfem::MatrixCoefficient {
   const mfem::Vector& nu_;
   bool secant_;
   const ShellMap& sh_;
+  const Model3D::Impl* bg_;
+};
+
+// The reluctivity of the pickup problem in a design with an object-form B-H law: in the elements of such a law its
+// small-signal tensor at the static field (small_signal.hpp: the tangent by default, the secant or reversible data by
+// bh.small_signal; A == nullptr: no static field, zero bias); everywhere else what the secant NuTensorCoefficient gives
+// (legacy laws keep the secant; without A the linear values).
+class SmallSignalCoefficient : public mfem::MatrixCoefficient {
+ public:
+  SmallSignalCoefficient(const mfem::ParGridFunction* A, const std::vector<const BHLaw*>& bh,
+                         const std::vector<const spec::Material*>& mat, const mfem::Vector& nu_attr, const ShellMap& sh,
+                         const Model3D::Impl* bg = nullptr)
+      : mfem::MatrixCoefficient(3), secant_(A, bh, nu_attr, true, sh, bg), A_(A), bh_(bh), mat_(mat), sh_(sh), bg_(bg) {}
+  void Eval(mfem::DenseMatrix& K, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
+    const BHLaw* law = bh_[T.ElementNo];
+    if (!law || !small_signal::object_law(*mat_[T.ElementNo]) || sh_.in(T)) {
+      secant_.Eval(K, T, ip);
+      return;
+    }
+    T.SetIntPoint(&ip);
+    mfem::Vector B(3);
+    B = 0.0;
+    if (A_) A_->GetCurl(T, B);  // without a static solution: zero bias
+    const double c[3] = {B(0), B(1), B(2)};
+    double bb[3];
+    const double* Bbg = nullptr;
+    if (bg_) {
+      background_at(*bg_, T, ip, bb);
+      Bbg = bb;
+    }
+    double Kc[3][3];
+    small_signal::tensor_3d(*mat_[T.ElementNo], *law, c, B.Norml2(), Bbg, Kc);
+    K.SetSize(3);
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j) K(i, j) = Kc[i][j];
+  }
+
+ private:
+  NuTensorCoefficient secant_;
+  const mfem::ParGridFunction* A_;
+  const std::vector<const BHLaw*>& bh_;
+  const std::vector<const spec::Material*>& mat_;
+  const ShellMap& sh_;
+  const Model3D::Impl* bg_;
 };
 
 // ---------------------------------------------------------------- linear solver (AMS) options
@@ -493,6 +611,22 @@ struct SolverOpts {
             {"singular", singular != 0}, {"fgmres", fgmres != 0}, {"reuse", reuse != 0},
             {"tol", tol}, {"max_iterations", maxit}};
   }
+};
+
+// A vector coefficient given by a function of the element transformation and the integration point.
+class FnVectorCoefficient : public mfem::VectorCoefficient {
+ public:
+  using Fn = std::function<void(mfem::ElementTransformation&, const mfem::IntegrationPoint&, double[3])>;
+  explicit FnVectorCoefficient(Fn f) : mfem::VectorCoefficient(3), f_(std::move(f)) {}
+  void Eval(mfem::Vector& V, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
+    double v[3];
+    f_(T, ip, v);
+    V.SetSize(3);
+    for (int k = 0; k < 3; ++k) V(k) = v[k];
+  }
+
+ private:
+  Fn f_;
 };
 
 // Per-element scalar: the gauge mass eps_e.
@@ -1338,7 +1472,62 @@ void prepare_rf_ports(Model3D::Impl& P,const spec::Design& d,const SolveOptions&
 
 }
 
+namespace {
+// A design with a background field and a nonlinear magnetic law (a region of kind "soft_magnetic"): its stored energy
+// is not defined (static.energy_undefined). Decided from the document alone, before anything is meshed.
+bool background_with_law_3d(const spec::Design& d) {
+  if (d.background.type.empty()) return false;
+  for (const auto& g : d.regions) {
+    auto it = d.materials.find(g.material);
+    if (it != d.materials.end() && it->second.kind == spec::MaterialKind::Iron) return true;
+  }
+  return false;
+}
+}  // namespace
+
+namespace {
+
+// The plug-in laws of a 3D solve: every MPI rank loads its own copy, and the verdict is reduced before any rank goes on:
+// the error of the lowest rank that failed (its code, where, hint and details) is raised on every rank, so that a library
+// missing on one node, or a create that fails on one rank, refuses on all of them and leaves none waiting.
+void prepare_plugins_on_every_rank(spec::Design& d, bool allow) {
+  if (!plugin_laws::any(d)) return;
+  ensure_mpi();
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  std::string mine;
+  try {
+    plugin_laws::prepare(d, allow);
+  } catch (const Error& e) {
+    mine = json{{"what", e.message()}, {"where", e.where()}, {"hint", e.hint()}, {"code", e.code()}, {"details", e.details()}}.dump();
+  } catch (const std::exception& e) {
+    mine = json{{"what", e.what()}, {"where", ""}, {"hint", ""}, {"code", ""}, {"details", ""}}.dump();
+  }
+  const int none = std::numeric_limits<int>::max();
+  int failed = mine.empty() ? none : rank, lowest = none;
+  MPI_Allreduce(&failed, &lowest, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  if (lowest == none) return;
+  long n = rank == lowest ? static_cast<long>(mine.size()) : 0;
+  MPI_Bcast(&n, 1, MPI_LONG, lowest, MPI_COMM_WORLD);
+  std::string text = rank == lowest ? mine : std::string(static_cast<size_t>(n), '\0');
+  MPI_Bcast(text.data(), static_cast<int>(n), MPI_CHAR, lowest, MPI_COMM_WORLD);
+  const json j = json::parse(text);
+  throw Error(j.at("what").get<std::string>(), j.at("where").get<std::string>(), j.at("hint").get<std::string>(),
+              j.at("code").get<std::string>(), j.at("details").get<std::string>());
+}
+
+}  // namespace
+
 void Model3D::run(const SolveOptions& o) {
+  // the design's magnetic-law plug-ins: refused, or loaded and checked on every rank, before anything is meshed
+  if (!o.mesh_only) prepare_plugins_on_every_rank(d_, o.allow_plugins);
+  run_solves(o);
+  if (o.mesh_only) return;
+  const json plugins = plugin_laws::results(d_);
+  if (!plugins.is_null()) results_["plugins"] = plugins;
+}
+
+void Model3D::run_solves(const SolveOptions& o) {
   const auto& ad = d_.mesh.adapt;
   if (o.mesh_only) {  // `axmp mesh`: generate the mesh files and stop
     run_once(o);
@@ -1349,12 +1538,41 @@ void Model3D::run(const SolveOptions& o) {
     if (p_ && p_->mesh_info.contains("worst_elements") && results_.contains("mesh"))
       results_["mesh"]["info"]["worst_elements"] = p_->mesh_info["worst_elements"];
   };
+  // a static nonlinear solve that did not converge: results written and marked on every rank (newton_marks.hpp), from
+  // a flag reduced over the ranks, so that `axmp solve` exits with status 3 on every rank
+  auto mark = [this]() {
+    if (!p_) return;
+    std::string reason = p_->newton_reason;
+    int flag = reason.empty() ? 0 : 1, any = flag;
+    MPI_Allreduce(&flag, &any, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+    if (any && reason.empty()) reason = "not_converged_on_another_rank";
+    // law_out_of_range is decided from counts reduced over the ranks: the same reason and text on every rank
+    const bool law_out = reason == "law_out_of_range";
+    if (any) newton::mark_not_converged(results_, reason, law_out ? "law_out_of_range" : "not_converged", law_out ? p_->law_lead : "");
+  };
   if (ad.cycles <= 0) {
     run_once(o);
     if (d_.fullwave.enabled) fullwave_analysis(o);
     publish_mesh_check();
+    mark();
     return;
   }
+  // The stored energy of a design with a background field and a nonlinear law is not defined (as in 2D): a watch list
+  // that names W_mag is refused before anything is solved, and the default list watches the reaction's secant form in
+  // its place (with a finding).
+  const bool energy_undefined = background_with_law_3d(d_);
+  if (energy_undefined && ad.watch_given && std::find(ad.watch.begin(), ad.watch.end(), "W_mag") != ad.watch.end())
+    throw Error("mesh.adapt.watch names W_mag, but the stored magnetic energy of a design with a background field and "
+                "a nonlinear magnetic law is not defined",
+                "/mesh/adapt/watch",
+                "Watch Psi, L_p or Gamma (the pickup's surface-loss factors) instead, or leave the watch list out (it "
+                "then watches Psi, L_p and the reaction's secant form, static.reaction_secant_form_J).",
+                model::codes::static_energy_undefined);
+  std::vector<std::string> watch = ad.watch;
+  const bool replaced = energy_undefined && !ad.watch_given &&
+                        std::find(watch.begin(), watch.end(), "W_mag") != watch.end();
+  if (replaced) std::replace(watch.begin(), watch.end(), std::string("W_mag"), std::string("reaction_secant_form"));
+  std::string nothing;  // why the watched quantities cannot converge (none is nonzero), when that is so
   // adaptive refinement (as in 2D): re-mesh with target sizes from the indicators until Psi, L_p, W settle
   SolveOptions oc = o;
   json hist = json::array();
@@ -1368,8 +1586,13 @@ void Model3D::run(const SolveOptions& o) {
     for (double x : eta2) tot += x;
     json row = adapt_row(cyc, results_["mesh"]["elements"].get<long>(), results_["mesh"]["dofs"].get<long>(), results_,
                          std::sqrt(tot));
+    // the 3D engine reports the reaction's secant form under static (adapt_row reads the axisymmetric engine's place)
+    const json st = results_.value("static", json::object());
+    if (st.contains("reaction_secant_form_J")) row["reaction_secant_form_J"] = st["reaction_secant_form_J"];
     if (!hist.empty()) {
-      const double change = adapt_change(hist.back(), row, ad.watch);
+      // a design whose stored energy is not defined learns when nothing it watches can converge; every other design
+      // keeps the stopping test it had
+      const double change = adapt_change(hist.back(), row, watch, energy_undefined ? &nothing : nullptr);
       row["max_relative_change"] = change;
       if (change < ad.tol) converged = true;
     }
@@ -1377,6 +1600,10 @@ void Model3D::run(const SolveOptions& o) {
     if (p_->rank == 0)
       log(1, strcat("adaptive cycle ", cyc, ": ", row["elements"].dump(), " elements, estimated error ", std::sqrt(tot)));
     if (converged) break;
+    if (!nothing.empty()) {  // refining further cannot settle quantities that are all zero
+      why = "adaptive refinement stopped: " + nothing;
+      break;
+    }
     if (cyc >= ad.cycles) {
       why = "adaptive refinement stopped after " + std::to_string(ad.cycles) + " cycles before the quantities settled";
       break;
@@ -1425,10 +1652,26 @@ void Model3D::run(const SolveOptions& o) {
     }
     oc.size_field_file = path;
   }
-  results_["adapt"] = {{"converged", converged}, {"tolerance", ad.tol}, {"watch", ad.watch}, {"history", hist}};
+  results_["adapt"] = {{"converged", converged}, {"tolerance", ad.tol}, {"watch", watch}, {"history", hist}};
+  if (!nothing.empty()) results_["adapt"]["reason"] = nothing;
   if (!converged && !why.empty()) results_["warnings"].push_back(why);
+  if (replaced) {
+    spec::EmFinding f;
+    f.kind = spec::EmFinding::Kind::warning;
+    f.error = Error("adaptive refinement watches the reaction's secant form (static.reaction_secant_form_J) in place "
+                    "of W_mag: the stored magnetic energy of a design with a background field and a nonlinear magnetic "
+                    "law is not defined",
+                    "/mesh/adapt/watch",
+                    "List the quantities to watch in mesh.adapt.watch (Psi, L_p, Gamma) to choose them; W_mag cannot "
+                    "be watched for this design.",
+                    model::codes::static_energy_undefined);
+    results_["warnings"].push_back(f.error.code() + ": " + f.error.message());
+    if (!results_.contains("findings") || !results_["findings"].is_array()) results_["findings"] = json::array();
+    results_["findings"].push_back(spec::finding_json(f));
+  }
   if (d_.fullwave.enabled) fullwave_analysis(o);
   publish_mesh_check();
+  mark();
 }
 
 std::vector<double> Model3D::error_indicators() const {
@@ -1549,7 +1792,11 @@ void Model3D::run_once(const SolveOptions& o) {
   };
   ensure_mpi();
   check_integer_solver_env();  // a bad AXMP_AMS_* or AXMP_FW_AMS_* stops the run here, before meshing
+  (void)newton::test_fault();  // likewise the static Newton solves' test hook
   Impl& P = *p_;
+  P.newton_reason.clear();
+  P.law_lead.clear();
+  P.bg_scale = 1.0;  // a previous run's non-converged state may have left its drive factor
   auto& d = d_;
   json warnings = json::array();
   MPI_Comm_size(MPI_COMM_WORLD, &P.nranks);
@@ -1595,6 +1842,7 @@ void Model3D::run_once(const SolveOptions& o) {
         P.mesh_info["curved_elements_invalid"] = n;
       }
       results_ = {{"mesh", {{"file", mesh_path}, {"info", P.mesh_info}}}, {"warnings", warnings}};
+      spec::write_findings(results_, d.findings);
       return;
     }
     P.serial = std::make_unique<mfem::Mesh>(mesh_path.c_str(), 1, 1, true);
@@ -1752,22 +2000,35 @@ void Model3D::run_once(const SolveOptions& o) {
   static const spec::Material vacuum = spec::builtin_materials().at("vacuum");
   P.elem_region.resize(ne);
   P.elem_mat.resize(ne);
+  P.elem_law.assign(ne, nullptr);
   P.elem_bh.assign(ne, nullptr);
+  // the law of each iron material, and its isotropic view (every law the engines take is isotropic)
+  std::map<std::string, const MagneticLaw*> law_of_material;
   std::map<std::string, const BHLaw*> bh_of;
   for (auto& [name, m] : d.materials) {
     if (m.kind == spec::MaterialKind::Iron) {
-      P.bh.push_back(make_bh(m.bh));
-      bh_of[name] = P.bh.back().get();
+      P.laws.push_back(make_law(m.bh));
+      law_of_material[name] = P.laws.back().get();
+      bh_of[name] = P.laws.back()->isotropic();
     }
   }
+  P.bh_of_material = bh_of;
   for (int e = 0; e < ne; ++e) {
     int a = pm.GetAttribute(e);
     std::string reg = P.region_of_attr.count(a) ? P.region_of_attr[a] : "air";
     P.elem_region[e] = reg;
     const spec::Region* g = d.find_region(reg);
     P.elem_mat[e] = g ? &d.materials.at(g->material) : &vacuum;
-    if (g && P.elem_mat[e]->kind == spec::MaterialKind::Iron) P.elem_bh[e] = bh_of.at(g->material);
+    if (g && P.elem_mat[e]->kind == spec::MaterialKind::Iron) {
+      P.elem_law[e] = law_of_material.at(g->material);
+      P.elem_bh[e] = P.elem_law[e]->isotropic();
+    }
   }
+  // a material with an object-form B-H law in the design's regions: the small-signal models and the inductances apply
+  // (decided on the document, so the same on every rank)
+  bool object_laws = false;
+  for (const spec::Region& g : d.regions)
+    if (small_signal::object_law(d.materials.at(g.material))) object_laws = true;
   auto is_sc = [&](int e) { return P.elem_mat[e]->kind == spec::MaterialKind::Superconductor; };
   auto is_cond = [&](int e) { return P.elem_mat[e]->kind == spec::MaterialKind::Conductor; };
   // serial element materials (topology on the serial mesh)
@@ -1786,11 +2047,16 @@ void Model3D::run_once(const SolveOptions& o) {
   for (int e = 0; e < ne; ++e) ser2loc[P.loc2ser[e]] = e;
   const bool nonlinear = std::any_of(ser_mat.begin(), ser_mat.end(), [](auto* m) { return m->kind == spec::MaterialKind::Iron; });
   if (!d.background.type.empty()) {
-    AXMP_REQUIRE(!nonlinear, "background fields cannot be combined with nonlinear iron yet", "/background");
     P.bg = std::make_unique<BackgroundField>(d.background);
-    if (d.pickup || !d.windings.empty())  // a design with neither (an eigenmode design) has no W_mag or cost
+    // with nonlinear iron the stored energy is not defined at all (the finding static.energy_undefined says so)
+    if ((d.pickup || !d.windings.empty()) && !nonlinear)  // a design with neither (an eigenmode design) has no W_mag or cost
       warnings.push_back("a background field is present: W_mag and cost exclude the background magnet");
   }
+  // A background and nonlinear iron: the law is evaluated at the total field B_tot = B_bg + curl u in every magnetic
+  // element of the reduced (reaction) field u, which is solved by Newton with an Armijo line search; the stored energy
+  // is not defined (static.energy_J null).
+  const bool bgnl = P.bg && nonlinear;
+  const Model3D::Impl* bgp = bgnl ? &P : nullptr;  // the background of the law in the coefficients
 
   if(d.fullwave.rf_only) {
     AXMP_REQUIRE(d.mesh.adapt.cycles==0,"rf_only does not run magnetostatic adaptation","/mesh/adapt");
@@ -1807,6 +2073,7 @@ void Model3D::run_once(const SolveOptions& o) {
       {"mesh",{{"elements",nser},{"order",P.order},{"mpi_ranks",P.nranks},{"dofs",fes.GlobalTrueVSize()},{"info",P.mesh_info}}},
       {"timing",timing},{"solver",{{"path","rf_only"},{"hypre_device",hypre_device_label()}}},
       {"benchmarks",json::array()}};
+    spec::write_findings(results_, d.findings);
     return;
   }
 
@@ -1891,6 +2158,326 @@ void Model3D::run_once(const SolveOptions& o) {
     eps_e[e] = so.global_gauge ? kappa / (mu0 * L * L) : kappa * gauge_unit[e];
   ElemCoefficient eps(eps_e);
 
+  // ------------------------------------------------------------ the background against the magnetic regions
+  // Findings of this solve, written after the design's own (results.findings); collected apart from the design, so
+  // that a re-solve (an adaptive cycle) does not list them twice. For a design with a background and nonlinear iron
+  // each is also a warning "<code>: <message>"; a finding that a design without nonlinear iron can gain (a linear
+  // region crossing a grid's edge, a bilinear grid) goes to `findings` only.
+  spec::Design run_sink;  // its findings only
+  auto add_finding = [&](spec::EmFinding f) {
+    if (bgnl) warnings.push_back(f.error.code() + ": " + f.error.message());
+    spec::append_finding(run_sink, std::move(f));
+  };
+  auto warning_finding = [](Error e) {
+    spec::EmFinding f;
+    f.kind = spec::EmFinding::Kind::warning;
+    f.error = std::move(e);
+    return f;
+  };
+  // the magnetic regions (iron, or linear with mu_r != 1), in the design's order; mag_of[e]: the index of element e's
+  struct MagRegion {
+    std::string name;
+    bool law;
+  };
+  std::vector<MagRegion> mag_regions;
+  std::vector<int> mag_of(ne, -1);
+  {
+    std::map<std::string, int> index;
+    for (const spec::Region& g : d.regions) {
+      if (!P.attr_of_region.count(g.name) || index.count(g.name)) continue;
+      const spec::Material& m = d.materials.at(g.material);
+      const bool law = m.kind == spec::MaterialKind::Iron;
+      if (!law && !(m.kind == spec::MaterialKind::Linear && m.mu_r != 1.0)) continue;
+      index[g.name] = static_cast<int>(mag_regions.size());
+      mag_regions.push_back({g.name, law});
+    }
+    for (int e = 0; e < ne; ++e) {
+      auto it = index.find(P.elem_region[e]);
+      if (it != index.end() && !in_shell(e)) mag_of[e] = it->second;
+    }
+  }
+  const bool grid_bg = P.bg && (P.bg->legacy() ? d.background.type == "grid" : P.bg->has_grid());
+  const int nmag = static_cast<int>(mag_regions.size());
+  auto region_list = [&](const json& regions) {
+    std::string s;
+    for (size_t i = 0; i < regions.size(); ++i)
+      s += (i ? ", '" : "'") + regions[i]["region"].get<std::string>() + "'";
+    return s;
+  };
+  if (grid_bg && nmag > 0 && d.background.interpolation == "bilinear") {
+    // A bilinear grid interpolates B_r and B_z with kinks along its lines, which act as current sheets inside magnetic
+    // material. The decision depends on the document only: the same on every rank.
+    json nl = json::array(), lin = json::array();
+    for (const MagRegion& m : mag_regions) (m.law ? nl : lin).push_back({{"region", m.name}});
+    if (!nl.empty())
+      throw Error("the bilinear background grid is not curl-free, so it acts as a current inside the nonlinear "
+                  "magnetic region(s) " + region_list(nl),
+                  "/background/interpolation",
+                  "Use \"interpolation\": \"hermite\" (the default: a bicubic flux function, whose field has no kinks).",
+                  model::codes::background_bilinear_grid, json{{"regions", nl}}.dump());
+    add_finding(warning_finding(Error(
+          "the bilinear background grid is not curl-free, so it acts as a current inside the magnetic region(s) " +
+              region_list(lin),
+          "/background/interpolation",
+          "Use \"interpolation\": \"hermite\" (the default: a bicubic flux function, whose field has no kinks).",
+          model::codes::background_bilinear_grid, json{{"regions", lin}}.dump())));
+  }
+  if (grid_bg && nmag > 0) {
+    // Where the edge of the grid (the tabulated field drops to zero there) passes through magnetic material, the weak
+    // form holds a current sheet nu_vac B_t inside the material. Decided on the material, per element (residual
+    // quadrature points on both sides of the edge: BackgroundField::edge_distance < 0 inside, > 0 outside; the axis
+    // side is not a cut) and per interior face shared by two magnetic elements of any regions lying on its two sides;
+    // every region on the cut is named with the tangential background on the edge, and the design is refused when any
+    // has a law. Magnetic material wholly outside the grid sees no background and is reported. On the serial mesh,
+    // which every rank holds: the same decision on every rank.
+    const mfem::IntegrationRule& irg = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 2 * P.order + 1);
+    double r_lo = 0, r_hi = 0, z_lo = 0, z_hi = 0;
+    P.bg->grid_box(r_lo, r_hi, z_lo, z_hi);
+    std::map<std::string, int> mag_index;
+    for (int k = 0; k < nmag; ++k) mag_index[mag_regions[k].name] = k;
+    auto ser_mag = [&](int s2) {
+      return !(shell.attr > 0 && P.ser_attr[s2] == shell.attr) && mag_index.count(ser_region[s2]) > 0;
+    };
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<double> dmin(nser, inf), dmax(nser, -inf);
+    {
+      mfem::Vector xq(3);
+      for (int s2 = 0; s2 < nser; ++s2) {
+        if (!ser_mag(s2)) continue;
+        mfem::ElementTransformation* T = P.serial->GetElementTransformation(s2);
+        for (int q = 0; q < irg.GetNPoints(); ++q) {
+          T->Transform(irg.IntPoint(q), xq);
+          const double dd = P.bg->legacy() ? P.bg->edge_distance(std::hypot(xq(0), xq(1)), xq(2))
+                                           : P.bg->edge_distance(xq.GetData());  // the grid term's cut, in its frame
+          dmin[s2] = std::min(dmin[s2], dd);
+          dmax[s2] = std::max(dmax[s2], dd);
+        }
+      }
+    }
+    std::vector<char> on_cut(nser, 0);
+    for (int s2 = 0; s2 < nser; ++s2)  // straddles the edge
+      if (ser_mag(s2) && dmin[s2] < 0 && dmax[s2] > 0) on_cut[s2] = 1;
+    for (int f = 0; f < P.serial->GetNumFaces(); ++f) {  // a face between magnetic elements on the edge's two sides
+      int e1 = -1, e2 = -1;
+      P.serial->GetFaceElements(f, &e1, &e2);
+      if (e1 < 0 || e2 < 0 || !ser_mag(e1) || !ser_mag(e2)) continue;
+      auto across = [&](int a, int b) { return (dmax[a] <= 0 && dmin[b] > 0) || (dmax[a] < 0 && dmin[b] >= 0); };
+      if (across(e1, e2) || across(e2, e1)) on_cut[e1] = on_cut[e2] = 1;
+    }
+    struct Acc {
+      bool cut = false, outside = false, some_inside = false;
+      double B_t = 0;
+    };
+    std::vector<Acc> acc(nmag);
+    {
+      mfem::Vector xq(3);
+      for (int s2 = 0; s2 < nser; ++s2) {
+        if (!ser_mag(s2)) continue;
+        Acc& a = acc[mag_index.at(ser_region[s2])];
+        if (dmin[s2] > 0 && !on_cut[s2]) a.outside = true;
+        if (!(dmin[s2] > 0)) a.some_inside = true;
+        if (!on_cut[s2]) continue;
+        a.cut = true;
+        mfem::ElementTransformation* T = P.serial->GetElementTransformation(s2);
+        for (int q = 0; q < irg.GetNPoints(); ++q) {
+          T->Transform(irg.IntPoint(q), xq);
+          a.B_t = std::max(a.B_t, P.bg->legacy() ? tangential_at_edge(*P.bg, r_lo, r_hi, z_lo, z_hi,
+                                                                      std::hypot(xq(0), xq(1)), xq(2))
+                                                 : P.bg->tangential_at_edge(xq.GetData()));
+        }
+      }
+    }
+    json cuts = json::array();
+    std::vector<std::string> cut_names, law_names, outside_names;
+    std::vector<bool> outside_all;
+    std::string sheet;
+    for (int k = 0; k < nmag; ++k) {
+      const Acc& a = acc[k];
+      if (a.cut) {
+        cuts.push_back({{"region", mag_regions[k].name}, {"tangential_B_T", a.B_t}, {"sheet_current_A_per_m", a.B_t / mu0}});
+        cut_names.push_back(mag_regions[k].name);
+        if (mag_regions[k].law) law_names.push_back(mag_regions[k].name);
+        sheet += strcat(sheet.empty() ? " (" : ", ", a.B_t / mu0, " A/m in '", mag_regions[k].name, "'");
+      } else if (a.outside) {
+        outside_names.push_back(mag_regions[k].name);
+        outside_all.push_back(!a.some_inside);
+      }
+    }
+    if (!sheet.empty()) sheet += ": the tangential background on the edge over mu0)";
+    const std::string hint = "Extend the grid's r and z ranges to cover the magnetic material, or move the material "
+                             "inside the grid.";
+    if (!law_names.empty())
+      throw Error(strcat("the edge of the background grid passes through magnetic material of the region",
+                         cut_names.size() > 1 ? "s " : " ", quoted_list(cut_names), ", where ", quoted_list(law_names),
+                         law_names.size() > 1 ? " have" : " has",
+                         " a nonlinear magnetic law: the background jumps to zero at the edge, which inside magnetic "
+                         "material acts as a current sheet", sheet),
+                  "/background", hint, model::codes::background_grid_edge, json{{"regions", cuts}}.dump());
+    if (!cut_names.empty())
+      add_finding(warning_finding(Error(
+          strcat("the edge of the background grid passes through magnetic material of the region",
+                 cut_names.size() > 1 ? "s " : " ", quoted_list(cut_names),
+                 ": the background jumps to zero at the edge, which inside magnetic material acts as a current sheet",
+                 sheet, ", and the field of the material includes it"),
+          "/background", hint, model::codes::background_grid_edge, json{{"regions", cuts}}.dump())));
+    // magnetic material wholly outside the grid sees no background at all (in `warnings` too with a law)
+    if (!outside_names.empty()) {
+      std::string which;
+      for (size_t i = 0; i < outside_names.size(); ++i)
+        which += strcat(i == 0 ? "" : (i + 1 == outside_names.size() ? " and " : ", "), "'", outside_names[i], "' (",
+                        outside_all[i] ? "all of it" : "a part of it; the rest lies inside the grid", ")");
+      add_finding(warning_finding(Error(
+          strcat("magnetic material of the region", outside_names.size() > 1 ? "s " : " ", which,
+                 " lies wholly outside the background grid, where the grid's field is zero: that material sees no "
+                 "background"),
+          "/background", "Extend the grid's r and z ranges to cover the magnetic material if the background reaches it.",
+          model::codes::background_magnetic_region_outside_grid, json{{"regions", outside_names}}.dump())));
+    }
+  }
+  if (bgnl)  // the stored energy of the reaction field in a background is not a defined quantity
+    add_finding(warning_finding(Error(
+        "the stored magnetic energy of a design with a background field and a nonlinear magnetic law is not defined: "
+        "static.energy_J, coupling.W_mag_J, coupling.g_factor and the benchmarks' W_mag_at_req_J and cost are null",
+        "/background",
+        "static.reaction_secant_form_J reports the reaction field's secant quadratic form, (1/2) int nu(|B_bg + B|) |B|^2 "
+        "dV with B the reaction field, which is not an energy; the potential of the interaction with the background, "
+        "whose derivatives are the forces, is static.interaction_potential_J. Psi, L_p, the fields and the amplitude "
+        "scaling are reported as for any design with nonlinear iron.",
+        model::codes::static_energy_undefined)));
+  // ------------------------------------------------------------ the general background kinds, before the solve
+  // When the pickup flux is offered (decided by the document when it fixes the domain sphere, otherwise here on the
+  // mesh's sphere; a legacy background whose axis misses the sphere's centre is checked here too), and the clearance
+  // of analytic sources from the non-air elements. The same decision on every rank (serial mesh, document). A point
+  // dipole inside the meshed domain is refused first, as validate does: no change of the pickup would help it.
+  if (P.bg && !P.bg->legacy()) {  // a point dipole inside the meshed domain (the domain sphere of the mesh)
+    const double Rdom = shell.attr > 0 ? shell.R1 : P.mesh_info.value("domain_radius", 0.0);
+    const double c0[3] = {shell.c[0], shell.c[1], shell.c[2]};
+    check_dipoles_outside(*P.bg, c0, Rdom);
+  }
+  if (P.bg && d.pickup && shell.attr > 0) {
+    const bool decided = !P.bg->legacy() && d.mesh.file.empty() && d.mesh.domain_radius > 0 &&
+                         shell.c[0] == 0 && shell.c[1] == 0 && shell.c[2] == 0 &&
+                         std::fabs(shell.R1 - d.mesh.domain_radius) <= 1e-12 * shell.R1;
+    if (!decided && (!P.bg->legacy() || std::hypot(shell.c[0], shell.c[1]) > 1e-9 * shell.R1)) {
+      std::vector<Error> ws;
+      check_psi_offered(d.background, *P.bg, shell.c, shell.R1, ws);
+      for (Error& w : ws) add_finding(warning_finding(std::move(w)));
+    }
+  }
+  json bg_source_resolution;  // h |grad B| / |B| per region near an analytic background source
+  if (P.bg && !P.bg->legacy()) {
+    if (P.bg->memory_bytes() > 0) log(1, strcat("background grid_A: ", P.bg->memory_bytes(), " bytes per rank"));
+    // An analytic source (a loop's wire, a dipole) at least two element diameters from every non-air element (a
+    // superconductor's interior elements: one diameter, a source that may run inside the body; it sees the background
+    // through its surface only); the warning background.source_near_material where h |grad B| / |B| of the background
+    // on a non-air element (a superconductor's surface elements only) exceeds the threshold
+    bool has_source = false;
+    for (int k = 0; k < P.bg->n_terms() && !has_source; ++k)
+      has_source = P.bg->kind(k) == "loop" || P.bg->kind(k) == "dipole";
+    if (has_source) {
+      std::set<std::string> winding_regions;
+      for (const auto& w : d.windings) winding_regions.insert(w.region);
+      const mfem::IntegrationRule& irs = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 2 * P.order);
+      // a superconductor sees the background through its surface only: its surface elements
+      std::vector<char> sc_surface(nser, 0);
+      for (int f = 0; f < P.serial->GetNumFaces(); ++f) {
+        int e1 = -1, e2 = -1;
+        P.serial->GetFaceElements(f, &e1, &e2);
+        if (e1 < 0 || e2 < 0 || ser_sc(e1) == ser_sc(e2)) continue;
+        sc_surface[ser_sc(e1) ? e1 : e2] = 1;
+      }
+      std::map<std::string, double> near_value, near_threshold;
+      mfem::Vector xq(3);
+      mfem::Array<int> vv;
+      for (int s2 = 0; s2 < nser; ++s2) {
+        if ((shell.attr > 0 && P.ser_attr[s2] == shell.attr) || ser_region[s2] == "air") continue;
+        if (ser_mat[s2]->kind == spec::MaterialKind::Vacuum && !winding_regions.count(ser_region[s2])) continue;
+        P.serial->GetElementVertices(s2, vv);
+        double h = 0, dmin = std::numeric_limits<double>::infinity();
+        int term = -1;
+        auto nearest = [&](const double* x) {
+          for (int k = 0; k < P.bg->n_terms(); ++k) {
+            const double dk = P.bg->term_source_distance(k, x);
+            if (dk < dmin) dmin = dk, term = k;
+          }
+        };
+        for (int i = 0; i < vv.Size(); ++i) {
+          const double* a = P.serial->GetVertex(vv[i]);
+          nearest(a);
+          for (int j = i + 1; j < vv.Size(); ++j) {
+            const double* b2 = P.serial->GetVertex(vv[j]);
+            h = std::max(h, std::sqrt((a[0] - b2[0]) * (a[0] - b2[0]) + (a[1] - b2[1]) * (a[1] - b2[1]) +
+                                      (a[2] - b2[2]) * (a[2] - b2[2])));
+          }
+        }
+        mfem::ElementTransformation* T = P.serial->GetElementTransformation(s2);
+        double gmax = 0, bmax = 0;
+        for (int q = 0; q < irs.GetNPoints(); ++q) {
+          T->Transform(irs.IntPoint(q), xq);
+          nearest(xq.GetData());
+        }
+        // an interior element of a superconductor: a source point inside a tetrahedron is within 0.61 of its
+        // diameter of a vertex, so one diameter catches a source that may run inside the body
+        const bool interior = ser_sc(s2) && !sc_surface[s2];
+        if (interior && dmin < h)
+          throw Error(strcat("the background's ", P.bg->kind(term), " (", P.bg->term_path(term), ") passes ", dmin,
+                             " m from an interior element of the superconductor '", ser_region[s2], "' (", h,
+                             " m across): within one element diameter, so it may run inside the body"),
+                      P.bg->term_path(term),
+                      "Move the source out of the superconductor. If it lies outside, the body's interior elements are "
+                      "coarser than its distance from the body: refine them (the region's mesh_size).",
+                      model::codes::background_source_in_material,
+                      json{{"region", ser_region[s2]}, {"distance_m", dmin}, {"element_size_m", h}, {"term", term},
+                           {"interior_element", true}}
+                          .dump());
+        if (!interior && dmin < 2 * h)
+          throw Error(strcat("the background's ", P.bg->kind(term), " (", P.bg->term_path(term), ") passes ", dmin,
+                             " m from an element of the region '", ser_region[s2], "' (", h,
+                             " m across): within two element diameters of material, where its field is singular or "
+                             "not resolved"),
+                      P.bg->term_path(term),
+                      "Move the loop or dipole away from the material, or give that source as a meshed winding.",
+                      model::codes::background_source_in_material,
+                      json{{"region", ser_region[s2]}, {"distance_m", dmin}, {"element_size_m", h}, {"term", term},
+                           {"interior_element", false}}
+                          .dump());
+        if (interior) continue;
+        for (int q = 0; q < irs.GetNPoints(); ++q) {
+          T->Transform(irs.IntPoint(q), xq);
+          double G[9], bq[3];
+          P.bg->gradB(xq.GetData(), G);
+          P.bg->eval(xq.GetData(), bq, nullptr);
+          double g2 = 0;
+          for (double v : G) g2 += v * v;
+          gmax = std::max(gmax, std::sqrt(g2));
+          bmax = std::max(bmax, std::sqrt(bq[0] * bq[0] + bq[1] * bq[1] + bq[2] * bq[2]));
+        }
+        if (bmax > 0) near_value[ser_region[s2]] = std::max(near_value[ser_region[s2]], h * gmax / bmax);
+        near_threshold[ser_region[s2]] =
+            ser_sc(s2) ? bgsrc::kSourceResolutionThresholdSuperconductor : bgsrc::kSourceResolutionThreshold3D;
+      }
+      json all = json::array(), regs = json::array();
+      std::vector<std::string> names;
+      std::string list;
+      for (const auto& [reg, v] : near_value) {
+        const double t = near_threshold.at(reg);
+        all.push_back({{"region", reg}, {"value", v}, {"threshold", t}});
+        if (!(v > t)) continue;
+        regs.push_back({{"region", reg}, {"value", v}, {"threshold", t}});
+        names.push_back(reg);
+        list += strcat(list.empty() ? "" : ", ", "'", reg, "' ", v, " above ", t);
+      }
+      bg_source_resolution = {{"regions", all}};
+      if (!names.empty())
+        add_finding(warning_finding(Error(
+            strcat("an analytic background source is close enough to the region", names.size() > 1 ? "s " : " ",
+                   quoted_list(names), " that the elements there may not resolve its field (h |grad B| / |B|: ", list,
+                   ")"),
+            "/background",
+            bgsrc::kSourceNearMaterialHint,
+            model::codes::background_source_near_material, json{{"regions", regs}}.dump())));
+    }
+  }
   // ------------------------------------------------------------ outer boundary
   mfem::Array<int> bdr(pm.bdr_attributes.Max());
   bdr = 0;
@@ -1991,15 +2578,17 @@ void Model3D::run_once(const SolveOptions& o) {
     return bodies;
   };
 
-  // background: body DOFs of the reaction field are -Pi(A_bg) (plus the cohomology lifts), so that the total
-  // field vanishes inside superconductors. True-dof vector, averaged over the ranks that hold body elements.
+  // background: body DOFs of the reaction field are -Pi(A_bg) (plus the cohomology lifts), so that the total field
+  // vanishes inside superconductors. True-DOF vector. A_bg is continuous, so each DOF of the interpolant has one value
+  // whichever element evaluates it: every rank evaluates every body DOF it holds (marked on any rank, as the essential
+  // set is), from a body element when it has one, else from another element that holds the DOF, and each true DOF
+  // takes its owner's copy (the restriction R of the space). Summing the copies with P^T and dividing by their count is
+  // not the restriction for order >= 2: on a triangle shared by two ranks, P maps the owner's face DOFs to the other
+  // rank's copies by a 2x2 orientation block (MFEM's ND_DofTransformation::GetFaceTransform), not by the identity.
   auto bg_body_offset = [&](const std::vector<int>& body_of) {
     mfem::Vector tv(fes.GetTrueVSize());
     tv = 0.0;
     if (!P.bg) return tv;
-    mfem::ParGridFunction val(&fes), cnt(&fes);
-    val = 0.0;
-    cnt = 0.0;
     class BgA : public mfem::VectorCoefficient {
      public:
       explicit BgA(const Model3D::Impl& p) : mfem::VectorCoefficient(3), p_(p) {}
@@ -2014,25 +2603,49 @@ void Model3D::run_once(const SolveOptions& o) {
      private:
       const Model3D::Impl& p_;
     } bga(P);
+    mfem::Array<int> mark(fes.GetVSize()), dofs;
+    mark = 0;
+    for (int e = 0; e < ne; ++e) {
+      if (body_of[e] < 0) continue;
+      fes.GetElementDofs(e, dofs);
+      for (int dd : dofs) mark[dd >= 0 ? dd : -1 - dd] = 1;
+    }
+    fes.Synchronize(mark);  // DOFs shared with body elements of other ranks
+    mfem::Vector val(fes.GetVSize());
+    val = 0.0;
+    std::vector<char> have(fes.GetVSize(), 0);
     mfem::Array<int> vd;
     mfem::Vector vals;
     mfem::DofTransformation dt;
-    for (int e = 0; e < ne; ++e) {
-      if (body_of[e] < 0) continue;
-      fes.GetElementVDofs(e, vd, dt);
-      vals.SetSize(vd.Size());
-      fes.GetFE(e)->Project(bga, *pm.GetElementTransformation(e), vals);
-      if (!dt.IsIdentity()) dt.TransformPrimal(vals);  // face DOFs of order >= 2 Nedelec tetrahedra
-      for (int k = 0; k < vd.Size(); ++k) {
-        const int i = vd[k] >= 0 ? vd[k] : -1 - vd[k];
-        val(i) = vd[k] >= 0 ? vals(k) : -vals(k);
-        cnt(i) = 1.0;
+    // first the body elements, then any other element that holds a marked DOF no local body element holds
+    for (const bool body_pass : {true, false}) {
+      for (int e = 0; e < ne; ++e) {
+        if ((body_of[e] >= 0) != body_pass) continue;
+        fes.GetElementVDofs(e, vd, dt);
+        if (!body_pass) {
+          bool needed = false;
+          for (int k : vd) {
+            const int i = k >= 0 ? k : -1 - k;
+            needed = needed || (mark[i] && !have[i]);
+          }
+          if (!needed) continue;
+        }
+        vals.SetSize(vd.Size());
+        fes.GetFE(e)->Project(bga, *pm.GetElementTransformation(e), vals);
+        if (!dt.IsIdentity()) dt.TransformPrimal(vals);  // face DOFs of order >= 2 Nedelec tetrahedra
+        for (int k = 0; k < vd.Size(); ++k) {
+          const int i = vd[k] >= 0 ? vd[k] : -1 - vd[k];
+          if (!body_pass && (!mark[i] || have[i])) continue;
+          val(i) = vd[k] >= 0 ? vals(k) : -vals(k);
+          have[i] = 1;
+        }
       }
     }
-    mfem::Vector tc(fes.GetTrueVSize());
-    fes.GetProlongationMatrix()->MultTranspose(val, tv);  // sums the copies of shared DOFs
-    fes.GetProlongationMatrix()->MultTranspose(cnt, tc);
-    for (int i = 0; i < tv.Size(); ++i) tv(i) = tc(i) > 0 ? -tv(i) / tc(i) : 0.0;
+    for (int i = 0; i < fes.GetVSize(); ++i) {
+      if (!mark[i]) continue;
+      const int t = fes.GetLocalTDofNumber(i);  // this rank owns DOF i
+      if (t >= 0) tv(t) = -val(i);
+    }
     return tv;
   };
 
@@ -2070,13 +2683,18 @@ void Model3D::run_once(const SolveOptions& o) {
   }
   a.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
   a.Assemble();
+  if (!P.operator_terms.empty())
+    for (auto& t : P.operator_terms)
+      if (t.add_operator) t.add_operator(a.SpMat(), OperatorTerms::linear);
   a.Finalize();
   std::unique_ptr<mfem::HypreParMatrix> Kfull(a.ParallelAssemble());
   mfem::HypreParMatrix* Kcur = Kfull.get();   // operator for reactions (secant operator in the pickup mode)
   mfem::MatrixCoefficient* cur_nu_mat = nullptr;  // tangent/secant reluctivity (null: linear nu)
   int op_epoch = 0;                               // bumped by set_nu_mat: invalidates the solver cache
-  auto set_nu_mat = [&](mfem::MatrixCoefficient* m) {
+  int cur_kind = OperatorTerms::linear;           // the kind of cur_nu_mat, for the extra operator terms
+  auto set_nu_mat = [&](mfem::MatrixCoefficient* m, int kind = OperatorTerms::linear) {
     cur_nu_mat = m;
+    cur_kind = m ? kind : static_cast<int>(OperatorTerms::linear);
     ++op_epoch;
   };
   int total_its = 0;
@@ -2127,6 +2745,7 @@ void Model3D::run_once(const SolveOptions& o) {
       valid = false;
     }
   } cc;
+  auto& clean_cache = cc;  // (a Newton stage's own `cc` is its curl-curl integrator)
   auto clean = [&](const std::vector<int>& body_of, const mfem::Array<int>& ess_nd, mfem::Vector& B) {
     bool cc_same = so.reuse && cc.valid && cc.body == body_of && cc.ess.Size() == ess_nd.Size() &&
                    std::equal(ess_nd.begin(), ess_nd.end(), cc.ess.begin());
@@ -2255,50 +2874,129 @@ void Model3D::run_once(const SolveOptions& o) {
   // Operator and preconditioner of the last solve. Successive solves often share both (the lift solves of
   // solve_with_bodies, the extra lift solves of a Newton step, the pickup solves): assembly and the AMS
   // setup cost more than the iterations, so they are reused whenever the operator and the essential set
-  // are unchanged. `op_epoch` is bumped whenever the reluctivity of the operator changes.
+  // are unchanged. Two epochs: the operator's (`op_epoch`, bumped whenever the reluctivity of the operator changes;
+  // the operator is eliminated once per epoch) and the hierarchy's (the operator epoch it was built for). By default a
+  // hierarchy is built for every operator epoch. A Newton stage with solver.static.linear may keep a hierarchy built
+  // for an earlier operator (lagging) or build it on another matrix than the operator (the isotropic secant): PCG
+  // needs a symmetric positive definite preconditioner, not the operator's own. The hierarchy's matrix then lives in
+  // `Apc` (AMS applies its smoother with the matrix it was built on).
   struct SolverCache {
-    std::unique_ptr<mfem::HypreParMatrix> Ap, Ae;
+    std::unique_ptr<mfem::HypreParMatrix> Ap, Ae;  // the operator (eliminated) and its eliminated part
+    std::unique_ptr<mfem::HypreParMatrix> Apc;     // the hierarchy's matrix when it is not Ap (eliminated)
     std::unique_ptr<mfem::HypreAMS> ams;
     std::unique_ptr<FreeDofSolver> pcfree;
-    mfem::Array<int> ess;
-    int epoch = -1;
-    void clear() {  // destruction order: each object references the next one
+    mfem::Array<int> ess, pc_ess;
+    int epoch = -1;     // the operator's epoch
+    int pc_epoch = -1;  // the operator epoch the hierarchy was built for
+    void clear_hierarchy() {  // destruction order: each object references the next one
       pcfree.reset();
       ams.reset();
-      Ae.reset();
-      Ap.reset();
-      epoch = -1;
+      Apc.reset();
+      pc_epoch = -1;
     }
   } cache;
+  // The requests of a Newton stage with solver.static.linear for its next solves (reset after each step):
+  //   handed: the operator of the current epoch, assembled by the caller (moved into the cache instead of assembling
+  //     it again: the same integrators and quadrature give the same matrix);
+  //   pc_keep: keep the existing hierarchy although the operator changed (lagging);
+  //   pc_rebuild: build a new hierarchy although the operator did not change (a failed solve on a kept one);
+  //   pc_matrix: build the next hierarchy on this matrix (the secant operator; not eliminated yet).
+  std::unique_ptr<mfem::HypreParMatrix> handed_op, pc_matrix;
+  int handed_epoch = -1;
+  bool pc_keep = false, pc_rebuild = false;
   json solve_log = json::array();
   json body_constraint_solves = json::array();
+  // A solve's options other than every solve's (solver.static.linear in the Newton stages): a relative tolerance
+  // (<= 0: so.tol), a Krylov method (-1: so.fgmres; 0 PCG; 1 FGMRES), and an explicit AMS setup before the Krylov
+  // iterations (so that its time is measured apart; hypre's AMS setup reads neither the right-hand side nor the
+  // initial guess, so the solve is unchanged).
+  struct SolveCall {
+    double tol = 0;
+    int krylov = -1;
+    bool timed_setup = false;
+    bool quiet_failure = false;  // a failure is the caller's to handle (it repeats the solve): no warning, not counted
+    int maxit = 0;               // > 0: the Krylov iteration cap of this solve (else so.maxit)
+  };
+  // What the last solve did (the same on every rank: Krylov counts and norms are global).
+  struct LastSolve {
+    int iterations = 0;
+    double relative_residual = 0;   // true: |A x - b| / |b|
+    double tolerance = 0;
+    bool built = false;             // a hierarchy was built for it
+    bool built_on_given = false;    // ... on the matrix given for it (the secant), not on the operator
+    double setup_s = 0, krylov_s = 0, assembly_s = 0;
+  } last_solve;
   // linear solve: x carries the essential values (and the initial guess); Btrue is the assembled right-hand
-  // side as a true-dof vector (ParLinearForm::ParallelAssemble)
-  auto solve = [&](const mfem::Array<int>& ess, mfem::ParGridFunction& x, const mfem::Vector& Btrue) {
+  // side as a true-dof vector (ParLinearForm::ParallelAssemble). With `aside`, a solve outside the design's own
+  // problem (the gauge-bias estimate): its iterations and residual go there instead of the solver totals and log
+  // (its time stays in the phase's timing), and its caller reports a failure.
+  // A solve at the fixed tolerance so.tol fails when its true relative residual is not below 1e-6. A looser solve (an
+  // inexact Newton step) fails only when the Krylov method did not converge within so.maxit and its true relative
+  // residual is not below max(1e-6, its tolerance); a looser solve that did not fail raises no warning and is left
+  // out of solver.max_relative_residual (the Newton record has its residual).
+  bool last_solve_ok = true;  // the last solve did not fail (the same on every rank)
+  bool last_solve_not_finite = false;  // the last system was not finite (not solved): its operator or load holds a NaN
+  int solves_failed = 0;      // the design's own solves that failed
+  auto solve = [&](const mfem::Array<int>& ess, mfem::ParGridFunction& x, const mfem::Vector& Btrue,
+                   json* aside = nullptr, const SolveCall* call = nullptr) {
     const double t0 = timer.seconds();
-    bool same = so.reuse && cache.epoch == op_epoch && cache.ess.Size() == ess.Size() &&
-                std::equal(ess.begin(), ess.end(), cache.ess.begin());
+    const SolveCall dflt;
+    const SolveCall& sc = call ? *call : dflt;
+    auto same_set = [](const mfem::Array<int>& a, const mfem::Array<int>& b) {
+      return a.Size() == b.Size() && std::equal(a.begin(), a.end(), b.begin());
+    };
+    bool same = so.reuse && cache.epoch == op_epoch && same_set(cache.ess, ess);
     same = allmax(same ? 0.0 : 1.0) == 0.0;  // all ranks or none (collectives; global essential set)
+    // the hierarchy: the one built for this operator epoch, or a kept one (lagging), unless a rebuild is asked for
+    bool same_pc = so.reuse && cache.ams && same_set(cache.pc_ess, ess) && !pc_rebuild &&
+                   (cache.pc_epoch == op_epoch || pc_keep);
+    same_pc = allmax(same_pc ? 0.0 : 1.0) == 0.0;
     double t_setup = 0;
+    last_solve.built = last_solve.built_on_given = false;
+    last_solve.setup_s = last_solve.assembly_s = 0;
+    if (!same_pc) cache.clear_hierarchy();
     if (!same) {
-      cache.clear();
+      if (same_pc && !cache.Apc) cache.Apc = std::move(cache.Ap);  // the kept hierarchy was built on the old operator
+      cache.Ae.reset();
+      cache.Ap.reset();
       cache.ess = ess;
       cache.epoch = op_epoch;
-      mfem::ParBilinearForm a2(&fes);
-      if (cur_nu_mat || shell.attr > 0) {
-        auto* cc = new mfem::CurlCurlIntegrator(cur_nu_mat ? *cur_nu_mat : static_cast<mfem::MatrixCoefficient&>(base_nu));
-        cc->SetIntRule(&irq);
-        a2.AddDomainIntegrator(cc);
+      if (handed_op && handed_epoch == op_epoch) {
+        cache.Ap = std::move(handed_op);
       } else {
-        a2.AddDomainIntegrator(new mfem::CurlCurlIntegrator(nu));
+        const double ta = timer.seconds();
+        mfem::ParBilinearForm a2(&fes);
+        if (cur_nu_mat || shell.attr > 0) {
+          auto* cc = new mfem::CurlCurlIntegrator(cur_nu_mat ? *cur_nu_mat : static_cast<mfem::MatrixCoefficient&>(base_nu));
+          cc->SetIntRule(&irq);
+          a2.AddDomainIntegrator(cc);
+        } else {
+          a2.AddDomainIntegrator(new mfem::CurlCurlIntegrator(nu));
+        }
+        a2.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
+        a2.Assemble();
+        if (!P.operator_terms.empty())
+          for (auto& t : P.operator_terms)
+            if (t.add_operator) t.add_operator(a2.SpMat(), cur_kind);
+        a2.Finalize();
+        cache.Ap.reset(a2.ParallelAssemble());
+        last_solve.assembly_s = timer.seconds() - ta;
       }
-      a2.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
-      a2.Assemble();
-      a2.Finalize();
-      cache.Ap.reset(a2.ParallelAssemble());
+      handed_op.reset();
       ensure_diagonal(cache.Ap, ess);
       cache.Ae.reset(cache.Ap->EliminateRowsCols(ess));
-      cache.ams = std::make_unique<mfem::HypreAMS>(*cache.Ap, &fes);
+    }
+    if (!same_pc) {
+      const double tp = timer.seconds();
+      cache.pc_ess = ess;
+      cache.pc_epoch = op_epoch;
+      if (pc_matrix) {  // the hierarchy on another matrix (the secant operator), eliminated alike
+        last_solve.built_on_given = true;
+        cache.Apc = std::move(pc_matrix);
+        ensure_diagonal(cache.Apc, ess);
+        delete cache.Apc->EliminateRowsCols(ess);
+      }
+      cache.ams = std::make_unique<mfem::HypreAMS>(cache.Apc ? *cache.Apc : *cache.Ap, &fes);
       cache.ams->SetPrintLevel(so.print);
       if (so.singular) cache.ams->SetSingularProblem();
       {  // AMS options (the values below are hypre's/MFEM's defaults unless overridden)
@@ -2315,9 +3013,19 @@ void Model3D::run_once(const SolveOptions& o) {
         HYPRE_AMSSetAlphaAMGCoarseRelaxType(h, so.amg_relax);
         HYPRE_AMSSetBetaAMGCoarseRelaxType(h, so.amg_relax);
       }
-      if (so.ess_proj) cache.pcfree = std::make_unique<FreeDofSolver>(*cache.ams, cache.ess);
-      t_setup = timer.seconds() - t0;
+      if (so.ess_proj) cache.pcfree = std::make_unique<FreeDofSolver>(*cache.ams, cache.pc_ess);
+      if (sc.timed_setup) {
+        mfem::Vector b0(fes.GetTrueVSize()), x0(fes.GetTrueVSize());
+        b0 = 0.0;
+        x0 = 0.0;
+        cache.ams->Setup(b0, x0);
+      }
+      last_solve.built = true;
+      last_solve.setup_s = timer.seconds() - tp;
     }
+    pc_matrix.reset();
+    pc_rebuild = false;
+    t_setup = timer.seconds() - t0;
     mfem::HypreParMatrix& A = *cache.Ap;
     mfem::Vector X(fes.GetTrueVSize()), B(Btrue);
     x.GetTrueDofs(X);
@@ -2325,10 +3033,45 @@ void Model3D::run_once(const SolveOptions& o) {
     const double t_clean0 = timer.seconds();
     clean(cur_body_of ? *cur_body_of : std::vector<int>{}, ess, B);
     const double t_clean = timer.seconds() - t_clean0;
+    const double tol = sc.tol > 0 ? sc.tol : so.tol;
+    // a system that is not finite (a magnetic law that is not finite where the operator or the load evaluates it):
+    // the Krylov solve is not run, since its check of a finite residual would stop the process; the solve fails, as
+    // any failed solve (its record, the caller's quiet failure: not counted, no warning), and x keeps its value. The
+    // other Krylov solve of a Newton step, the gradient projection of its direction, runs only after a solve that did
+    // not fail.
+    {
+      mfem::Vector R0(B.Size());
+      A.Mult(X, R0);
+      R0 -= B;
+      int ok = 1;
+      for (int i = 0; i < R0.Size() && ok; ++i) ok = std::isfinite(R0(i)) ? 1 : 0;
+      int all = ok;
+      MPI_Allreduce(&ok, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+      last_solve_not_finite = !all;
+      if (!all) {
+        log(1, "  the 3D linear system is not finite: not solved");
+        last_solve_ok = false;
+        last_solve.iterations = 0;
+        last_solve.relative_residual = std::numeric_limits<double>::quiet_NaN();
+        last_solve.tolerance = tol;
+        last_solve.krylov_s = 0;
+        if (aside) {
+          *aside = {{"iterations", 0}, {"relative_residual", nullptr}, {"converged", false}, {"not_finite", true}};
+          return;
+        }
+        if (sc.quiet_failure) return;
+        ++solves_failed;
+        solve_log.push_back({{"iterations", 0}, {"relative_residual", nullptr}, {"not_finite", true}});
+        warnings.push_back("a 3D linear system was not finite (a magnetic law that is not finite where it is evaluated): "
+                           "it was not solved, and its result is the state it started from");
+        return;
+      }
+    }
     mfem::Solver& pc = cache.pcfree ? static_cast<mfem::Solver&>(*cache.pcfree)
                                     : static_cast<mfem::Solver&>(*cache.ams);
+    const bool loose = tol > so.tol;
     std::unique_ptr<mfem::IterativeSolver> kry;
-    if (so.fgmres) {
+    if (sc.krylov >= 0 ? sc.krylov == 1 : so.fgmres != 0) {
       auto* g = new mfem::FGMRESSolver(MPI_COMM_WORLD);
       g->SetKDim(50);
       kry.reset(g);
@@ -2336,24 +3079,46 @@ void Model3D::run_once(const SolveOptions& o) {
       kry.reset(new mfem::CGSolver(MPI_COMM_WORLD));
     }
     kry->iterative_mode = true;
-    kry->SetRelTol(so.tol);
-    kry->SetMaxIter(so.maxit);
+    kry->SetRelTol(tol);
+    kry->SetMaxIter(sc.maxit > 0 ? std::min(sc.maxit, so.maxit) : so.maxit);
     kry->SetPrintLevel(so.print);
     kry->SetOperator(A);  // before SetPreconditioner: that order does not forward SetOperator to it
     kry->SetPreconditioner(pc);
+    const double tk = timer.seconds();
     kry->Mult(B, X);
+    last_solve.krylov_s = timer.seconds() - tk;
     const int its = kry->GetNumIterations();
-    total_its += its;
     // true residual: a breakdown or stall must not pass silently
     mfem::Vector Rres(B.Size());
     A.Mult(X, Rres);
     Rres -= B;
     const double bn = gnorm(B), rel = bn > 0 ? gnorm(Rres) / bn : 0.0;
-    max_rel_res = std::max(max_rel_res, rel);
-    log(1, strcat("  AMS-PCG iterations: ", its, ", relative residual ", rel));
+    if (loose)
+      log(1, strcat("  AMS-PCG iterations: ", its, ", relative residual ", rel, " (tolerance ", tol, ")"));
+    else
+      log(1, strcat("  AMS-PCG iterations: ", its, ", relative residual ", rel));
+    last_solve.iterations = its;
+    last_solve.relative_residual = rel;
+    last_solve.tolerance = tol;
+    last_solve_ok = loose ? (kry->GetConverged() || rel < std::max(1e-6, tol)) : rel < 1e-6;
+    if (sc.maxit > 0 && !kry->GetConverged()) last_solve_ok = false;  // a capped solve must reach its tolerance
+    if (aside) {
+      *aside = {{"iterations", its}, {"relative_residual", rel}, {"converged", rel < 1e-6}};
+      x.SetFromTrueDofs(X);
+      return;
+    }
+    total_its += its;
+    const bool counted_failure = !last_solve_ok && !sc.quiet_failure;
+    // left out of the largest residual: a loose solve that met its rule, and a failure its caller repeats
+    if (!((loose && last_solve_ok) || (sc.quiet_failure && !last_solve_ok))) max_rel_res = std::max(max_rel_res, rel);
+    if (counted_failure) ++solves_failed;
     solve_log.push_back({{"iterations", its}, {"relative_residual", rel}, {"setup_s", t_setup},
                          {"clean_s", t_clean}, {"solve_s", timer.seconds() - t0 - t_setup - t_clean}});
-    if (!(rel < 1e-6)) {
+    if (!last_solve_ok) {
+      if (sc.quiet_failure) {
+        x.SetFromTrueDofs(X);
+        return;
+      }
       warnings.push_back(strcat("3D linear solve did not converge (", its, " AMS-PCG iterations, relative residual ", rel,
                                 "); results are NOT reliable. A breakdown within a few iterations, or a stall at "
                                 "the iteration cap, usually means the gauge regularization is too small for this "
@@ -2377,15 +3142,28 @@ void Model3D::run_once(const SolveOptions& o) {
   };
   // Magnetic energy. mode 0: W = 1/2 int nu |curl u|^2 with the linear nu;
   // mode 1: stored energy int w(|B|) dV of a nonlinear static field (w = int_0^B H db in iron);
-  // mode 2: 1/2 int nu_sec |curl u|^2 with the secant reluctivity of iron at the static field.
+  // mode 2: 1/2 int nu_sec |curl u|^2 with the secant reluctivity of iron at the static field (B_tot = B_bg + curl
+  // A_lab with a background and nonlinear iron); in an object-form law's elements 1/2 int curl u . K curl u with its
+  // small-signal tensor K (the pickup's operator).
+  // With a background and nonlinear iron only, for the reaction field u:
+  // mode 3: the merit of the line search, int [w(B_tot) - w(B_bg) - nu_vac B_bg . curl u] over magnetic elements
+  //   (linear: nu |curl u|^2 / 2 + (nu - nu_vac) B_bg . curl u), whose derivative in u is the residual's F; 1/2 nu_vac
+  //   |curl u|^2 in vacuum and 1/2 B . nu_eff B in the shell, as mode 1. Not an energy: it is zero at u = 0, and the
+  //   background magnet's energy is outside the model;
+  // mode 4: the reaction secant form 1/2 int nu_sec(B_tot) |curl u|^2 (iron), 1/2 int nu |curl u|^2 elsewhere.
   auto energy = [&](const mfem::ParGridFunction& u, int mode = 0) {
     double W = 0;
     mfem::Vector c(3), cb(3);
+    // mode 2: the static field of the pickup's operator (none at a static state where the law is not finite: the pickup
+    // then has the linear values)
+    const mfem::ParGridFunction* A_static = P.static_law_finite ? P.A_lab.get() : nullptr;
     for (int e = 0; e < ne; ++e) {
       mfem::ElementTransformation* T = pm.GetElementTransformation(e);
       const auto& ir = mfem::IntRules.Get(pm.GetElementBaseGeometry(e), 2 * P.order + 1);
       const double nu_e = nu_attr(pm.GetAttribute(e) - 1);
       const BHLaw* law = mode > 0 ? P.elem_bh[e] : nullptr;
+      // the law (and, for the merit, a linear magnetic material) sees the background in this element
+      const bool bge = bgnl && mode >= 2 && !in_shell(e) && magnetic_element(P.elem_bh[e], nu_e);
       for (int q = 0; q < ir.GetNPoints(); ++q) {
         T->SetIntPoint(&ir.IntPoint(q));
         u.GetCurl(*T, c);
@@ -2396,16 +3174,39 @@ void Model3D::run_once(const SolveOptions& o) {
           W += 0.5 * K.InnerProduct(c, c) * w;
           continue;
         }
-        if (!law) {
+        double bb[3] = {0.0, 0.0, 0.0};
+        if (bge) background_at(P, *T, ir.IntPoint(q), bb);
+        if (mode == 3 && bge) {
+          W += magnetic::energy_density_3d(law, nu_e, c.GetData(), std::sqrt(B2), B2, bb) * w;
+        } else if (!law) {
           W += 0.5 * nu_e * B2 * w;
-        } else if (mode == 1) {
-          W += law->energy(std::sqrt(B2)) * w;
+        } else if (mode == 1 || mode == 3) {
+          W += magnetic::energy_density_3d(law, nu_e, c.GetData(), std::sqrt(B2), B2, nullptr) * w;
+        } else if (mode == 2 && !A_static && !(object_laws && small_signal::object_law(*P.elem_mat[e]))) {
+          W += 0.5 * nu_e * B2 * w;  // no static solution (or a law not finite at it): the pickup's linear values
+        } else if (mode == 2) {
+          if (A_static) A_static->GetCurl(*T, cb);
+          else cb = 0.0;
+          if (object_laws && small_signal::object_law(*P.elem_mat[e])) {  // the pickup's small-signal tensor: c.K c / 2
+            double K[3][3];
+            small_signal::tensor_3d(*P.elem_mat[e], *law, cb.GetData(), cb.Norml2(), bge ? bb : nullptr, K);
+            double q2 = 0.0;
+            for (int i = 0; i < 3; ++i)
+              for (int j = 0; j < 3; ++j) q2 += c(i) * K[i][j] * c(j);
+            W += 0.5 * q2 * w;
+            continue;
+          }
+          const double nu = magnetic::secant_nu_3d(law, nu_e, cb.GetData(), cb.Norml2(), bge ? bb : nullptr);
+          W += 0.5 * nu * B2 * w;
         } else {
-          P.A_lab->GetCurl(*T, cb);
-          W += 0.5 * law->nu(cb.Norml2()) * B2 * w;
+          const double nu = magnetic::secant_nu_3d(law, nu_e, c.GetData(), std::sqrt(B2), bge ? bb : nullptr);
+          W += 0.5 * nu * B2 * w;
         }
       }
     }
+    if (!P.operator_terms.empty())
+      for (auto& t : P.operator_terms)
+        if (t.energy) W += t.energy(u, mode);
     return allsum(W);
   };
 
@@ -2489,6 +3290,15 @@ void Model3D::run_once(const SolveOptions& o) {
         u.Add(al(k), *uj[k]);
       }
     }
+    // on several ranks: how many ranks hold elements of each body (more than one: the partition cuts the body, and
+    // its DOFs on the cut are shared between ranks)
+    std::vector<int> body_ranks;
+    if (P.nranks > 1) {
+      body_ranks.resize(bodies.size());
+      for (size_t bi = 0; bi < bodies.size(); ++bi) body_ranks[bi] = bodies[bi].elements.empty() ? 0 : 1;
+      MPI_Allreduce(MPI_IN_PLACE, body_ranks.data(), static_cast<int>(body_ranks.size()), MPI_INT, MPI_SUM,
+                    MPI_COMM_WORLD);
+    }
     jbodies = json::array();
     for (size_t bi = 0; bi < bodies.size(); ++bi) {
       json gens = json::array();
@@ -2519,6 +3329,7 @@ void Model3D::run_once(const SolveOptions& o) {
       }
       jbodies.push_back({{"names", bodies[bi].names}, {"elements", bodies[bi].ser_elements.size()},
                          {"betti1", bodies[bi].lifts.size()}, {"generators", gens}});
+      if (P.nranks > 1) jbodies.back()["mpi_ranks"] = body_ranks[bi];
     }
   };
 
@@ -2528,10 +3339,87 @@ void Model3D::run_once(const SolveOptions& o) {
   // Increments keep fixed fluxoids; prescribed net currents (free masters) are linearized as in
   // solve_with_bodies. Step length from the energy functional
   //   Pi(u) = int w(|B|) + eps/2 |u|^2 - b.u - sum_j I_j alpha_j.
+  // With a background and nonlinear iron, u is the reaction field: F = H(B_bg + curl u) - nu_vac B_bg in magnetic
+  // elements (linear ones too), the tangent at B_tot, the merit of energy mode 3 in place of int w(|B|), b the winding
+  // load only (the background enters through F). The step is from an Armijo search on the merit
+  // (newton_line_search.hpp), which never keeps a step that raises it beyond round-off. Every iteration is recorded in
+  // `history`.
+  // One call is one Newton stage (newton_continuation.hpp): the caller scales the drives (Bsrc, the masters' values,
+  // the background) by the stage's factor; the stage starts from u and jbodies and leaves its final state there.
+  // A stage ends converged, at the cap, with a line search that finds no step (Armijo: the iterate is kept and the
+  // merit is checked against the residual along the step), with a failed linear solve (the iterate is kept), or with a
+  // residual or merit that is not finite. `stage_index` selects the test hook's faults (stage 0 only); with
+  // `first_step` the stopping test is not made before one step (the proximal gauge refresh's stages, which start at
+  // a residual of the size of the gauge mass's bias).
   json newton_diag;
-  auto newton_static = [&](const std::vector<Body>& bodies, const std::vector<int>& body_of,
-                           const std::vector<std::vector<MasterSpec>>& spec_of, const mfem::Vector& Bsrc,
-                           mfem::ParGridFunction& u, json& jbodies) {
+  const newton::Fault fault = newton::test_fault();
+  // The options of the Newton stages' linear solves (solver.static.linear with its defaults filled in; the same on
+  // every rank: they come from the document and the design). `record`: the record static.nonlinear.linear and the
+  // per-iteration keys, written when the key is given or the steps are inexact. The default tolerance is decided by
+  // the scope rule at the static solve (`fixed_because`: why a design without a written tolerance keeps the fixed one).
+  struct NewtonLinear {
+    bool record = false, inexact = false, secant = false, tolerance_given = false;
+    int krylov = -1;  // -1: AXMP_SOLVER_FGMRES decides; 0 PCG; 1 FGMRES
+    double lagging = 0, eta_max = 1e-2;
+    std::string fixed_because;
+  };
+  NewtonLinear nlin = [&]() {
+    const spec::LinearSolveSpec& ls = d.solver.statics.linear;
+    NewtonLinear o;
+    o.record = ls.given;
+    o.tolerance_given = ls.given && ls.tolerance_given;
+    o.inexact = o.tolerance_given && ls.tolerance == "eisenstat_walker";
+    o.secant = ls.given && ls.preconditioner == "secant";
+    o.krylov = ls.given && ls.krylov_given ? (ls.krylov == "fgmres" ? 1 : 0) : -1;
+    o.lagging = ls.given ? ls.lagging : 0.0;
+    o.eta_max = ls.eta_max;
+    return o;
+  }();
+  // The forcing term's constants of the 3D Newton stages: Eisenstat and Walker's choice 2 and safeguards
+  // (newton_inexact.hpp), with eta0 = eta_max = solver.static.linear.eta_max (1e-2 by default) instead of their 0.5
+  // and 0.9, and never tighter than the fixed tolerance. Measured (docs/validation/ams_robustness.md, "Nonlinear static
+  // solves"): with eta_max 0.9 the step solves at a sharp knee stop after one PCG iteration, a preconditioned steepest
+  // descent; the merit, not the residual, is what the search decreases, so the residual rises or stalls there, choice 2
+  // stays at eta_max and its fast-fall safeguard holds 0.729; descent holds and the merit falls at every step, but
+  // the rate collapses and the solve does not converge (600-700 Newton steps over about 20 continuation stages,
+  // against 33-57 exact steps). With 0.1 the knee at mu_r 5e4 still runs out of time; from 3e-2 to 1e-3 it converges
+  // in about the exact iteration's number of steps. Under the cap the fast-fall safeguard never acts.
+  const auto newton_forcing = [&]() {
+    newton::Forcing f;
+    f.eta0 = nlin.eta_max;
+    f.eta_max = nlin.eta_max;
+    f.eta_min = so.tol;
+    return f;
+  };
+  // The cost of the Newton stages' linear solves (static.nonlinear.linear): totals over every stage of the solve
+  // (continuation and refresh stages, an inexact attempt that was replaced by its fallback included), and the initial
+  // guess's solves. Times are this rank's (the record reports their mean over the ranks).
+  struct LinearTotals {
+    int ams_setups = 0, operator_assemblies = 0, krylov_iterations = 0, lift_krylov_iterations = 0;
+    int descent_retries = 0, residual_retries = 0, lagged_failures = 0, guess_krylov_iterations = 0;
+    int fallback_stages = 0, fallback_discarded_steps = 0;  // refresh stages rerun; inexact steps discarded (all)
+    bool fallback_solve = false;                             // the drive's stages run again with fixed steps
+    double guess_s = 0, newton_s = 0, ams_setup_s = 0, krylov_s = 0, assembly_s = 0, line_search_s = 0;
+  } lin_tot;
+  struct StageResult {
+    newton::Reason reason = newton::Reason::iteration_cap;
+    bool converged = false, collapsed = false;
+    int iterations = 0;
+    double res = 0, rel_step = 1, collapse_slope = 0, merit = 0;
+    json history = json::array(), check;
+    // the largest relative change of B in the law's elements by the last accepted step (NaN: no step)
+    double last_field_change = std::numeric_limits<double>::quiet_NaN();
+    // an inexact attempt that did not converge, replaced by the stage again with fixed-tolerance steps
+    bool fallback = false;
+    newton::Reason fallback_reason = newton::Reason::converged;
+    int fallback_after = 0;
+  };
+  // One attempt at a Newton stage; `fixed_steps` solves every step to the fixed tolerance (the fallback).
+  auto newton_attempt = [&](const std::vector<Body>& bodies, const std::vector<int>& body_of,
+                            const std::vector<std::vector<MasterSpec>>& spec_of, const mfem::Vector& Bsrc,
+                            mfem::ParGridFunction& u, json& jbodies, int stage_index, int max_newton, double rtol,
+                            bool first_step, bool fixed_steps) -> StageResult {
+    StageResult out;
     mfem::Array<int> ess;
     essential(body_of, ess);
     cur_body_of = &body_of;
@@ -2554,15 +3442,21 @@ void Model3D::run_once(const SolveOptions& o) {
       H[k].SetSize(nt);
       hg.GetTrueDofs(H[k]);
     }
-    auto residual = [&](const mfem::ParGridFunction& x, mfem::Vector& Rt) {
-      NuBCoefficient F(x, P.elem_bh, nu_attr, shell);
+    auto flux_form = [&](const mfem::ParGridFunction& x, mfem::Vector& Rt) {  // int F(x) . curl v
+      NuBCoefficient F(x, P.elem_bh, nu_attr, shell, bgp);
       mfem::ParLinearForm n(&fes);
       auto* li = new mfem::VectorFEDomainLFCurlIntegrator(F);
       li->SetIntRule(&irq);
       n.AddDomainIntegrator(li);
       n.Assemble();
+      if (!P.operator_terms.empty())
+        for (auto& t : P.operator_terms)
+          if (t.add_residual) t.add_residual(x, n);
       Rt.SetSize(nt);
       n.ParallelAssemble(Rt);
+    };
+    auto residual = [&](const mfem::ParGridFunction& x, mfem::Vector& Rt) {
+      flux_form(x, Rt);
       mfem::Vector X(nt), MX(nt);
       x.GetTrueDofs(X);
       Meps->Mult(X, MX);
@@ -2573,7 +3467,7 @@ void Model3D::run_once(const SolveOptions& o) {
       mfem::Vector X(nt), MX(nt);
       x.GetTrueDofs(X);
       Meps->Mult(X, MX);
-      double Pi = energy(x, 1) + 0.5 * gdot(X, MX) - gdot(Braw, X);
+      double Pi = energy(x, bgnl ? 3 : 1) + 0.5 * gdot(X, MX) - gdot(Braw, X);
       for (int k = 0; k < nf; ++k) Pi -= target[k] * al[k];
       return Pi;
     };
@@ -2583,7 +3477,27 @@ void Model3D::run_once(const SolveOptions& o) {
       for (int i : ess) Rc(i) = 0.0;
       return gnorm(Rc);
     };
-    const double ref = std::max(free_norm(Braw), 1e-300);
+    double ref = std::max(free_norm(Braw), 1e-300);
+    if (bgnl) {  // the background's own load, N(0) = int [H(B_bg) - nu_vac B_bg] . curl v over magnetic elements
+      mfem::ParGridFunction zero(&fes);
+      zero = 0.0;
+      mfem::Vector N0;
+      flux_form(zero, N0);
+      ref = std::max(ref, free_norm(N0));
+    }
+    if (!(ref > 1e-300)) {
+      // A design driven only by its superconducting bodies (fixed fluxoids, prescribed net currents): no load and no
+      // background. The drive enters through the bodies' values on the essential DOFs; the reference is the load those
+      // values put on the free DOFs through the linear operator, |K u_e| there (u_e: u on the essential DOFs at the
+      // stage's start, zero elsewhere), the counterpart of |b| for a winding: a converged linear solve has
+      // |K_ff u_f| = |K_fe u_e|.
+      mfem::Vector U(nt), Ue(nt), KU(nt);
+      u.GetTrueDofs(U);
+      Ue = 0.0;
+      for (int i : ess) Ue(i) = U(i);
+      Kfull->Mult(Ue, KU);
+      ref = std::max(free_norm(KU), 1e-300);
+    }
     const double tol = 1e-9, res_tol = 1e-10;
     // update size in the curl-curl energy norm: insensitive to gauge (gradient) components, which the
     // eps-regularized solves amplify from round-off without changing B
@@ -2593,15 +3507,100 @@ void Model3D::run_once(const SolveOptions& o) {
       Kfull->Mult(X, KX);
       return std::sqrt(std::max(gdot(X, KX), 0.0));
     };
-    const int max_newton = 40;
+    // the merit's law terms w(B_tot) - w(B_bg) cancel to the reaction's share: their own size, int w(|B_bg|) over the
+    // law's elements, enters the round-off of the merit (a weakly magnetic law in a strong background has a reaction
+    // far below it)
+    double wbg = 0;
+    if (bgnl) {
+      mfem::Vector x(3);
+      for (int e = 0; e < ne; ++e) {
+        const BHLaw* law = P.elem_bh[e];
+        if (!law || in_shell(e)) continue;
+        mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+        for (int q = 0; q < irq.GetNPoints(); ++q) {
+          T->SetIntPoint(&irq.IntPoint(q));
+          double bb[3];
+          background_at(P, *T, irq.IntPoint(q), bb);
+          wbg += irq.IntPoint(q).weight * T->Weight() * law->energy(magnetic::norm3(bb));
+        }
+      }
+      wbg = allsum(wbg);
+    }
     mfem::Vector Rt;
-    double rel_step = 1, res = 0;
+    double rel_step = 1, res = 0, collapse_slope = 0, last_step = 1;
     int it = 0;
-    bool converged = false;
+    bool converged = false, collapsed = false;
+    newton::Reason reason = newton::Reason::iteration_cap;
+    json history = json::array(), check;
+    const double merit_sign = fault.merit_sign() ? -1.0 : 1.0;
+    // The options of the step solves (nlin; without them every step is solved as any other solve). Per stage: the
+    // forcing sequence starts at eta0 and the first step builds a hierarchy. Every decision below is taken on global
+    // quantities (norms reduced over the ranks, Krylov counts): every rank decides alike.
+    const bool lin_on = nlin.record;
+    const bool inexact = nlin.inexact && !fixed_steps;
+    const bool secant_pc = nlin.secant;
+    const newton::Forcing forcing = newton_forcing();
+    // a step solve whose true relative residual |K d + F| / |F| is above this is solved again tenfold tighter: the
+    // forcing term bounds the Krylov method's own (preconditioned) residual, which measured up to 17 times below the
+    // true one; the search's residual test and Kelley's floor need a true reduction below 1 (at the cap 1e-2 the largest
+    // measured is 0.09)
+    constexpr double kTrueResidualBound = 0.3;
+    // iterations below which a solve gives the lagging rule no rate (CG's start-up): the reference and the last count
+    // are at least this (a 2-iteration solve to 1e-2 measured 1 iteration per decade, refusing hierarchies that a fresh
+    // one did not beat)
+    constexpr int kLagMinCount = 10;
+    mfem::ParGridFunction last_du(&fes);  // the last accepted step, t du
+    bool have_last_du = false;
+    newton::LagState lag;
+    // a hierarchy kept by the lagging rule that failed (did not reach its tolerance within the budget): the iron's
+    // tangent moves faster than a hierarchy lasts, so the rest of the stage builds one for every step (measured: after
+    // such a failure each later reuse ran into the 800-iteration cap and doubled the stage's cost)
+    bool lag_off = false;
+    double res_prev = std::numeric_limits<double>::quiet_NaN(), eta_prev = res_prev;
+    SolveCall step_call;
+    step_call.krylov = nlin.krylov;
+    step_call.timed_setup = lin_on;
+    const Timer stage_timer;
+    // the operator AMS is built on with "secant": the isotropic secant reluctivity nu(|B_tot|) I at u (the linear
+    // reluctivity elsewhere, the shell's mapped tensor), plus the same gauge mass
+    auto assemble_secant = [&]() {
+      const double ta = timer.seconds();
+      NuTensorCoefficient sec(&u, P.elem_bh, nu_attr, true, shell, bgp);
+      mfem::ParBilinearForm as(&fes);
+      auto* cs = new mfem::CurlCurlIntegrator(sec);
+      cs->SetIntRule(&irq);
+      as.AddDomainIntegrator(cs);
+      as.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
+      as.Assemble();
+      if (!P.operator_terms.empty())
+        for (auto& t : P.operator_terms)
+          if (t.add_operator) t.add_operator(as.SpMat(), OperatorTerms::preconditioner);
+      as.Finalize();
+      pc_matrix.reset(as.ParallelAssemble());
+      lin_tot.assembly_s += timer.seconds() - ta;
+      ++lin_tot.operator_assemblies;
+    };
+    auto account = [&](bool lift) {  // a Newton-stage solve's cost: every hierarchy built for it counts
+      lin_tot.krylov_iterations += last_solve.iterations;
+      if (lift) lin_tot.lift_krylov_iterations += last_solve.iterations;
+      lin_tot.ams_setup_s += last_solve.setup_s;
+      lin_tot.krylov_s += last_solve.krylov_s;
+      lin_tot.assembly_s += last_solve.assembly_s;
+      if (last_solve.built) ++lin_tot.ams_setups;
+      // with "secant" every hierarchy of a step is built on the secant operator (assembled before the solve that builds)
+      AXMP_REQUIRE(!secant_pc || !last_solve.built || last_solve.built_on_given,
+                   "internal: an AMS hierarchy of a Newton step was built on the tangent under preconditioner "
+                   "\"secant\"", "/solver/static/linear/preconditioner", "Report this as a bug.");
+    };
     for (; it < max_newton; ++it) {
       residual(u, Rt);
       res = free_norm(Rt) / ref;
-      if (it == 0) {  // diagnostics: field and reluctivity contrast in the iron
+      if (fault.nonfinite_at(stage_index, it)) res = std::numeric_limits<double>::quiet_NaN();
+      if (!std::isfinite(res)) {  // a law value that is not finite: the stage stops at the last finite iterate
+        reason = newton::Reason::law_not_finite;
+        break;
+      }
+      if (it == 0 && stage_index >= 0) {  // diagnostics: field and reluctivity contrast in the iron
         double bmax = 0, rmax = 1;
         int nfe = 0;
         mfem::Vector Bq(3);
@@ -2613,6 +3612,11 @@ void Model3D::run_once(const SolveOptions& o) {
           for (int q = 0; q < irq.GetNPoints(); ++q) {
             T->SetIntPoint(&irq.IntPoint(q));
             u.GetCurl(*T, Bq);
+            if (bgnl) {  // the total field
+              double bg[3];
+              background_at(P, *T, irq.IntPoint(q), bg);
+              for (int k = 0; k < 3; ++k) Bq(k) += bg[k];
+            }
             const double bb = Bq.Norml2();
             bmax = std::max(bmax, bb);
             rmax = std::max(rmax, law->nu(bb) / law->nu0());
@@ -2622,89 +3626,376 @@ void Model3D::run_once(const SolveOptions& o) {
         rmax = allmax(rmax);
         log(2, strcat("  iron: ", static_cast<long>(allsum(nfe)), " elements, initial max |B| ", bmax, " T, max nu/nu0 ", rmax));
       }
-      if (res < res_tol) {
+      if (rtol > 0 ? ((it == 0 ? !first_step : last_step >= 0.25) && res <= rtol)
+                   : (res < res_tol && !(first_step && it == 0))) {
         converged = true;
         break;
       }
-      NuTensorCoefficient tangent(&u, P.elem_bh, nu_attr, false, shell);
-      set_nu_mat(&tangent);
+      // the step's tolerance (the forcing term; the fixed tolerance otherwise) and its hierarchy (built for this step,
+      // or kept under lagging)
+      const double eta = inexact ? newton::forcing_term(forcing, it, res, res_prev, eta_prev, rtol > 0 ? rtol : res_tol)
+                                 : so.tol;
+      bool build = !lin_on || lag_off || newton::must_rebuild(lag, nlin.lagging);
+      std::string pc_state = build ? "built" : "reused";
+      NuTensorCoefficient tangent(&u, P.elem_bh, nu_attr, false, shell, bgp);
+      set_nu_mat(&tangent, OperatorTerms::tangent);
+      const double t_asm = timer.seconds();
       mfem::ParBilinearForm ad(&fes);
       auto* cc = new mfem::CurlCurlIntegrator(tangent);
       cc->SetIntRule(&irq);
       ad.AddDomainIntegrator(cc);
       ad.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
       ad.Assemble();
+      if (!P.operator_terms.empty())
+        for (auto& t : P.operator_terms)
+          if (t.add_operator) t.add_operator(ad.SpMat(), OperatorTerms::tangent);
       ad.Finalize();
       std::unique_ptr<mfem::HypreParMatrix> Kd(ad.ParallelAssemble());
+      if (lin_on) {
+        lin_tot.assembly_s += timer.seconds() - t_asm;
+        ++lin_tot.operator_assemblies;
+      }
+      // the tangent is the operator of this epoch: handed to the solve cache instead of being assembled there again;
+      // with free masters an unmodified copy stays here for the masters' Schur complement (the cache eliminates its own)
+      handed_op = nf > 0 ? std::make_unique<mfem::HypreParMatrix>(*Kd) : std::move(Kd);
+      handed_epoch = op_epoch;
+      if (lin_on && build && secant_pc) assemble_secant();
+      pc_keep = lin_on && !build;
+      SolveCall call = step_call;
+      call.tol = eta;
       mfem::ParGridFunction du(&fes);
       du = 0.0;
       mfem::Vector rhs(Rt);
       rhs.Neg();
-      solve(ess, du, rhs);
+      int step_its = 0, retries = 0;
+      // A step solve on a kept hierarchy that fails is repeated once on a hierarchy built for this operator; its
+      // failure is reported by the repeat. Its iterations are capped at the lagging rule's budget: a solve that needs
+      // more iterations per decade than `lagging` times those of the step that built the hierarchy would have the next
+      // step rebuild it anyway, so it stops there and rebuilds now (measured: a hierarchy kept across the first Newton
+      // step, while the iron's saturated set moves, can need more than the 800-iteration cap).
+      call.quiet_failure = lin_on && !build;
+      if (lin_on && !build)
+        call.maxit = static_cast<int>(std::max(1.0, std::floor(nlin.lagging * lag.reference_iterations *
+                                                               newton::decades(eta) / lag.reference_decades)));
+      if (inexact && fault.inexact_cap() > 0)  // the test hook: an inexact step solve that fails (its fallback's tests)
+        call.maxit = call.maxit > 0 ? std::min(call.maxit, fault.inexact_cap()) : fault.inexact_cap();
+      solve(ess, du, rhs, nullptr, &call);
+      call.quiet_failure = false;
+      call.maxit = 0;
+      if (lin_on) account(false);
+      step_its += last_solve.iterations;
+      // the count the lagging rule takes for this step: its solve on the step's hierarchy at the forcing term (a
+      // failed try on a kept hierarchy, a repeat and retries excluded), at least kLagMinCount
+      int lag_count = std::max(kLagMinCount, last_solve.iterations);
+      if (lin_on && !build && (!last_solve_ok || fault.lagged_solve_at(stage_index, it))) {
+        ++lin_tot.lagged_failures;
+        lag_off = true;
+        pc_state = "rebuilt_after_failure";
+        build = true;
+        if (secant_pc) assemble_secant();
+        pc_rebuild = true;
+        du = 0.0;
+        solve(ess, du, rhs, nullptr, &call);
+        account(false);
+        step_its += last_solve.iterations;
+        lag_count = std::max(kLagMinCount, last_solve.iterations);
+      }
+      int res_retries = 0;
+      // the true linear residual below kTrueResidualBound (inexact steps only), solving again tenfold tighter
+      auto bound_true_residual = [&]() {
+        while (inexact && last_solve_ok && last_solve.relative_residual > kTrueResidualBound && call.tol > so.tol) {
+          ++res_retries;
+          ++lin_tot.residual_retries;
+          call.tol = std::max(so.tol, call.tol * 0.1);
+          du = 0.0;
+          solve(ess, du, rhs, nullptr, &call);
+          account(false);
+          step_its += last_solve.iterations;
+        }
+      };
+      bound_true_residual();
+      double tol_used = call.tol, lin_res = last_solve.relative_residual;
+      bool solved = last_solve_ok && !fault.linear_solve_at(stage_index, it);
+      if (lin_on && fault.ascent_at(stage_index, it)) du.Neg();
+      // the free masters' lifts: solved at the fixed tolerance whatever the forcing term (they enter the masters'
+      // Schur complement), with the step's hierarchy and Krylov method
       std::vector<double> beta(nf, 0.0);
+      std::vector<std::unique_ptr<mfem::ParGridFunction>> dk(nf);
+      Eigen::MatrixXd Rm(nf, nf);
+      json lift_record = json::array();
       if (nf > 0) {
-        std::vector<std::unique_ptr<mfem::ParGridFunction>> dk(nf);
-        mfem::Vector zero(nt), KD(nt), T0(nt);
+        mfem::Vector zero(nt), KD(nt), D(nt);
         zero = 0.0;
+        SolveCall lift_call = step_call;
         for (int k = 0; k < nf; ++k) {
           dk[k] = std::make_unique<mfem::ParGridFunction>(&fes);
           *dk[k] = bodies[free[k].first].lifts[free[k].second];
-          solve(ess, *dk[k], zero);
+          solve(ess, *dk[k], zero, nullptr, lin_on ? &lift_call : nullptr);
+          solved = solved && last_solve_ok;
+          if (lin_on) {
+            account(true);
+            lift_record.push_back({{"tolerance", last_solve.tolerance}, {"krylov_iterations", last_solve.iterations},
+                                   {"relative_residual", last_solve.relative_residual}});
+          }
         }
-        mfem::Vector D(nt);
-        du.GetTrueDofs(D);
-        Kd->Mult(D, T0);
-        T0 += Rt;
-        Eigen::MatrixXd Rm(nf, nf);
-        Eigen::VectorXd rv(nf);
         for (int k = 0; k < nf; ++k) {
           dk[k]->GetTrueDofs(D);
           Kd->Mult(D, KD);
           for (int j = 0; j < nf; ++j) Rm(j, k) = gdot(H[j], KD);
         }
-        for (int j = 0; j < nf; ++j) rv(j) = target[j] - gdot(H[j], T0);
-        Eigen::VectorXd bt = Rm.fullPivLu().solve(rv);
-        for (int k = 0; k < nf; ++k) {
-          beta[k] = bt(k);
-          du.Add(bt(k), *dk[k]);
+      }
+      // the direction from a step solve: with the masters' increments (the constraints of the linearization), and
+      // without its gradient part
+      auto direction = [&]() {
+        if (nf > 0) {
+          mfem::Vector D(nt), T0(nt);
+          du.GetTrueDofs(D);
+          Kd->Mult(D, T0);
+          T0 += Rt;
+          Eigen::VectorXd rv(nf);
+          for (int j = 0; j < nf; ++j) rv(j) = target[j] - gdot(H[j], T0);
+          Eigen::VectorXd bt = Rm.fullPivLu().solve(rv);
+          for (int k = 0; k < nf; ++k) {
+            beta[k] = bt(k);
+            du.Add(bt(k), *dk[k]);
+          }
+        }
+        // The step's gradient part changes no field: it lies in the near-null space of the curl-curl operator, which
+        // only the gauge mass fixes, and the solve (on a right-hand side cleaned of gradients, to a relative tolerance)
+        // leaves it arbitrary. The merit's gauge-mass and load terms see it, and near convergence that noise exceeds the
+        // merit's true change along the step (measured: a slope of +0.03 J against an expected -1e-6 J, which no Armijo
+        // trial survives). Removed: du minus its projection onto the gradients of the H1 functions that vanish on the
+        // essential set, in the inner product of `clean` (so that the residual's part that `clean` removes is orthogonal
+        // to the step). The cleaned residual after the step, and every field, are unchanged. It is the adjoint of the
+        // cleaning: the bodies' harmonic gradients first (its second part), then the gradients vanishing on the
+        // essential set, the latter from the step's free entries only, as the cleaning zeroes essential entries before
+        // G^T. With free masters (a body with a prescribed net current) the step carries the lifts on essential DOFs:
+        // taken into the mass product, they made the projection the cleaning's adjoint only up to the mass coupling
+        // of those entries, and the computed slope then differed from the model's (PCG's d.Kd) by terms of the size of
+        // the removed gradients' (measured near convergence with a superconducting body next to saturated iron: +6.4e-9
+        // J against the model's -6.7e-9 J, at every tolerance down to 1e-11; from the free entries, -6.7e-9 J). The
+        // slope is computed after the projection: the exact derivative along the projected step.
+        {
+          mfem::Vector D(nt), MD(nt), c(h1.GetTrueVSize()), phi(h1.GetTrueVSize()), g(nt);
+          du.GetTrueDofs(D);
+          if (clean_cache.nbody > 0) {
+            const int nb = clean_cache.nbody;
+            Eigen::MatrixXd Gt(nb, nb);
+            Eigen::VectorXd r(nb);
+            for (int j = 0; j < nb; ++j)
+              for (int k = 0; k < nb; ++k) Gt(k, j) = gdot(clean_cache.gk[j], clean_cache.Mg[k]);
+            for (int k = 0; k < nb; ++k) r(k) = gdot(clean_cache.Mg[k], D);
+            const Eigen::VectorXd bc = Gt.fullPivLu().solve(r);
+            mfem::Vector corr(nt);
+            corr = 0.0;
+            for (int j = 0; j < nb; ++j) corr.Add(bc(j), clean_cache.gk[j]);
+            for (int i : ess) corr(i) = 0.0;
+            D -= corr;
+          }
+          {
+            mfem::Vector Df(D);
+            for (int i : ess) Df(i) = 0.0;
+            Mnd->Mult(Df, MD);
+          }
+          G->MultTranspose(MD, c);
+          for (int i : clean_cache.ess_h1) c(i) = 0.0;
+          phi = 0.0;
+          clean_cache.pcg->Mult(c, phi);
+          G->Mult(phi, g);
+          D -= g;
+          du.SetFromTrueDofs(D);
+        }
+        // the slope of Pi along the step: the full residual against the step's true DOFs (body DOFs included, which
+        // carry the free masters' lifts), less the masters' targets times their increments
+        mfem::Vector D(nt);
+        du.GetTrueDofs(D);
+        double sl = gdot(Rt, D);
+        for (int k = 0; k < nf; ++k) sl -= target[k] * beta[k];
+        return sl;
+      };
+      double slope = 0;
+      if (solved) {
+        slope = direction();
+        // the descent check of an inexact step: a direction whose computed slope is not negative is solved again from
+        // zero, a hundredfold tighter, down to the fixed tolerance; at the fixed tolerance it goes to the line search,
+        // which refuses it. (PCG from zero gives b.d = d.Kd > 0 for its own eliminated, cleaned system; the slope after
+        // the gradient projection is that value up to the projection's H1 solves and, with free masters, the masters'
+        // increments; FGMRES has no such property.)
+        while (inexact) {
+          const newton::DescentDecision dd = newton::check_descent(slope, tol_used, so.tol);
+          if (dd.action != newton::Descent::tighten) break;
+          ++retries;
+          ++lin_tot.descent_retries;
+          tol_used = dd.tolerance;
+          call.tol = tol_used;
+          du = 0.0;
+          solve(ess, du, rhs, nullptr, &call);
+          account(false);
+          step_its += last_solve.iterations;
+          bound_true_residual();
+          tol_used = call.tol;
+          lin_res = last_solve.relative_residual;
+          if (!last_solve_ok) {
+            solved = false;
+            break;
+          }
+          slope = direction();
         }
       }
+      if (lin_on) newton::record_step(lag, build, lag_count, newton::decades(eta));
+      pc_keep = false;  // the step's solves (the first, a repeat, the lifts, retries) are done
       set_nu_mat(nullptr);
+      if (!solved) {  // the iterate is kept
+        // a tangent that is not finite at a finite residual is the law's value, not a failure of the linear solver
+        reason = last_solve_not_finite ? newton::Reason::law_not_finite : newton::Reason::linear_solve_failed;
+        break;
+      }
       // line search on Pi
-      const double Pi0 = functional(u, alpha);
+      const double Pi0 = merit_sign * functional(u, alpha);
+      if (!std::isfinite(Pi0)) {
+        reason = newton::Reason::law_not_finite;
+        break;
+      }
       double t = 1.0;
       mfem::ParGridFunction ut(&fes);
       std::vector<double> at(nf);
-      for (int ls = 0; ls < 12; ++ls, t *= 0.5) {
-        ut = u;
-        ut.Add(t, du);
-        for (int k = 0; k < nf; ++k) at[k] = alpha[k] + t * beta[k];
-        if (functional(ut, at) <= Pi0 + 1e-12 * std::fabs(Pi0)) break;
-        // near convergence the energy change is below round-off (and gauge noise in du perturbs the eps
-        // term): accept the step if the residual decreases
-        mfem::Vector Rtt;
-        residual(ut, Rtt);
-        if (free_norm(Rtt) / ref < res) break;
+      json entry = {{"iter", it}, {"relative_residual", res}, {"merit_J", Pi0}, {"slope_J", slope}};
+      const double t_ls = timer.seconds();
+      {
+        // Armijo: never a step that raises the merit beyond round-off. The round-off scale is the sum of the
+        // magnitudes of the merit's terms (the two law terms that cancel each counted with their size), so that a
+        // merit near zero by cancellation still has one.
+        double roundoff = 0;
+        {
+          mfem::Vector U(nt), MU(nt);
+          u.GetTrueDofs(U);
+          Meps->Mult(U, MU);
+          roundoff = 1e-12 * (std::fabs(Pi0) + std::fabs(gdot(Braw, U)) + 0.5 * std::fabs(gdot(U, MU)) +
+                              std::fabs(energy(u, 4)) + 2.0 * wbg);
+        }
+        auto trial = [&](double tt) {
+          ut = u;
+          ut.Add(tt, du);
+          for (int k = 0; k < nf; ++k) at[k] = alpha[k] + tt * beta[k];
+        };
+        const newton::LineSearchResult ls = newton::armijo(
+            Pi0, slope, res, roundoff,
+            [&](double tt) {
+              trial(tt);
+              return merit_sign * functional(ut, at);
+            },
+            [&](double tt) {
+              trial(tt);
+              mfem::Vector Rtt;
+              residual(ut, Rtt);
+              return free_norm(Rtt) / ref;
+            });
+        t = fault.collapse_at(stage_index, it) ? 0.0 : ls.step;
+        if (t > 0) {
+          u.Add(t, du);
+          for (int k = 0; k < nf; ++k) alpha[k] += t * beta[k];
+          last_du = du;
+          last_du *= t;
+          have_last_du = true;
+        } else {
+          collapsed = true;
+          collapse_slope = slope;
+          // on a convex merit with a consistent residual a collapse is an inconsistency: check the merit's
+          // derivative along the step against the residual's slope
+          const newton::DirectionalCheck dc = newton::directional_check(
+              slope,
+              [&](double tt) {
+                trial(tt);
+                return merit_sign * functional(ut, at);
+              },
+              roundoff);
+          check = {{"slope", dc.slope}, {"finite_difference_slope", dc.fd_slope},
+                   {"relative_difference", dc.relative_difference}, {"step", dc.step}, {"passed", dc.passed},
+                   {"conclusive", dc.conclusive}, {"roundoff", dc.roundoff}, {"units", "J"}};
+        }
+        entry["step"] = t;
+        entry["halvings"] = ls.halvings;
+        entry["accepted_by"] = t > 0 ? newton::name(ls.accepted_by) : "none";
+        entry["merit_after_J"] = ls.merit;
+        entry["roundoff_J"] = roundoff;
       }
-      u = ut;
-      alpha = at;
       rel_step = t * energy_norm(du) / std::max(energy_norm(u), 1e-300);
+      entry["update"] = rel_step;
+      if (lin_on) {
+        lin_tot.line_search_s += timer.seconds() - t_ls;
+        entry["forcing_term"] = eta;
+        entry["linear_tolerance"] = tol_used;
+        entry["krylov_iterations"] = step_its;
+        entry["linear_relative_residual"] = lin_res;
+        entry["descent_retries"] = retries;
+        entry["residual_retries"] = res_retries;
+        entry["preconditioner"] = pc_state;
+        if (nlin.lagging > 0) entry["lagging_count"] = lag_count;
+        entry["lift_solves"] = lift_record;
+      }
+      res_prev = res;
+      eta_prev = eta;
+      history.push_back(entry);
       log(2, strcat("  newton ", it, ": residual ", res, ", step ", t, ", |du|_K/|u|_K ", rel_step));
-      if (rel_step < tol && t >= 0.25) {
+      last_step = t;
+      if (collapsed) {
+        ++it;
+        reason = newton::Reason::line_search_collapsed;
+        break;
+      }
+      // the step-norm test: not with inexact solves (a loose step is short because it is loose, not because the
+      // iterate converged); the residual test alone then stops the stage
+      if (rtol <= 0 && !inexact && rel_step < tol && t >= 0.25) {
         converged = true;
         ++it;
         break;
       }
     }
+    if (converged) reason = newton::Reason::converged;
     residual(u, Rt);
     res = free_norm(Rt) / ref;
-    if (!converged)
-      warnings.push_back(strcat("3D Newton (nonlinear iron) did not converge in ", max_newton,
-                                " iterations: relative step ", rel_step, ", relative residual ", res, ".",
-                                worst_elements_note(P)));
+    // a collapsed line search at the residual's floor: the kept iterate meets the stopping test (made before each
+    // step, so this is the first iteration of a stage whose first step is forced, as a gauge-refresh stage's is)
+    if (collapsed && std::isfinite(res) && (rtol > 0 ? res <= rtol : res < res_tol)) {
+      converged = true;
+      reason = newton::Reason::converged;
+    }
     log(1, strcat("  nonlinear iron: ", it, " Newton iterations, relative residual ", res));
-    newton_diag = {{"newton_iterations", it}, {"converged", converged}, {"relative_residual", res},
-                   {"relative_last_step", rel_step}};
+    // The last accepted step's largest relative change of B in the law's elements, |t curl du| / |B_tot| at their
+    // quadrature points (|B_tot| floored at 1e-6 of its largest value there): after a superlinear iteration the
+    // distance of the iterate before the step to the solution, so a bound on the final iterate's (the stopping test
+    // on the residual bounds the field in unsaturated iron only to about mu_r times the residual).
+    if (have_last_du && lin_on) {
+      double bmax = 0, cmax = 0;
+      std::vector<double> bq, cq;
+      mfem::Vector Bq(3), Cq(3);
+      for (int e = 0; e < ne; ++e) {
+        if (!P.elem_bh[e] || in_shell(e)) continue;
+        mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+        for (int q = 0; q < irq.GetNPoints(); ++q) {
+          T->SetIntPoint(&irq.IntPoint(q));
+          u.GetCurl(*T, Bq);
+          add_bg(*T, Bq);
+          last_du.GetCurl(*T, Cq);
+          bq.push_back(Bq.Norml2());
+          cq.push_back(Cq.Norml2());
+          bmax = std::max(bmax, bq.back());
+        }
+      }
+      bmax = allmax(bmax);
+      for (size_t k = 0; k < bq.size(); ++k) cmax = std::max(cmax, cq[k] / std::max(bq[k], 1e-6 * bmax));
+      out.last_field_change = bmax > 0 ? allmax(cmax) : 0.0;
+    }
+    out.reason = reason;
+    out.converged = converged;
+    out.collapsed = collapsed;
+    out.iterations = it;
+    out.res = res;
+    out.rel_step = rel_step;
+    out.collapse_slope = collapse_slope;
+    out.history = std::move(history);
+    out.check = std::move(check);
+    out.merit = functional(u, alpha);
     // reactions from the nonlinear residual
     for (size_t bi = 0; bi < bodies.size(); ++bi)
       for (size_t j = 0; j < bodies[bi].lifts.size(); ++j) {
@@ -2717,6 +4008,464 @@ void Model3D::run_once(const SolveOptions& o) {
         for (int k = 0; k < nf; ++k)
           if (free[k].first == static_cast<int>(bi) && free[k].second == static_cast<int>(j)) g["fluxoid_coefficient"] = alpha[k];
       }
+    if (lin_on) lin_tot.newton_s += stage_timer.seconds();
+    return out;
+  };
+  // A Newton stage. Under inexact steps a result that does not converge (for any reason but a law value that is not
+  // finite) is not reported before the same work has been done with fixed-tolerance steps: inexact steps may cost
+  // time but cannot turn a solve that converges with exact steps into one that does not, since the rerun is the exact
+  // iteration itself (from the kept iterate there would be no such guarantee; measured, before the projection's
+  // repair: with a superconducting body next to saturated iron the kept iterate's direction was uphill at every
+  // tolerance). The drive's stages (stage_index >= 0) are handled by the stage driver as a whole, so that a capped
+  // stage is still extended or continued with inexact steps first (`fixed_all` then makes every stage of the rerun
+  // exact); a gauge-refresh stage (stage_index < 0), which no driver continues, is run again here from its start.
+  bool fixed_all = false;
+  auto newton_static = [&](const std::vector<Body>& bodies, const std::vector<int>& body_of,
+                           const std::vector<std::vector<MasterSpec>>& spec_of, const mfem::Vector& Bsrc,
+                           mfem::ParGridFunction& u, json& jbodies, int stage_index, int max_newton, double rtol,
+                           bool first_step) -> StageResult {
+    if (!nlin.inexact || fixed_all || stage_index >= 0 || max_newton <= 0)
+      return newton_attempt(bodies, body_of, spec_of, Bsrc, u, jbodies, stage_index, max_newton, rtol, first_step,
+                            fixed_all);
+    const mfem::ParGridFunction u0(u);
+    const json jb0 = jbodies;
+    StageResult r = newton_attempt(bodies, body_of, spec_of, Bsrc, u, jbodies, stage_index, max_newton, rtol, first_step,
+                                   false);
+    if (r.converged || r.reason == newton::Reason::law_not_finite) return r;
+    log(1, strcat("  inexact Newton stage ended ", newton::name(r.reason), " after ", r.iterations,
+                  " iterations: the stage again from its start with fixed-tolerance steps"));
+    ++lin_tot.fallback_stages;
+    lin_tot.fallback_discarded_steps += r.iterations;
+    u = u0;
+    jbodies = jb0;
+    StageResult f = newton_attempt(bodies, body_of, spec_of, Bsrc, u, jbodies, stage_index, max_newton, rtol, first_step,
+                                   true);
+    f.fallback = true;
+    f.fallback_reason = r.reason;
+    f.fallback_after = r.iterations;
+    return f;
+  };
+  // the record of the static nonlinear solve (filled by the stage driver at the static solve)
+  bool newton_record = false, newton_continuation_given = false;
+  double newton_state_factor = 1.0;  // the drive factor of the written state
+  std::string newton_guess;
+  newton::ContinuationResult newton_result;
+  StageResult newton_last;
+  json stage_records = json::array();
+  json newton_fallback;  // the solve-level fallback to fixed-tolerance steps (null: none)
+  int newton_refresh_max = 0, refresh_iterations = 0;
+  json refresh_stages = json::array(), refresh_estimate;  // null: no estimate
+  std::string refresh_started_by;                         // why the stages ran (empty: none ran)
+  bool refresh_unresolved = false;  // a stage's shift was below what the linear solves resolve (nothing measured)
+  std::unique_ptr<mfem::ParGridFunction> refresh_change;  // the last converged refresh stage's change of u
+  const double kRefreshTarget = 1e-7;  // designs without a background: the stop on a stage's B_change
+  const double kGaugeWarn = 1e-6;      // the static.gauge_bias threshold, and the stop on the estimate of the bias left
+  const int kAutoRefreshStages = 3;    // the automatic refresh's cap
+
+  // ---- the proximal gauge refresh: after the drive's final stage converged at u_k, a stage whose functional has
+  // eps/2 |u - u_k|^2 in place of eps/2 |u|^2 (the right-hand side shifted by M_eps u_k; operator, tangent and AMS
+  // setup unchanged), warm-started at u_k, with the same stopping test (made after one step: the stage starts at a
+  // residual of the size of the bias) and cap. Iterated Tikhonov regularization: a stage multiplies the bias by about
+  // the bias itself (its source is M_eps times the previous bias, not M_eps u). Each stage reports B_change =
+  // |curl(u - u_k)| / |B_tot(u)| (L2 over every element outside the mapped shell: the bias it removed, as seen
+  // globally) and the norm of u's gradient part (the L2 projection of u onto the gradients of H1 of the same order,
+  // against |u|: a load with a small incompatible part adds the same pure gradient at every stage). A design with a
+  // background and a law measures the bias that remains after each stage with the one-solve estimate of the checks
+  // below (its shielded patches see a cavity that B_change cannot) and stops when it is at most kGaugeWarn; a design
+  // without one measures it after each stage with the same one-solve estimate, per region and per patch (see
+  // refresh_stage), and stops when it is below kRefreshTarget. Either stops after
+  // `newton_refresh_max` stages, or at a stage that does not converge (which restores u_k and ends the refresh).
+  std::unique_ptr<mfem::HypreParMatrix> gp_L, gp_Le;
+  std::unique_ptr<mfem::HypreBoomerAMG> gp_amg;
+  std::unique_ptr<mfem::HyprePCG> gp_pcg;
+  mfem::Array<int> gp_ess;
+  auto gradient_part_norm = [&](const mfem::ParGridFunction& x) {
+    if (!gp_L) {
+      h1.GetEssentialTrueDofs(bdr, gp_ess);
+      gp_L.reset(mfem::RAP(Mnd.get(), G.get()));
+      ensure_diagonal(gp_L, gp_ess);
+      gp_Le.reset(gp_L->EliminateRowsCols(gp_ess));
+      gp_amg = std::make_unique<mfem::HypreBoomerAMG>(*gp_L);
+      gp_amg->SetPrintLevel(0);
+      gp_pcg = std::make_unique<mfem::HyprePCG>(*gp_L);
+      gp_pcg->SetTol(1e-12);
+      gp_pcg->SetMaxIter(500);
+      gp_pcg->SetPrintLevel(0);
+      gp_pcg->SetPreconditioner(*gp_amg);
+    }
+    mfem::Vector X(fes.GetTrueVSize()), MX(fes.GetTrueVSize()), c(h1.GetTrueVSize()), phi(h1.GetTrueVSize());
+    x.GetTrueDofs(X);
+    Mnd->Mult(X, MX);
+    G->MultTranspose(MX, c);
+    for (int i : gp_ess) c(i) = 0.0;
+    phi = 0.0;
+    gp_pcg->Mult(c, phi);
+    mfem::Vector g(fes.GetTrueVSize()), Mg(fes.GetTrueVSize());
+    G->Mult(phi, g);
+    Mnd->Mult(g, Mg);
+    const double num = gdot(g, Mg), den = gdot(X, MX);
+    return den > 0 ? std::min(1.0, std::sqrt(std::max(num, 0.0) / den)) : 0.0;
+  };
+  // one refresh stage; true when it converged and changed u (refresh_change is then u_k - u_(k-1))
+  auto refresh_stage = [&](const std::vector<Body>& bodies, const std::vector<std::vector<MasterSpec>>& ms,
+                           const mfem::Vector& b_drive, json& jb, int max_newton, double rtol) {
+    const int nt = fes.GetTrueVSize();
+    Timer stage_timer;
+    mfem::ParGridFunction u_prev(*P.A_lab);
+    const json jb_prev = jb;
+    mfem::Vector Up(nt), MUp(nt);
+    u_prev.GetTrueDofs(Up);
+    Meps->Mult(Up, MUp);
+    mfem::Vector Bs(b_drive);
+    Bs += MUp;
+    const StageResult r = newton_static(bodies, P.body_static, ms, Bs, *P.A_lab, jb, -1, max_newton, rtol, true);
+    refresh_iterations += r.iterations;
+    json st = {{"newton_iterations", r.iterations}, {"relative_residual", r.res}};
+    if (r.fallback)
+      st["fallback_to_fixed"] = {{"after_iterations", r.fallback_after}, {"reason", newton::name(r.fallback_reason)}};
+    if (r.reason == newton::Reason::linear_solve_failed && r.iterations == 0 && r.res < 1e-10) {
+      // the stage starts converged (its proximal shift is below the Newton tolerance) and its first solve, on a
+      // right-hand side at round-off, does not meet its bound: the shift is below what the solves resolve, so the
+      // stage changes nothing, nothing is measured, and the refresh ends (measured: an iron design without a
+      // background at the default kappa, relative residual 4.9e-12)
+      *P.A_lab = u_prev;
+      jb = jb_prev;
+      st["B_change"] = nullptr;
+      st["reason"] = newton::name(r.reason);
+      st["note"] = "the stage started converged: its shift is below what the linear solves resolve; u is unchanged";
+      st["gradient_part_norm"] = gradient_part_norm(*P.A_lab);
+      st["seconds"] = allmax(stage_timer.seconds());
+      refresh_stages.push_back(st);
+      refresh_estimate = nullptr;
+      refresh_unresolved = true;
+      return false;
+    }
+    if (!r.converged) {
+      *P.A_lab = u_prev;
+      jb = jb_prev;
+      st["B_change"] = nullptr;
+      st["reason"] = newton::name(r.reason);
+      st["seconds"] = allmax(stage_timer.seconds());
+      refresh_stages.push_back(st);
+      refresh_estimate = nullptr;
+      return false;
+    }
+    // B_change over every element outside the mapped shell
+    double dB2 = 0, B2 = 0;
+    {
+      mfem::ParGridFunction du(*P.A_lab);
+      du -= u_prev;
+      mfem::Vector c(3), cb(3);
+      for (int e = 0; e < ne; ++e) {
+        if (in_shell(e)) continue;
+        mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+        for (int q = 0; q < irq.GetNPoints(); ++q) {
+          T->SetIntPoint(&irq.IntPoint(q));
+          const double w = irq.IntPoint(q).weight * T->Weight();
+          du.GetCurl(*T, c);
+          P.A_lab->GetCurl(*T, cb);
+          add_bg(*T, cb);
+          dB2 += w * (c * c);
+          B2 += w * (cb * cb);
+        }
+      }
+      dB2 = allsum(dB2);
+      B2 = allsum(B2);
+    }
+    const double change = B2 > 0 ? std::sqrt(dB2 / B2) : 0.0;
+    refresh_change = std::make_unique<mfem::ParGridFunction>(*P.A_lab);
+    *refresh_change -= u_prev;
+    st["B_change"] = change;
+    double measure = change;
+    if (!bgnl) {
+      // The bias that remains, per region and per patch, as a design with a background measures it after each stage
+      // (the checks' one-solve estimate): K_T du = -M_eps (u_k - u_(k-1)) with the tangent at u_k and every body
+      // pinned, |curl du| / |B_tot| over each region and over each patch (an element and its face neighbours of its
+      // region, outside the shell and the superconductors). A bias confined to a shielded volume is invisible in the
+      // change over the domain (B_change: a cavity's share of |B|^2 is tiny) but not in its patches. Patches whose
+      // RMS |B_tot| is below kPatchFloor of the RMS over all of them (a null of the field) are left out. The estimate
+      // is linear in its source, so the stages' own convergence error does not enter it.
+      constexpr double kPatchFloor = 1e-6;
+      Timer estimate_timer;
+      mfem::ParGridFunction dz(&fes);
+      dz = 0.0;
+      json est_solve;
+      {
+        mfem::Array<int> ess;
+        essential(P.body_static, ess);
+        cur_body_of = &P.body_static;
+        NuTensorCoefficient tangent(P.A_lab.get(), P.elem_bh, nu_attr, false, shell, bgp);
+        set_nu_mat(&tangent, OperatorTerms::tangent);
+        mfem::Vector U(nt), MU(nt);
+        refresh_change->GetTrueDofs(U);
+        Meps->Mult(U, MU);
+        MU.Neg();
+        solve(ess, dz, MU, &est_solve);
+        set_nu_mat(nullptr);
+      }
+      std::vector<double> esum(3 * static_cast<size_t>(nser), 0.0);  // |curl du|^2, |B_tot|^2, volume
+      {
+        mfem::Vector c(3), cb(3);
+        for (int e = 0; e < ne; ++e) {
+          if (in_shell(e) || is_sc(e)) continue;
+          mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+          double* sm = &esum[3 * static_cast<size_t>(P.loc2ser[e])];
+          for (int q = 0; q < irq.GetNPoints(); ++q) {
+            T->SetIntPoint(&irq.IntPoint(q));
+            const double w = irq.IntPoint(q).weight * T->Weight();
+            dz.GetCurl(*T, c);
+            P.A_lab->GetCurl(*T, cb);
+            sm[0] += w * (c * c);
+            sm[1] += w * (cb * cb);
+            sm[2] += w;
+          }
+        }
+      }
+      MPI_Allreduce(MPI_IN_PLACE, esum.data(), static_cast<int>(esum.size()), MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      auto S = [&](int s2, int k) { return esum[3 * static_cast<size_t>(s2) + k]; };
+      auto counted = [&](int s2) { return !(shell.attr > 0 && P.ser_attr[s2] == shell.attr) && !ser_sc(s2); };
+      double vtot = 0, btot = 0;
+      std::map<std::string, std::array<double, 2>> by_region;
+      for (int s2 = 0; s2 < nser; ++s2) {
+        if (!counted(s2)) continue;
+        vtot += S(s2, 2);
+        btot += S(s2, 1);
+        auto& r = by_region[ser_region[s2]];
+        r[0] += S(s2, 0);
+        r[1] += S(s2, 1);
+      }
+      const double floor2 = kPatchFloor * kPatchFloor * (vtot > 0 ? btot / vtot : 0.0);
+      double emax = 0;
+      std::string ereg;
+      int eel = -1;
+      for (const auto& [reg, r] : by_region) {
+        const double v = r[1] > 0 ? std::sqrt(r[0] / r[1]) : 0.0;
+        if (v > emax) emax = v, ereg = reg, eel = -1;
+      }
+      const mfem::Table& nb = P.serial->ElementToElementTable();
+      for (int s2 = 0; s2 < nser; ++s2) {
+        if (!counted(s2) || !(S(s2, 2) > 0)) continue;
+        double d2 = S(s2, 0), t2 = S(s2, 1), v = S(s2, 2);
+        const int* row = nb.GetRow(s2);
+        for (int jn = 0; jn < nb.RowSize(s2); ++jn) {
+          const int n = row[jn];
+          if (!counted(n) || ser_region[n] != ser_region[s2]) continue;
+          d2 += S(n, 0);
+          t2 += S(n, 1);
+          v += S(n, 2);
+        }
+        if (!(t2 > 0) || t2 < floor2 * v) continue;
+        const double g = std::sqrt(d2 / t2);
+        if (g > emax) emax = g, ereg = ser_region[s2], eel = s2;
+      }
+      st["estimated_relative_bias"] = emax;
+      st["estimate_region"] = ereg.empty() ? json(nullptr) : json(ereg);
+      if (eel >= 0) {
+        mfem::Vector xc(3);
+        P.serial->GetElementCenter(eel, xc);
+        st["estimate_location_m"] = {xc(0), xc(1), xc(2)};
+      }
+      st["estimate_solve"] = est_solve;
+      st["estimate_seconds"] = allmax(estimate_timer.seconds());
+      measure = emax;
+    }
+    st["gradient_part_norm"] = gradient_part_norm(*P.A_lab);
+    st["seconds"] = allmax(stage_timer.seconds());
+    refresh_stages.push_back(st);
+    refresh_estimate = measure;
+    log(1, strcat("  gauge refresh stage ", refresh_stages.size(), ": ", r.iterations, " Newton iterations, B change ",
+                  change, bgnl ? std::string() : strcat(", estimated bias left ", measure)));
+    return true;
+  };
+  // the stages of a design without a background (stopped on the estimate of the bias that remains)
+  auto gauge_refresh = [&](const std::vector<Body>& bodies, const std::vector<std::vector<MasterSpec>>& ms,
+                           const mfem::Vector& b_drive, json& jb, int max_newton, double rtol) {
+    for (int stage = 1; stage <= newton_refresh_max; ++stage)
+      if (!refresh_stage(bodies, ms, b_drive, jb, max_newton, rtol) ||
+          refresh_estimate.get<double>() < kRefreshTarget)
+        break;
+  };
+
+  // Saturation statistics of the regions with a law at the final state (B_tot: the background included), per region,
+  // reduced over the ranks (the regions listed from the serial mesh, the same on every rank).
+  auto law_statistics = [&]() {
+    std::vector<std::string> names;
+    for (int s2 = 0; s2 < nser; ++s2)
+      if (ser_mat[s2]->kind == spec::MaterialKind::Iron &&
+          std::find(names.begin(), names.end(), ser_region[s2]) == names.end())
+        names.push_back(ser_region[s2]);
+    std::map<std::string, newton::LawRegionStats> st;
+    for (const auto& n : names) st[n];
+    mfem::Vector c(3);
+    for (int e = 0; e < ne; ++e) {
+      const BHLaw* law = P.elem_bh[e];
+      if (!law || in_shell(e) || !st.count(P.elem_region[e])) continue;
+      newton::LawRegionStats& rs = st[P.elem_region[e]];
+      mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+      for (int q = 0; q < irq.GetNPoints(); ++q) {
+        T->SetIntPoint(&irq.IntPoint(q));
+        P.A_lab->GetCurl(*T, c);
+        add_bg(*T, c);
+        rs.add(*law, c.Norml2(), irq.IntPoint(q).weight * T->Weight());
+      }
+    }
+    json out = json::object();
+    for (const auto& n : names) {
+      newton::LawRegionStats& rs = st[n];
+      double sums[newton::LawRegionStats::kSums], maxs[newton::LawRegionStats::kMax],
+          mins[newton::LawRegionStats::kMin];
+      rs.pack(sums, maxs, mins);
+      for (double& v : sums) v = allsum(v);
+      for (double& v : maxs) v = allmax(v);
+      for (double& v : mins) v = -allmax(-v);
+      rs.unpack(sums, maxs, mins);
+      rs.mu_r_initial = allmax(rs.mu_r_initial);
+      if (rs.volume > 0) out[n] = rs.to_json();
+    }
+    return out;
+  };
+  // whether H, dH/dB and w of every law are finite at the quadrature points of the written static state, on every rank
+  auto law_finite_at_state = [&]() {
+    int ok = 1;
+    mfem::Vector c(3);
+    for (int e = 0; e < ne && ok; ++e) {
+      const BHLaw* law = P.elem_bh[e];
+      if (!law || in_shell(e)) continue;
+      mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+      for (int q = 0; q < irq.GetNPoints() && ok; ++q) {
+        T->SetIntPoint(&irq.IntPoint(q));
+        P.A_lab->GetCurl(*T, c);
+        add_bg(*T, c);
+        const double b = c.Norml2();
+        if (!std::isfinite(law->H(b)) || !std::isfinite(law->dHdB(b)) || !std::isfinite(law->energy(b))) ok = 0;
+      }
+    }
+    int all = ok;
+    MPI_Allreduce(&ok, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+    return all == 1;
+  };
+  // static.nonlinear of the final state, and the warnings of a solve that did not converge
+  int newton_max = 40;
+  // emit: the warnings too (false when the record is rebuilt after a refresh stage of a design with a background)
+  auto newton_diagnostics = [&](bool emit = true) {
+    const StageResult& r = newton_last;
+    const bool converged = newton_result.reason == newton::Reason::converged;
+    if (!converged && emit) {
+      if (r.collapsed) {
+        // the directional-derivative check's verdict (static.nonlinear.directional_derivative_check)
+        std::string verdict;
+        if (r.check.is_object()) {
+          if (!r.check.value("passed", false))
+            verdict = strcat(" The merit's derivative along the step differs from the residual's slope beyond its "
+                             "round-off (relative difference ", r.check.value("relative_difference", 0.0),
+                             "): the law's energy is not consistent with its H.");
+          else if (!r.check.value("conclusive", false))
+            verdict = " The slope is within the merit's round-off: the solve is at the merit's resolution.";
+          else
+            verdict = " The merit's derivative along the step agrees with the residual's slope.";
+        }
+        warnings.push_back(strcat("3D Newton (nonlinear iron) stopped at iteration ", r.iterations - 1,
+                                  ": no step along the Newton direction decreases the merit (slope ", r.collapse_slope,
+                                  " J); the iterate is kept.", verdict, worst_elements_note(P)));
+      }
+      else if (r.reason == newton::Reason::iteration_cap)
+        warnings.push_back(strcat("3D Newton (nonlinear iron) did not converge in ", newton_max,
+                                  " iterations: relative step ", r.rel_step, ", relative residual ", r.res, ".",
+                                  worst_elements_note(P)));
+    }
+    newton_diag = {{"newton_iterations", r.iterations}, {"converged", converged}, {"relative_residual", r.res},
+                   {"relative_last_step", r.rel_step}};
+    {
+      int iron_here = 0;
+      for (int e = 0; e < ne && !iron_here; ++e) iron_here = P.elem_bh[e] != nullptr;
+      newton_diag["history"] = r.history;
+      newton_diag["line_search"] = "armijo";
+      newton_diag["ranks_with_iron"] = static_cast<int>(std::lround(allsum(iron_here)));
+    }
+    if ((bgnl || newton_record) && !converged) newton_diag["reason"] = newton::name(newton_result.reason);
+    if (newton_result.continued && converged && emit)
+      warnings.push_back(strcat("nonlinear static solve: converged through continuation (", newton_result.steps.size(),
+                                " Newton stages: the full drive hit the iteration cap, so the drive was raised in "
+                                "steps; static.nonlinear.continuation)"));
+    if (!newton_record) return;
+    if (const std::string fw = newton::fault_warning(); !fw.empty() && emit) warnings.push_back(fw);
+    newton_diag["initial_guess"] = newton_guess;
+    newton_diag["state_factor"] = newton_state_factor;
+    newton_diag["total_newton_iterations"] = newton_result.iterations + refresh_iterations;
+    if (newton_continuation_given || newton_result.continued || newton_result.steps.size() > 1)  // or an extension
+      newton_diag["continuation"] = {{"mode", newton_continuation_given && !d.solver.statics.continuation_auto
+                                                  ? "factors" : "auto"},
+                                     {"started_after", newton_result.continued ? json("iteration_cap") : json(nullptr)},
+                                     {"reached_factor", newton_result.reached_factor},
+                                     {"newton_iterations", newton_result.iterations},
+                                     {"steps", stage_records}};
+    if (newton_result.reason == newton::Reason::line_search_collapsed && !r.check.is_null())
+      newton_diag["directional_derivative_check"] = r.check;
+    // the refresh: a design with a background stops on the estimate of the bias that remains (static.nonlinear.gauge,
+    // after each stage), one without on the stage's B_change
+    json gr = {{"max_stages", newton_refresh_max}, {"target", bgnl ? kGaugeWarn : kRefreshTarget},
+               {"stages", refresh_stages}, {"gauge_bias_estimate", refresh_estimate}};
+    if (!refresh_stages.empty()) {
+      gr["started_by"] = refresh_started_by;
+      gr["measure"] = bgnl ? "the one-solve estimate of the bias that remains after each stage "
+                             "(static.nonlinear.gauge.estimated_relative_bias)"
+                           : "the one-solve estimate of the bias that remains after each stage, K_T du = -M_eps "
+                             "(u_k - u_(k-1)), |curl du| / |B_tot| over each region and each patch (an element and "
+                             "its face neighbours of its region): a shielded volume's bias, which the change over the "
+                             "domain (B_change) cannot see";
+    }
+    newton_diag["gauge_refresh"] = gr;
+    newton_diag["gauge_bias_estimate"] = refresh_estimate;
+    newton_diag["regions"] = law_statistics();
+    if (nlin.record) {  // the cost of the Newton stages' linear solves
+      const newton::Forcing fo = newton_forcing();
+      // times: the mean over the ranks of each rank's own (the ranks meet in every collective; the mean keeps each
+      // rank's parts within its whole)
+      const double nranks = allsum(1.0);
+      auto wall = [&](double x) { return allsum(x) / nranks; };
+      newton_diag["linear"] = {
+          {"tolerance", nlin.inexact ? "eisenstat_walker" : "fixed"},
+          {"tolerance_source", nlin.tolerance_given ? "given" : "default"},
+          {"preconditioner", nlin.secant ? "secant" : "tangent"},
+          {"krylov", (nlin.krylov >= 0 ? nlin.krylov == 1 : so.fgmres != 0) ? "fgmres" : "pcg"},
+          {"lagging", nlin.lagging}, {"eta_max", nlin.eta_max},
+          {"forcing", {{"eta0", fo.eta0}, {"eta_max", fo.eta_max}, {"gamma", fo.gamma}, {"alpha", fo.alpha},
+                       {"threshold", fo.threshold}, {"eta_min", fo.eta_min}}},
+          {"newton_steps", newton_result.iterations + refresh_iterations},
+          {"ams_setups", lin_tot.ams_setups}, {"operator_assemblies", lin_tot.operator_assemblies},
+          {"krylov_iterations", lin_tot.krylov_iterations}, {"lift_krylov_iterations", lin_tot.lift_krylov_iterations},
+          {"descent_retries", lin_tot.descent_retries}, {"residual_retries", lin_tot.residual_retries},
+          {"lagged_failures", lin_tot.lagged_failures},
+          {"fallback", {{"solve", lin_tot.fallback_solve}, {"stages", lin_tot.fallback_stages},
+                        {"discarded_steps", lin_tot.fallback_discarded_steps}}},
+          {"guess", {{"krylov_iterations", lin_tot.guess_krylov_iterations}, {"seconds", wall(lin_tot.guess_s)}}},
+          {"newton_seconds", wall(lin_tot.newton_s)}, {"ams_setup_seconds", wall(lin_tot.ams_setup_s)},
+          {"krylov_seconds", wall(lin_tot.krylov_s)}, {"assembly_seconds", wall(lin_tot.assembly_s)},
+          {"line_search_seconds", wall(lin_tot.line_search_s)}};
+      newton_diag["last_step_field_change"] =
+          std::isfinite(r.last_field_change) ? json(r.last_field_change) : json(nullptr);
+      if (!nlin.fixed_because.empty()) newton_diag["linear"]["fixed_because"] = nlin.fixed_because;
+      if (!newton_fallback.is_null())  // the inexact run did not converge: the drive's stages ran again, exact
+        newton_diag["fallback_to_fixed"] = newton_fallback;
+    }
+    // designs with a background report the bias that remains through static.nonlinear.gauge (its patches see a shielded
+    // volume, which this global change does not); the others through the refresh's own measure
+    const bool exhausted = emit && !bgnl && !refresh_stages.empty() && !refresh_unresolved &&
+                           (refresh_estimate.is_null() || refresh_estimate.get<double>() >= kRefreshTarget);
+    if (exhausted) {
+      json details = {{"estimated_relative_bias", refresh_estimate}, {"stages", refresh_stages.size()},
+                      {"target", kRefreshTarget}, {"kappa", kappa}};
+      add_finding(warning_finding(Error(
+          strcat("gauge bias: after ", refresh_stages.size(), " proximal gauge-refresh stage(s) the field still changes ",
+                 "by ", refresh_estimate.is_null() ? std::string("an unknown amount (a refresh stage did not converge)")
+                                                   : strcat(refresh_estimate.get<double>()),
+                 " of the total field per stage (target ", kRefreshTarget,
+                 "): the gauge mass's bias is not removed to the target (static.nonlinear.gauge_refresh)"),
+          "/solver/static/gauge_refresh",
+          "Raise solver.static.gauge_refresh (at most 3), or lower AXMP_GAUGE (kappa) if the solve stays robust "
+          "(docs/validation/gauge_bias_3d.md).",
+          model::codes::static_gauge_bias, details.dump())));
+    }
   };
 
   auto state_of = [&](const std::vector<std::string>& names) -> const spec::Superconductor* {
@@ -2760,6 +4509,14 @@ void Model3D::run_once(const SolveOptions& o) {
       for (auto& c : d.circuits) if (c.name == n) return &c;
       return nullptr;
     };
+    // the current-driven windings and their current densities per ampere-turn (static.inductance), in design order
+    struct UnitWinding {
+      std::string name;
+      int attr;
+      std::function<void(const mfem::Vector&, mfem::ElementTransformation&, mfem::Vector&)> J;
+      double ampere_turns;
+    };
+    std::vector<UnitWinding> unit_windings;
     for (auto& w : d.windings) {
       const spec::Circuit* wc = w.circuit.empty() ? nullptr : circuit_of(w.circuit);
       AXMP_REQUIRE(w.circuit.empty() || wc, "winding '" + w.name + "' refers to unknown circuit '" + w.circuit + "'",
@@ -2973,6 +4730,14 @@ void Model3D::run_once(const SolveOptions& o) {
           php->GetGradient(T, g);
           for (int i = 0; i < 3; ++i) V(i) = scale * (a(i) - g(i));
         };
+        unit_windings.push_back({w.name, wattr,
+                                 [E0p, php, su = sgn / pw](const mfem::Vector&, mfem::ElementTransformation& T, mfem::Vector& V) {
+                                   mfem::Vector a(3), g(3);
+                                   E0p->GetVectorValue(T, T.GetIntPoint(), a);
+                                   php->GetGradient(T, g);
+                                   for (int i = 0; i < 3; ++i) V(i) = su * (a(i) - g(i));
+                                 },
+                                 w.ampere_turns});
         keep_alive.push_back(std::move(E0));
         keep_alive.push_back(std::move(phi));
         log(1, strcat(loopw ? "loop" : "poloidal", " winding '", w.name, "': b1 = ", coh.betti1,
@@ -3023,6 +4788,13 @@ void Model3D::run_once(const SolveOptions& o) {
         V(1) = j0 * phi[1];
         V(2) = j0 * phi[2];
       };
+      unit_windings.push_back({w.name, P.attr_of_region.at(w.region),
+                               [ju = 1.0 / denom, o2, a2](const mfem::Vector& xx, mfem::ElementTransformation&, mfem::Vector& V) {
+                                 double phi[3], rho;
+                                 azimuthal(xx, o2, a2, phi, rho);
+                                 for (int k = 0; k < 3; ++k) V(k) = ju * phi[k];
+                               },
+                               NI});
     }
     AXMP_REQUIRE(circs.empty() || !nonlinear, "persistent circuits with nonlinear iron are not available in 3D yet",
                 "/circuits", "Use the axisymmetric engine, or linear iron (material kind 'linear').");
@@ -3046,33 +4818,49 @@ void Model3D::run_once(const SolveOptions& o) {
       bl.Assemble();
       bl.ParallelAssemble(b);
     }
-    if (P.bg) {  // linear magnetic materials: curl((nu - nu0) B_bg) drives the reaction field
-      class BgMag : public mfem::VectorCoefficient {
-       public:
-        BgMag(const Model3D::Impl& p, const mfem::Vector& nu, int shell)
-            : mfem::VectorCoefficient(3), p_(p), nu_(nu), shell_(shell) {}
-        void Eval(mfem::Vector& V, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
-          V.SetSize(3);
-          V = 0.0;
-          if (shell_ > 0 && T.Attribute == shell_) return;
-          const double dn = nu_(T.Attribute - 1) - 1.0 / mu0;
-          if (dn == 0.0) return;
-          mfem::Vector x(3);
-          T.Transform(ip, x);
-          double bb[3];
-          p_.bg_at(x, bb);
-          for (int k = 0; k < 3; ++k) V(k) = -dn * bb[k];
-        }
-       private:
-        const Model3D::Impl& p_;
-        const mfem::Vector& nu_;
-        int shell_;
-      } bgm(P, nu_attr, shell.attr);
+    // With a background and nonlinear iron, Newton's right-hand side is the winding load alone (the background
+    // enters through F in every magnetic element); the background load below serves the initial guess only.
+    mfem::Vector b_newton;
+    if (bgnl) b_newton = b;
+    // the initial guess with a background and nonlinear iron ("transparent"): iron at nu_vac, so that it starts at
+    // B_bg plus the field of the other sources; linear magnetic materials at their own reluctivity
+    mfem::Vector nu_transparent(nu_attr);
+    if (nonlinear)
+      for (int s2 = 0; s2 < nser; ++s2)
+        if (ser_mat[s2]->kind == spec::MaterialKind::Iron) nu_transparent(P.ser_attr[s2] - 1) = 1.0 / mu0;
+    // the background's load on magnetic materials at the reluctivities nu (per attribute): -(nu - nu0) B_bg
+    class BgMag : public mfem::VectorCoefficient {
+     public:
+      BgMag(const Model3D::Impl& p, const mfem::Vector& nu, int shell)
+          : mfem::VectorCoefficient(3), p_(p), nu_(nu), shell_(shell) {}
+      void Eval(mfem::Vector& V, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
+        V.SetSize(3);
+        V = 0.0;
+        if (shell_ > 0 && T.Attribute == shell_) return;
+        const double dn = nu_(T.Attribute - 1) - 1.0 / mu0;
+        if (dn == 0.0) return;
+        mfem::Vector x(3);
+        T.Transform(ip, x);
+        double bb[3];
+        p_.bg_at(x, bb);
+        for (int k = 0; k < 3; ++k) V(k) = -dn * bb[k];
+      }
+     private:
+      const Model3D::Impl& p_;
+      const mfem::Vector& nu_;
+      int shell_;
+    };
+    auto background_load = [&](mfem::VectorCoefficient& f, mfem::Vector& tb) {
       mfem::ParLinearForm bl(&fes);
-      bl.AddDomainIntegrator(new mfem::VectorFEDomainLFCurlIntegrator(bgm));
+      bl.AddDomainIntegrator(new mfem::VectorFEDomainLFCurlIntegrator(f));
       bl.Assemble();
-      mfem::Vector tb(fes.GetTrueVSize());
+      tb.SetSize(fes.GetTrueVSize());
       bl.ParallelAssemble(tb);
+    };
+    if (P.bg) {  // linear magnetic materials: curl((nu - nu0) B_bg) drives the reaction field
+      BgMag bgm(P, bgnl ? nu_transparent : nu_attr, shell.attr);
+      mfem::Vector tb;
+      background_load(bgm, tb);
       b += tb;
     }
     std::vector<Body> bodies = build_bodies(false, P.body_static, &body_static_ser);
@@ -3123,8 +4911,250 @@ void Model3D::run_once(const SolveOptions& o) {
     P.A_lab = std::make_unique<mfem::ParGridFunction>(&fes);
     json jb;
     log(1, "solving static field (3D)");
-    solve_with_bodies(bodies, P.body_static, ms, b, *P.A_lab, jb, true);
-    if (nonlinear) newton_static(bodies, P.body_static, ms, b, *P.A_lab, jb);
+    if (!nonlinear) {
+      solve_with_bodies(bodies, P.body_static, ms, b, *P.A_lab, jb, true);
+    } else {
+      // ---- the static nonlinear solve: Newton stages at drive factors (newton_continuation.hpp). A stage at factor f
+      // solves the design with every drive times f: the windings' load, the background (through P.bg_scale: the law at
+      // B_tot, the merit, the bodies' offsets -f Pi(A_bg)), the fixed fluxoids and the prescribed net currents. A
+      // stage from factor 0 starts from the initial guess at f; a later one from the accepted state, its body values
+      // moved to f (they are linear in the drives).
+      const spec::StaticSolverSpec& ss = d.solver.statics;
+      // the Newton record (initial guess, totals, stages, statistics, reason) of every nonlinear solve
+      newton_record = true;
+      // The default of solver.static.linear.tolerance (not written): inexact steps where they were measured to pay
+      // and to reach the solution (docs/validation/ams_robustness.md): PCG with AMS built on the tangent for every
+      // step, laws with an energy (the tangent is the merit's Hessian), no free master (a body with a prescribed net
+      // current: its lift solves stay at the fixed tolerance, so inexact steps did not pay) and no circuit. Elsewhere
+      // the fixed tolerance, until measured.
+      if (!nlin.tolerance_given) {
+        bool masters = false;
+        for (const auto& v : ms)
+          for (const auto& x : v) masters = masters || !x.fixed;
+        // every 3D law is an isotropic BHLaw in P.elem_bh today (its tangent is always symmetric, so this check
+        // cannot fail yet): a law routed elsewhere must be checked here before it can take the default
+        bool energy = true;
+        for (const BHLaw* law : P.elem_bh) energy = energy && (!law || law->symmetric_tangent());
+        energy = allmax(energy ? 0.0 : 1.0) == 0.0;
+        const bool fgmres = nlin.krylov >= 0 ? nlin.krylov == 1 : so.fgmres != 0;
+        nlin.fixed_because = masters               ? "free_masters"
+                             : !d.circuits.empty() ? "circuits"
+                             : fgmres              ? "fgmres"
+                             : nlin.secant         ? "secant_preconditioner"
+                             : nlin.lagging > 0    ? "lagging"
+                             : !energy             ? "law_without_energy"
+                                                   : "";
+        nlin.inexact = nlin.fixed_because.empty();
+        nlin.record = nlin.record || nlin.inexact;
+      }
+      newton_guess = !ss.initial_guess.empty() ? ss.initial_guess : (bgnl ? "transparent" : "linear");
+      const int max_newton = ss.max_iterations > 0 ? ss.max_iterations : 40;
+      newton_max = max_newton;
+      const mfem::Vector& b_drive = bgnl ? b_newton : b;  // Newton's right-hand side at the full drive
+      // the initial guess's load at the full drive: the windings' load and the background's load on the magnetic
+      // materials at the guess's reluctivities (the secant guess builds its own at each factor)
+      mfem::Vector b_guess(b);
+      if (bgnl && newton_guess == "linear") {
+        BgMag bgm(P, nu_attr, shell.attr);
+        mfem::Vector tb;
+        background_load(bgm, tb);
+        b_guess = b_newton;
+        b_guess += tb;
+      }
+      // the bodies' values per unit drive: the background's offsets and the fixed masters (solve_with_bodies' base)
+      mfem::ParGridFunction unit_offsets(&fes);
+      unit_offsets = 0.0;
+      if (P.bg) unit_offsets.SetFromTrueDofs(bg_body_offset(P.body_static));
+      for (size_t bi = 0; bi < bodies.size(); ++bi)
+        for (size_t j = 0; j < bodies[bi].lifts.size(); ++j)
+          if (ms[bi][j].fixed) unit_offsets.Add(ms[bi][j].value, bodies[bi].lifts[j]);
+      mfem::ParGridFunction u_acc(&fes);
+      json jb_acc;
+      int stage_no = 0;
+      auto stage = [&](double f, double from, bool extend) -> newton::StageOutcome {
+        P.bg_scale = f;
+        auto msf = ms;
+        for (auto& v : msf)
+          for (auto& x : v) x.value *= f;
+        mfem::Vector Bf(b_drive);
+        Bf *= f;
+        const int sidx = stage_no++;
+        StageResult r;
+        if (extend) {
+          // the extension of the previous (capped) stage: from its own final iterate, as it left P.A_lab and jb
+        } else if (from == 0.0) {
+          // the initial guess at f
+          mfem::Vector bg_f(b_guess);
+          bg_f *= f;
+          std::unique_ptr<mfem::HypreParMatrix> Kg;
+          std::unique_ptr<NuTensorCoefficient> nu_g;
+          mfem::ParGridFunction zero(&fes);
+          zero = 0.0;
+          if (newton_guess == "transparent")
+            nu_g = std::make_unique<NuTensorCoefficient>(nullptr, P.elem_bh, nu_transparent, false, shell);
+          else if (newton_guess == "secant_background")  // the law's secant at B_tot = B_bg (u = 0)
+            nu_g = std::make_unique<NuTensorCoefficient>(&zero, P.elem_bh, nu_attr, true, shell, bgp);
+          if (newton_guess == "secant_background") {
+            // -(nu_sec(|B_bg|) - nu0) B_bg on the elements with a law, -(nu - nu0) B_bg on linear magnetic ones
+            class SecantLoad : public mfem::VectorCoefficient {
+             public:
+              SecantLoad(const Model3D::Impl& p, const std::vector<const BHLaw*>& bh, const mfem::Vector& nu, int sh)
+                  : mfem::VectorCoefficient(3), p_(p), bh_(bh), nu_(nu), shell_(sh) {}
+              void Eval(mfem::Vector& V, mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip) override {
+                V.SetSize(3);
+                V = 0.0;
+                if (shell_ > 0 && T.Attribute == shell_) return;
+                mfem::Vector x(3);
+                T.Transform(ip, x);
+                double bb[3];
+                p_.bg_at(x, bb);
+                const BHLaw* law = bh_[T.ElementNo];
+                const double dn = (law ? law->nu(magnetic::norm3(bb)) : nu_(T.Attribute - 1)) - 1.0 / mu0;
+                for (int k = 0; k < 3; ++k) V(k) = -dn * bb[k];
+              }
+             private:
+              const Model3D::Impl& p_;
+              const std::vector<const BHLaw*>& bh_;
+              const mfem::Vector& nu_;
+              int shell_;
+            } sl(P, P.elem_bh, nu_attr, shell.attr);
+            mfem::Vector tb;
+            background_load(sl, tb);
+            bg_f = b_newton;
+            bg_f *= f;
+            bg_f += tb;
+          }
+          if (nu_g) {
+            mfem::ParBilinearForm ag(&fes);
+            auto* ccg = new mfem::CurlCurlIntegrator(*nu_g);
+            ccg->SetIntRule(&irq);
+            ag.AddDomainIntegrator(ccg);
+            ag.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
+            ag.Assemble();
+            if (!P.operator_terms.empty())
+              for (auto& t : P.operator_terms)
+                if (t.add_operator) t.add_operator(ag.SpMat(), OperatorTerms::guess);
+            ag.Finalize();
+            Kg.reset(ag.ParallelAssemble());
+            set_nu_mat(nu_g.get(), OperatorTerms::guess);
+            Kcur = Kg.get();
+          }
+          const int failed0 = solves_failed, its0 = total_its;
+          const double tg = timer.seconds();
+          solve_with_bodies(bodies, P.body_static, msf, bg_f, *P.A_lab, jb, true);
+          lin_tot.guess_krylov_iterations += total_its - its0;
+          lin_tot.guess_s += timer.seconds() - tg;
+          if (nu_g) {
+            set_nu_mat(nullptr);
+            Kcur = Kfull.get();
+          }
+          if (solves_failed != failed0) {
+            // the guess's own solve failed: no Newton iteration (a stage of none reports the guess's residual)
+            r = newton_static(bodies, P.body_static, msf, Bf, *P.A_lab, jb, sidx, 0, ss.newton_rtol, false);
+            r.reason = newton::Reason::linear_solve_failed;
+            newton_last = r;
+            stage_records.push_back({{"factor", f}, {"from_factor", from}, {"converged", false},
+                                     {"reason", newton::name(r.reason)}, {"newton_iterations", 0},
+                                     {"relative_residual", r.res}, {"merit_J", r.merit}});
+            return {r.reason, 0, r.res};
+          }
+        } else {
+          *P.A_lab = u_acc;
+          P.A_lab->Add(f - from, unit_offsets);
+          jb = jb_acc;
+        }
+        r = newton_static(bodies, P.body_static, msf, Bf, *P.A_lab, jb, sidx, max_newton, ss.newton_rtol, false);
+        newton_last = r;
+        stage_records.push_back({{"factor", f}, {"from_factor", from}, {"converged", r.converged},
+                                 {"reason", newton::name(r.reason)}, {"newton_iterations", r.iterations},
+                                 {"relative_residual", r.res}, {"merit_J", r.merit}});
+        if (extend) stage_records.back()["extension"] = true;
+        if (r.converged) {
+          u_acc = *P.A_lab;
+          jb_acc = jb;
+        }
+        // the residuals of the stage's iterates (each entry's at its start, then the final one): whether a capped
+        // stage is still progressing
+        std::vector<double> rr;
+        for (const auto& e : r.history) rr.push_back(e.value("relative_residual", std::nan("")));
+        rr.push_back(r.res);
+        newton::StageOutcome o{r.reason, r.iterations, r.res};
+        o.recent_min_residual = newton::recent_minimum(rr);
+        return o;
+      };
+      newton::ContinuationSchedule sched;
+      sched.automatic = ss.continuation_auto;
+      sched.factors = ss.factors;
+      // what the drive's solves add to the results, to be undone if its run is discarded (the fallback below)
+      const size_t warnings0 = warnings.size();
+      const double max_rel_res0 = max_rel_res;
+      const int solves_failed0 = solves_failed;
+      newton_result = newton::continuation(sched, stage);
+      if (nlin.inexact && newton_result.reason != newton::Reason::converged &&
+          newton_result.reason != newton::Reason::law_not_finite) {
+        // the drive's stages again, from the initial guess, with fixed-tolerance steps (newton_static); the inexact
+        // run is discarded: its steps are counted in static.nonlinear.linear.fallback, its warnings move into
+        // fallback_to_fixed (the result is the exact run's, and says only what that run found), its residuals leave
+        // solver.max_relative_residual, and the guess's counters restart (they describe the exact run's guess)
+        log(1, strcat("  inexact Newton ended ", newton::name(newton_result.reason), " after ", newton_result.iterations,
+                      " iterations in ", newton_result.steps.size(), " stage(s): the stages again with fixed-tolerance "
+                      "steps"));
+        lin_tot.fallback_solve = true;
+        lin_tot.fallback_discarded_steps += newton_result.iterations;
+        newton_fallback = {{"after_iterations", newton_result.iterations},
+                           {"stages", static_cast<int>(newton_result.steps.size())},
+                           {"reason", newton::name(newton_result.reason)},
+                           {"warnings", std::vector<std::string>(warnings.begin() + static_cast<long>(warnings0),
+                                                                 warnings.end())}};
+        warnings.erase(warnings.begin() + static_cast<long>(warnings0), warnings.end());
+        max_rel_res = max_rel_res0;
+        solves_failed = solves_failed0;
+        lin_tot.guess_krylov_iterations = 0;
+        lin_tot.guess_s = 0;
+        fixed_all = true;
+        stage_no = 0;
+        stage_records = json::array();
+        newton_result = newton::continuation(sched, stage);
+      }
+      // the written state: the final one when the solve converged; otherwise the last accepted stage's (a solution of
+      // the design at its factor) when one converged, else the last stage's own iterate at that stage's factor. Every
+      // output is the design's at that factor (static.nonlinear.state_factor): the background through P.bg_scale for
+      // the rest of the run, the windings' current density below.
+      newton_state_factor = 1.0;
+      if (newton_result.reason != newton::Reason::converged) {
+        if (newton_result.reached_factor > 0) {
+          *P.A_lab = u_acc;
+          jb = jb_acc;
+          newton_state_factor = newton_result.reached_factor;
+        } else if (!newton_result.steps.empty()) {
+          newton_state_factor = newton_result.steps.back().factor;
+        }
+      }
+      P.bg_scale = newton_state_factor;
+      if (newton_state_factor != 1.0)
+        for (auto& [attr, fn] : J.by_attr) {
+          auto f0 = fn;
+          const double sf = newton_state_factor;
+          fn = [f0, sf](const mfem::Vector& xx, mfem::ElementTransformation& T, mfem::Vector& V) {
+            f0(xx, T, V);
+            V *= sf;
+          };
+        }
+      newton_continuation_given = ss.continuation_given;
+      // ---- the proximal gauge refresh (stages with eps/2 |u - u_prev|^2 in place of eps/2 |u|^2)
+      newton_refresh_max = ss.gauge_refresh > 0 ? ss.gauge_refresh : 0;
+      if (newton_refresh_max > 0) refresh_started_by = "solver.static.gauge_refresh";
+      // a design with a background and a law runs its stages with the checks below, which measure the bias left
+      if (!bgnl && newton_result.reason == newton::Reason::converged && kappa > 0 && newton_refresh_max > 0)
+        gauge_refresh(bodies, ms, b_drive, jb, max_newton, ss.newton_rtol);
+      newton_diagnostics();
+      if (newton_result.reason != newton::Reason::converged) P.newton_reason = newton::name(newton_result.reason);
+      if (newton_result.reason == newton::Reason::law_not_finite) {
+        P.static_law_finite = law_finite_at_state();
+        if (!P.static_law_finite)
+          log(2, "  the law is not finite at the written state: the solves at that state take the linear values");
+      }
+    }
     if (!circs.empty()) {
       // A = A0 + sum_c I_c u_c, with u_c the unit-current field of circuit c (homogeneous body states);
       // the linkages b_c . A must equal the targets
@@ -3204,14 +5234,644 @@ void Model3D::run_once(const SolveOptions& o) {
     }
     P.have_lab = true;
     P.view_body_static = body_static_ser;
-    if (P.nranks > 1) P.view_A_lab = gather(*P.A_lab);
-    static_json = {{"energy_J", energy(*P.A_lab, nonlinear ? 1 : 0)}, {"bodies", jb}};
-    if (!circuits_json.empty()) static_json["circuits"] = circuits_json;
-    if (nonlinear) static_json["nonlinear"] = newton_diag;
+    // With a background, the interaction potential (docs/design_format.md, "Energies and forces with magnetic
+    // materials") of the reaction field u:
+    //   Pi_c = int [w(B_tot) - nu_vac |B_bg|^2 / 2 - nu_vac B_bg . curl u] - int J . (u + A_bg) - sum I_k alpha_k
+    // over all space without the gauge mass: in magnetic elements as written (linear: nu |curl u|^2 / 2 +
+    // (nu - nu_vac) B_bg . curl u + (nu - nu_vac) |B_bg|^2 / 2), nu |curl u|^2 / 2 elsewhere (a superconductor's
+    // elements, where curl u = -B_bg, included), 1/2 B . nu_eff B in the mapped shell (the exterior part); J the driven
+    // windings (a persistent circuit's current is a multiplier of the Lagrangian, which holds its linkage); the last
+    // sum over the superconducting loops with a prescribed net current I_k and fluxoid coefficient alpha_k.
+    // Without a background, the co-energy int (H . B - w) (equal to the energy for linear media).
+    std::set<int> circuit_attrs;
+    for (const auto& c : circs)
+      for (const auto& uj : c.unit_J) circuit_attrs.insert(uj.first);
+    const bool magnetic_regions = std::any_of(ser_mat.begin(), ser_mat.end(), [](auto* m) {
+      return m->kind == spec::MaterialKind::Iron || (m->kind == spec::MaterialKind::Linear && m->mu_r != 1.0);
+    });
+    auto potentials = [&](json& st) {
+      // the interaction potential with a background or a persistent circuit (the Lagrangian at the solution, the same
+      // formula with B_bg = 0 without a background); the co-energy without a background
+      const bool want_pi = P.bg || !circs.empty(), want_co = !P.bg && magnetic_regions;
+      if (!want_pi && !want_co) return;
+      const mfem::ParGridFunction& u = *P.A_lab;
+      const double nu0 = 1.0 / mu0;
+      double W[5] = {0, 0, 0, 0, 0};  // field part, shell part, superconductors' part, -int J . A_bg, co-energy - energy
+      mfem::Vector c(3), x(3), Jq(3), uq(3);
+      for (int e = 0; e < ne; ++e) {
+        mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+        const auto& ir = mfem::IntRules.Get(pm.GetElementBaseGeometry(e), 2 * P.order + 1);
+        const double nu_e = nu_attr(pm.GetAttribute(e) - 1);
+        const BHLaw* law = P.elem_bh[e];
+        const bool mag = !in_shell(e) && magnetic_element(law, nu_e);
+        const bool sc = P.body_static[e] >= 0;
+        if (!want_pi && (!law || in_shell(e))) continue;
+        for (int q = 0; q < ir.GetNPoints(); ++q) {
+          const mfem::IntegrationPoint& ip = ir.IntPoint(q);
+          T->SetIntPoint(&ip);
+          u.GetCurl(*T, c);
+          const double w = ip.weight * T->Weight(), B2 = c * c;
+          if (want_co && law && !in_shell(e)) {  // (H . B - w) - w = nu |B|^2 - 2 w in a law's elements
+            const double B = std::sqrt(B2);
+            W[4] += (law->nu(B) * B2 - 2.0 * law->energy(B)) * w;
+          }
+          if (!want_pi) continue;
+          if (in_shell(e)) {
+            mfem::DenseMatrix K;
+            shell.tensor(*T, ip, nu_e, K);
+            W[1] += 0.5 * K.InnerProduct(c, c) * w;
+            continue;
+          }
+          if (mag) {
+            double bb[3] = {0.0, 0.0, 0.0};
+            if (P.bg) background_at(P, *T, ip, bb);
+            const double bc = bb[0] * c(0) + bb[1] * c(1) + bb[2] * c(2), b2 = magnetic::dot3(bb, bb);
+            if (law) {
+              const double Bt[3] = {bb[0] + c(0), bb[1] + c(1), bb[2] + c(2)};
+              W[0] += (law->energy(magnetic::norm3(Bt)) - 0.5 * nu0 * b2 - nu0 * bc) * w;
+            } else {
+              W[0] += (0.5 * nu_e * B2 + (nu_e - nu0) * bc + 0.5 * (nu_e - nu0) * b2) * w;
+            }
+          } else if (sc) {
+            W[2] += 0.5 * nu_e * B2 * w;
+          } else {
+            W[0] += 0.5 * nu_e * B2 * w;
+          }
+        }
+        const int a = pm.GetAttribute(e);
+        if (!want_pi || in_shell(e) || !J.by_attr.count(a) || circuit_attrs.count(a)) continue;
+        const auto& irs = mfem::IntRules.Get(pm.GetElementBaseGeometry(e), 2 * P.order + 2);
+        for (int q = 0; q < irs.GetNPoints(); ++q) {
+          const mfem::IntegrationPoint& ip = irs.IntPoint(q);
+          T->SetIntPoint(&ip);
+          T->Transform(ip, x);
+          J.Eval(Jq, *T, ip);
+          u.GetVectorValue(*T, ip, uq);
+          double bb[3], aa[3];
+          P.bg_at(x, bb, aa);
+          const double w = ip.weight * T->Weight();
+          W[0] -= (Jq * uq) * w;
+          W[3] -= (Jq(0) * aa[0] + Jq(1) * aa[1] + Jq(2) * aa[2]) * w;
+        }
+      }
+      // the extra terms of the static problem (Impl::operator_terms, docs/developer/design_notes.md): this rank's share
+      // of Pi_c's field part, in the energy functional's mode with a background (the merit, 3) or without (the stored
+      // energy, 1). Their co-energy less energy is zero for a linear term; a nonlinear term would need a mode for it.
+      if (want_pi && !P.operator_terms.empty())
+        for (auto& t : P.operator_terms)
+          if (t.energy) W[0] += t.energy(u, P.bg ? 3 : 1);
+      allsum(W, 5);
+      if (want_co) st["coenergy_J"] = st["energy_J"].get<double>() + W[4];
+      if (!want_pi) return;
+      double loops = 0;  // prescribed net currents times their fluxoid coefficients
+      if (jb.is_array())
+        for (const auto& bj : jb)
+          for (const auto& g : bj.value("generators", json::array()))
+            if (g.value("constraint", "") == "net current")
+              loops += g.value("net_current_A", 0.0) * g.value("fluxoid_coefficient", 0.0);
+      st["interaction_potential_J"] = W[0] + W[1] + W[2] + W[3] - loops;
+      st["interaction_potential_parts"] = {
+          {"exterior_J", W[1]},
+          {"exterior_radius_m", shell.attr > 0 ? shell.R1 : P.mesh_info.value("domain_radius", 0.0)},
+          {"superconductors_J", W[2]},
+          {"windings_background_J", W[3]}};
+    };
+    // the static state's results (again after a gauge-refresh stage of a design with a background)
+    auto static_state = [&]() {
+      if (P.nranks > 1) P.view_A_lab = gather(*P.A_lab);
+      if (bgnl)  // not defined (static.energy_undefined); present and null, never omitted
+        static_json = {{"energy_J", nullptr}, {"reaction_secant_form_J", energy(*P.A_lab, 4)}, {"bodies", jb}};
+      else
+        static_json = {{"energy_J", energy(*P.A_lab, nonlinear ? 1 : 0)}, {"bodies", jb}};
+      potentials(static_json);
+      if (!circuits_json.empty()) static_json["circuits"] = circuits_json;
+      if (nonlinear) static_json["nonlinear"] = newton_diag;
+    };
+    static_state();
+
+    // ---- the checks of the background and the gauge bias, for a design with a background and a nonlinear law
+    // only; their values are written to the results whether or not they fire (static.background_checks,
+    // static.nonlinear.gauge); every sum is reduced over the ranks.
+    //
+    // background.not_curl_free: for each magnetic region R, the background's load nu_vac B_bg . curl phi_i over R, for
+    // the DOFs i whose every adjacent element lies in R, against the same DOFs' azimuthal moments phi_i . e_phi (the
+    // backgrounds are axisymmetric, so curl B_bg is azimuthal): J_R = |f| / |m| is the equivalent current density
+    // (exact for a uniform azimuthal current), K_R = J_R t_R the sheet over R's thickness t_R = 2 V_R / S_R, mu0 K_R the
+    // scale of the field it changes. A region without such DOFs (one element across) is not evaluated, and says so.
+    // Reported when mu0 K_R exceeds 1 % of the reference field: the smallest RMS |B_tot| over the named regions that
+    // are neither magnetic nor superconducting (the quiet volumes the user can name), or, without one, over the
+    // magnetic regions.
+    //
+    // background.cancellation: where the reaction cancels the background (a shielded volume), the computed field is a
+    // small difference of the two, and the background's shape enters its error through the reaction's approximation:
+    // writing u = -c A_bg + u_s with the cancelled fraction c = clip(-<curl u, B_bg> / <B_bg, B_bg>, 0, 1), that part
+    // of the error is c |B_bg - curl(I_h A_bg)| (I_h the interpolant in the static problem's space). The indicator is
+    // c |B_bg - curl(I_h A_bg)| / |B_tot| over the patch of each element and its face neighbours (L2 sums, so that a
+    // point null does not fire it), over every element that is neither superconducting nor in the mapped shell, the
+    // unnamed air included, of the patches that lie wholly inside a grid (a grid's edge, where A_bg jumps to zero, is
+    // no shielding error) and are shielded (RMS |B_tot| below half the RMS |B_bg| on the patch: elsewhere, inside a
+    // winding whose field is the background for example, the reaction does not carry -A_bg and the interpolation
+    // error of the background is not amplified). The largest patch value is reported with its place: a lower estimate
+    // of the error of the shielded field, not a bound. Reported above 1 %.
+    //
+    // static.gauge_bias: to first order the gauge mass is a current -M_eps u in the equation for u, which in a shielded
+    // volume (u close to -A_bg) biases the small field there. One more linear solve with the converged tangent,
+    // K_T du = -M_eps u, gives that bias: |curl du| against |B_tot|, per region over the region and over its shielded
+    // patches (each over the patch's elements of the centre element's class, magnetic or not). The value is always
+    // reported; the warning fires above 1e-6 (the solves' own error in a cavity shielded by a factor S is about
+    // 4e-12 S of its field at the default tolerances, 2e-8 behind a single shell, so a threshold at the solver
+    // tolerance would fire on nearly every shielded design). Above the threshold the proximal gauge refresh runs
+    // (see gauge_refresh above), after each stage the same solve with the stage's change of u in place of u.
+    if (bgnl && nmag > 0) {
+      const double kThreshold = 1e-2;
+      const double kGaugeThreshold = 1e-6;  // the static.gauge_bias warning
+      std::map<std::string, int> mag_index;
+      for (int k = 0; k < nmag; ++k) mag_index[mag_regions[k].name] = k;
+      std::vector<std::string> named;  // the design's meshed regions, in its order
+      for (const spec::Region& g : d.regions)
+        if (P.attr_of_region.count(g.name) && std::find(named.begin(), named.end(), g.name) == named.end())
+          named.push_back(g.name);
+      auto region_label = [&](const std::string& reg) {  // null: the unnamed air
+        return std::find(named.begin(), named.end(), reg) != named.end() ? json(reg) : json(nullptr);
+      };
+      auto region_text = [&](const std::string& reg) {
+        return std::find(named.begin(), named.end(), reg) != named.end() ? "region '" + reg + "'"
+                                                                          : std::string("the unnamed vacuum");
+      };
+      // the regions' volume and boundary area (serial mesh, the same on every rank)
+      std::map<std::string, double> vol, area;
+      for (int s2 = 0; s2 < nser; ++s2) vol[ser_region[s2]] += P.serial->GetElementVolume(s2);
+      {
+        const mfem::IntegrationRule& irf = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 2 * std::max(P.order, 1));
+        for (int f = 0; f < P.serial->GetNumFaces(); ++f) {
+          int e1 = -1, e2 = -1;
+          P.serial->GetFaceElements(f, &e1, &e2);
+          if (e2 >= 0 && ser_region[e1] == ser_region[e2]) continue;
+          double a = 0;
+          mfem::ElementTransformation* Tf = P.serial->GetFaceTransformation(f);
+          for (int q = 0; q < irf.GetNPoints(); ++q) {
+            Tf->SetIntPoint(&irf.IntPoint(q));
+            a += irf.IntPoint(q).weight * Tf->Weight();
+          }
+          area[ser_region[e1]] += a;
+          if (e2 >= 0) area[ser_region[e2]] += a;
+        }
+      }
+      // The passes of the checks: one, or after each gauge-refresh stage one more (the stages run here, where the bias
+      // that remains is measured). Each pass keeps its findings and warnings; only the last pass's are emitted.
+      const spec::StaticSolverSpec& sst = d.solver.statics;
+      bool refresh_ok = true;  // the last refresh stage converged (a failed one ends the refresh)
+      for (int pass = 0;; ++pass) {
+      std::vector<spec::EmFinding> pass_findings;
+      std::vector<std::string> pass_warnings;
+      // the gauge bias's first-order field: (K_T + M_eps) du = -M_eps u with du = 0 on the essential DOFs (outer boundary,
+      // superconducting bodies), the tangent at the converged state. Every superconducting body is pinned (its fluxoid
+      // fixed): right for a body whose fluxoid is held; for a body with a prescribed net current the solve with the
+      // mass also moves the body's lift coefficient, which this estimate leaves out (an approximation there). The
+      // solve's iterations are reported with the estimate, not in the solver totals.
+      mfem::ParGridFunction du(&fes);
+      du = 0.0;
+      json gauge_solve;
+      // After a proximal gauge-refresh stage the bias that remains is, to first order, the same solve with the last
+      // stage's change of u in place of u: K_T du = -M_eps (u_k - u_(k-1)) (the bias before the stage was the source
+      // M_eps u's; the stage's fixed point leaves the source M_eps times the bias it removed).
+      Timer estimate_timer;
+      {
+        mfem::Array<int> ess;
+        essential(P.body_static, ess);
+        cur_body_of = &P.body_static;
+        if (P.static_law_finite) {
+          NuTensorCoefficient tangent(P.A_lab.get(), P.elem_bh, nu_attr, false, shell, bgp);
+          set_nu_mat(&tangent, OperatorTerms::tangent);
+          mfem::Vector U(fes.GetTrueVSize()), MU(fes.GetTrueVSize());
+          (refresh_change ? *refresh_change : *P.A_lab).GetTrueDofs(U);
+          Meps->Mult(U, MU);
+          MU.Neg();
+          solve(ess, du, MU, &gauge_solve);
+          set_nu_mat(nullptr);
+        } else {  // no tangent at a state where the law is not finite: no estimate (du = 0)
+          gauge_solve = {{"converged", false}, {"skipped", "the law is not finite at the written state (law_not_finite)"}};
+        }
+      }
+      const double estimate_seconds = allmax(estimate_timer.seconds());
+      if (!gauge_solve.value("converged", false) && P.static_law_finite)
+        pass_warnings.push_back(strcat("the gauge-bias estimate's linear solve did not converge (",
+                                  gauge_solve.value("iterations", 0), " AMS-PCG iterations, relative residual ",
+                                  gauge_solve.value("relative_residual", 0.0),
+                                  "): static.nonlinear.gauge is not reliable (the design's own solves are not affected)"));
+      // per serial element: E2 = |B_bg - curl(I_h A_bg)|^2, T2 = |B_tot|^2, BU = curl u . B_bg, BB = |B_bg|^2,
+      // D2 = |curl du|^2, V = volume (integrated, reduced); the interpolant of A_bg in every element (the shell's are
+      // left out of the sums, but they share DOFs with their neighbours)
+      FnVectorCoefficient abg([&](mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip, double v[3]) {
+        mfem::Vector x(3);
+        T.Transform(ip, x);
+        double bb[3];
+        P.bg_at(x, bb, v);
+      });
+      mfem::ParGridFunction Ih(&fes);
+      Ih.ProjectCoefficient(abg);
+      constexpr int kS = 6;
+      std::vector<double> sums(kS * static_cast<size_t>(nser), 0.0);
+      {
+        mfem::Vector Ci(3), Cu(3), Cd(3);
+        for (int e = 0; e < ne; ++e) {
+          if (in_shell(e) || is_sc(e)) continue;
+          mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+          double* sm = &sums[kS * static_cast<size_t>(P.loc2ser[e])];
+          for (int q = 0; q < irq.GetNPoints(); ++q) {
+            T->SetIntPoint(&irq.IntPoint(q));
+            Ih.GetCurl(*T, Ci);
+            P.A_lab->GetCurl(*T, Cu);
+            du.GetCurl(*T, Cd);
+            double bb[3];
+            background_at(P, *T, irq.IntPoint(q), bb);
+            const double w = irq.IntPoint(q).weight * T->Weight();
+            for (int i = 0; i < 3; ++i) {
+              sm[0] += w * (bb[i] - Ci(i)) * (bb[i] - Ci(i));
+              sm[1] += w * (bb[i] + Cu(i)) * (bb[i] + Cu(i));
+              sm[2] += w * Cu(i) * bb[i];
+              sm[3] += w * bb[i] * bb[i];
+              sm[4] += w * Cd(i) * Cd(i);
+            }
+            sm[5] += w;
+          }
+        }
+      }
+      MPI_Allreduce(MPI_IN_PLACE, sums.data(), static_cast<int>(sums.size()), MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      auto S = [&](int s2, int i) { return sums[kS * static_cast<size_t>(s2) + i]; };
+      std::map<std::string, std::array<double, kS>> regsum;
+      std::vector<std::string> order;  // the regions met, in serial order
+      for (int s2 = 0; s2 < nser; ++s2) {
+        if ((shell.attr > 0 && P.ser_attr[s2] == shell.attr) || ser_sc(s2)) continue;
+        auto it = regsum.find(ser_region[s2]);
+        if (it == regsum.end()) {
+          it = regsum.emplace(ser_region[s2], std::array<double, kS>{}).first;
+          order.push_back(ser_region[s2]);
+        }
+        for (int i = 0; i < kS; ++i) it->second[i] += S(s2, i);
+      }
+      auto rms = [&](const std::string& n) {
+        auto it = regsum.find(n);
+        return it != regsum.end() && it->second[5] > 0 ? std::sqrt(it->second[1] / it->second[5]) : 0.0;
+      };
+
+      // -- not curl-free
+      double bref = std::numeric_limits<double>::infinity();
+      std::string ref_region;
+      for (const std::string& n : named) {
+        if (mag_index.count(n) || d.materials.at(d.find_region(n)->material).kind == spec::MaterialKind::Superconductor)
+          continue;
+        if (rms(n) < bref) bref = rms(n), ref_region = n;
+      }
+      const bool quiet_named = !ref_region.empty();
+      if (!quiet_named)
+        for (const MagRegion& m : mag_regions)
+          if (rms(m.name) < bref) bref = rms(m.name), ref_region = m.name;
+      const json ref_name = ref_region.empty() ? json(nullptr) : json(ref_region);
+      json curl_values = json::array(), curl_regions = json::array();
+      std::vector<std::string> curl_names;
+      for (int k = 0; k < nmag; ++k) {
+        FnVectorCoefficient load([&](mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip, double v[3]) {
+          v[0] = v[1] = v[2] = 0.0;
+          if (mag_of[T.ElementNo] != k) return;
+          background_at(P, T, ip, v);
+          for (int i = 0; i < 3; ++i) v[i] /= mu0;
+        });
+        FnVectorCoefficient ephi([&](mfem::ElementTransformation& T, const mfem::IntegrationPoint& ip, double v[3]) {
+          v[0] = v[1] = v[2] = 0.0;
+          if (mag_of[T.ElementNo] != k) return;
+          mfem::Vector x(3);
+          T.Transform(ip, x);
+          const double r = std::hypot(x(0), x(1));
+          if (r > 0) {
+            v[0] = -x(1) / r;
+            v[1] = x(0) / r;
+          }
+        });
+        mfem::ParLinearForm lf(&fes), lm(&fes);
+        auto* lfi = new mfem::VectorFEDomainLFCurlIntegrator(load);
+        lfi->SetIntRule(&irq);
+        lf.AddDomainIntegrator(lfi);
+        auto* lmi = new mfem::VectorFEDomainLFIntegrator(ephi);
+        lmi->SetIntRule(&irq);
+        lm.AddDomainIntegrator(lmi);
+        lf.Assemble();
+        lm.Assemble();
+        mfem::Vector Ft(fes.GetTrueVSize()), Mt(fes.GetTrueVSize());
+        lf.ParallelAssemble(Ft);
+        lm.ParallelAssemble(Mt);
+        // the DOFs adjacent to an element outside the region, on any rank (as the essential set is marked)
+        mfem::Array<int> out(fes.GetVSize()), dofs;
+        out = 0;
+        for (int e = 0; e < ne; ++e) {
+          if (mag_of[e] == k) continue;
+          fes.GetElementDofs(e, dofs);
+          for (int dd : dofs) out[dd >= 0 ? dd : -1 - dd] = 1;
+        }
+        fes.Synchronize(out);
+        std::vector<char> inner(Ft.Size(), 0);
+        for (int i = 0; i < fes.GetVSize(); ++i) {
+          if (out[i]) continue;
+          const int t = fes.GetLocalTDofNumber(i);
+          if (t >= 0) inner[t] = 1;
+        }
+        for (int i = 0; i < Ft.Size(); ++i)
+          if (!inner[i]) Ft(i) = Mt(i) = 0.0;
+        const double nf = gnorm(Ft), nm = gnorm(Mt);
+        const std::string& name = mag_regions[k].name;
+        if (!(nm > 0)) {
+          curl_values.push_back({{"region", name}, {"evaluated", false},
+                                 {"why", "no shape function lies wholly inside the region (one element across)"}});
+          continue;
+        }
+        double J = nf / nm;
+        json Jvec;
+        if (!P.bg->legacy()) {
+          // a background off the default path has a curl in any direction: the least-squares fit of a uniform current
+          // density J_R to the load over the same DOFs, f_i = J_R . m_i with m_i = int phi_i dV (3 x 3 normal equations)
+          mfem::Vector Mc[3];
+          for (int c = 0; c < 3; ++c) {
+            FnVectorCoefficient ec([&, c](mfem::ElementTransformation& T, const mfem::IntegrationPoint&, double v[3]) {
+              v[0] = v[1] = v[2] = 0.0;
+              if (mag_of[T.ElementNo] == k) v[c] = 1.0;
+            });
+            mfem::ParLinearForm lc(&fes);
+            auto* lci = new mfem::VectorFEDomainLFIntegrator(ec);
+            lci->SetIntRule(&irq);
+            lc.AddDomainIntegrator(lci);
+            lc.Assemble();
+            Mc[c].SetSize(fes.GetTrueVSize());
+            lc.ParallelAssemble(Mc[c]);
+            for (int i = 0; i < Mc[c].Size(); ++i)
+              if (!inner[i]) Mc[c](i) = 0.0;
+          }
+          Eigen::Matrix3d N;
+          Eigen::Vector3d rhs;
+          for (int a = 0; a < 3; ++a) {
+            rhs(a) = gdot(Mc[a], Ft);
+            for (int b2 = 0; b2 < 3; ++b2) N(a, b2) = gdot(Mc[a], Mc[b2]);
+          }
+          const Eigen::Vector3d Jr = N.fullPivLu().solve(rhs);
+          J = Jr.norm();
+          Jvec = {Jr(0), Jr(1), Jr(2)};
+        }
+        const double t = area[name] > 0 ? 2.0 * vol[name] / area[name] : 0.0;
+        const double K = J * t, field = mu0 * K;
+        json v = {{"region", name}, {"evaluated", true}, {"current_density_A_per_m2", J}, {"sheet_current_A_per_m", K},
+                  {"field_T", field}, {"reference_field_T", bref}, {"reference_region", ref_name}};
+        if (!Jvec.is_null()) v["current_density_vector_A_per_m2"] = Jvec;
+        curl_values.push_back(v);
+        if (!(field > kThreshold * bref)) continue;
+        curl_names.push_back(name);
+        v.erase("evaluated");
+        curl_regions.push_back(v);
+      }
+      if (!curl_names.empty())
+        pass_findings.push_back(warning_finding(Error(
+            strcat("the background field is not curl-free inside the magnetic region", curl_names.size() > 1 ? "s " : " ",
+                   quoted_list(curl_names),
+                   ": inside magnetic material its curl acts as a current, whose field over the region's thickness "
+                   "(a scale, in the details) exceeds 1 % of the reference field ",
+                   bref, " T, the RMS field of the region '", ref_region,
+                   quiet_named ? "', the quietest named non-magnetic region"
+                               : "', a magnetic region: no non-magnetic region is named",
+                   ")"),
+            "/background",
+            std::string("A background must be a vacuum field (curl-free) wherever there is magnetic material: check the "
+                        "grid's data, its units and its spacing (the curl of the bicubic flux function is its "
+                        "interpolation error, which falls with the spacing).") +
+                (quiet_named ? "" : " Name the volume whose field matters (for example a shielded bore) as a region, "
+                                    "so that the check compares with its field."),
+            model::codes::background_not_curl_free, json{{"regions", curl_regions}}.dump())));
+
+      // -- the patches: the serial elements wholly inside a grid (every residual quadrature point and vertex), and the
+      // patch sums of an element and its face neighbours
+      std::vector<char> in_grid(nser, 1);
+      if (grid_bg) {
+        mfem::Vector xq(3);
+        mfem::Array<int> vv;
+        for (int s2 = 0; s2 < nser; ++s2) {
+          P.serial->GetElementVertices(s2, vv);
+          for (int v : vv) {
+            const double* X = P.serial->GetVertex(v);
+            if ((P.bg->legacy() ? P.bg->edge_distance(std::hypot(X[0], X[1]), X[2]) : P.bg->edge_distance(X)) >= 0)
+              in_grid[s2] = 0;
+          }
+          mfem::ElementTransformation* T = P.serial->GetElementTransformation(s2);
+          for (int q = 0; q < irq.GetNPoints() && in_grid[s2]; ++q) {
+            T->Transform(irq.IntPoint(q), xq);
+            if ((P.bg->legacy() ? P.bg->edge_distance(std::hypot(xq(0), xq(1)), xq(2))
+                                : P.bg->edge_distance(xq.GetData())) >= 0)
+              in_grid[s2] = 0;
+          }
+        }
+      }
+      double canc_max = 0;
+      int canc_e = -1;
+      std::map<std::string, double> canc_by, gauge_patch_by;  // per region: the largest patch value
+      std::map<std::string, int> gauge_patch_el;
+      {
+        const mfem::Table& nb = P.serial->ElementToElementTable();
+        for (int s2 = 0; s2 < nser; ++s2) {
+          if ((shell.attr > 0 && P.ser_attr[s2] == shell.attr) || ser_sc(s2)) continue;
+          double m[kS];
+          bool inside = in_grid[s2];
+          for (int i = 0; i < kS; ++i) m[i] = S(s2, i);
+          // the gauge bias's sums over the patch's elements of the centre's class (magnetic or not): a patch that
+          // mixes iron and vacuum would report the iron's bias at a zero of the wall's field under the vacuum's name
+          const bool mag_centre = mag_index.count(ser_region[s2]) > 0;
+          double g_d2 = S(s2, 4), g_t2 = S(s2, 1);
+          const int* row = nb.GetRow(s2);
+          for (int j = 0; j < nb.RowSize(s2); ++j) {
+            const int n = row[j];
+            if ((shell.attr > 0 && P.ser_attr[n] == shell.attr) || ser_sc(n)) continue;
+            inside = inside && in_grid[n];
+            for (int i = 0; i < kS; ++i) m[i] += S(n, i);
+            if ((mag_index.count(ser_region[n]) > 0) == mag_centre) g_d2 += S(n, 4), g_t2 += S(n, 1);
+          }
+          if (!(m[3] > 0) || !(m[1] > 0) || !(m[1] < 0.25 * m[3])) continue;  // shielded patches only
+          const std::string& reg = ser_region[s2];
+          // the gauge bias over the shielded patch (its elements of one class)
+          const double g = g_t2 > 0 ? std::sqrt(g_d2 / g_t2) : 0.0;
+          if (g > gauge_patch_by[reg]) gauge_patch_by[reg] = g, gauge_patch_el[reg] = s2;
+          if (!inside) continue;
+          const double c = std::clamp(-m[2] / m[3], 0.0, 1.0);
+          const double v = c * std::sqrt(m[0] / m[1]);
+          double& rv = canc_by[reg];
+          rv = std::max(rv, v);
+          if (v > canc_max) canc_max = v, canc_e = s2;
+        }
+      }
+      auto place = [&](int s2, json& into) {  // the centre of a serial element: r_m, z_m (about the z axis), location_m
+        mfem::Vector xc(3);
+        P.serial->GetElementCenter(s2, xc);
+        into["r_m"] = std::hypot(xc(0), xc(1));
+        into["z_m"] = xc(2);
+        into["location_m"] = {xc(0), xc(1), xc(2)};
+      };
+
+      // -- cancellation
+      json canc = {{"max", canc_max}};
+      if (canc_e >= 0) {
+        place(canc_e, canc);
+        canc["region"] = region_label(ser_region[canc_e]);
+      }
+      json canc_values = json::array(), canc_regions = json::array();
+      for (const std::string& reg : order) {
+        if (!canc_by.count(reg)) continue;
+        canc_values.push_back({{"region", region_label(reg)}, {"max", canc_by[reg]}});
+        if (canc_by[reg] > kThreshold) canc_regions.push_back({{"region", region_label(reg)}, {"relative_error", canc_by[reg]}});
+      }
+      canc["regions"] = canc_values;
+      if (canc_max > kThreshold) {
+        json details = {{"max", canc_max}, {"r_m", canc["r_m"]}, {"z_m", canc["z_m"]}, {"location_m", canc["location_m"]},
+                        {"region", canc["region"]}, {"regions", canc_regions}};
+        pass_findings.push_back(warning_finding(Error(
+            strcat("where the reaction cancels the background (a shielded volume), the background's interpolation error "
+                   "in the finite-element space, weighted by the cancelled fraction, reaches ", canc_max,
+                   " of the total field (near r = ", canc["r_m"].get<double>(), " m, z = ", canc["z_m"].get<double>(),
+                   " m, in ", region_text(ser_region[canc_e]),
+                   "): the computed field there is a small difference of the background and the reaction, and this is "
+                   "a lower estimate of its relative error, not a bound"),
+            "/background",
+            "Refine the mesh in and around the shielded volume, or raise mesh.order (order 1 elements are not adequate "
+            "for the field of a shielded volume); static.background_checks holds the values per region.",
+            model::codes::background_cancellation, details.dump())));
+      }
+
+      // -- gauge bias: per region over the region, and over its shielded patches
+      json gauge_values = json::array();
+      double gauge_max = 0;
+      std::string gauge_reg;
+      int gauge_el = -1;
+      for (const std::string& reg : order) {
+        const auto& rs = regsum[reg];
+        const double over_region = rs[1] > 0 ? std::sqrt(rs[4] / rs[1]) : 0.0;
+        const double over_patch = gauge_patch_by.count(reg) ? gauge_patch_by[reg] : 0.0;
+        const double v = std::max(over_region, over_patch);
+        json row = {{"region", region_label(reg)}, {"max", v}, {"over_region", over_region},
+                    {"over_shielded_patches", over_patch}};
+        gauge_values.push_back(row);
+        if (v > gauge_max) {
+          gauge_max = v;
+          gauge_reg = reg;
+          gauge_el = over_patch >= over_region && gauge_patch_el.count(reg) ? gauge_patch_el[reg] : -1;
+        }
+      }
+      json gauge = {{"kappa", kappa}, {"estimated_relative_bias", P.static_law_finite ? json(gauge_max) : json(nullptr)},
+                    {"threshold", kGaugeThreshold},
+                    {"method", refresh_change ? "one linear solve with the converged tangent after the last proximal "
+                                                "gauge-refresh stage: K_T du = -M_eps (u_k - u_(k-1)), |curl du| / |B_tot|"
+                                              : "one linear solve with the converged tangent: K_T du = -M_eps u, |curl du| / |B_tot|"},
+                    {"region", gauge_reg.empty() ? json(nullptr) : region_label(gauge_reg)}, {"regions", gauge_values},
+                    {"solve", gauge_solve}};
+      if (gauge_el >= 0) place(gauge_el, gauge);
+      if (refresh_change && refresh_ok && !refresh_stages.empty()) {  // the bias that remains after the last stage
+        json& last = refresh_stages.back();
+        last["estimated_relative_bias"] = gauge_max;
+        last["estimate_seconds"] = estimate_seconds;
+        refresh_estimate = gauge_max;
+        newton_diag["gauge_refresh"]["stages"] = refresh_stages;
+        newton_diag["gauge_refresh"]["gauge_bias_estimate"] = refresh_estimate;
+        newton_diag["gauge_bias_estimate"] = refresh_estimate;
+      }
+      newton_diag["gauge"] = gauge;
+      static_json["nonlinear"] = newton_diag;
+      const size_t nstages = refresh_stages.size();
+      if (gauge_max > kGaugeThreshold) {
+        json details = {{"estimated_relative_bias", gauge_max}, {"kappa", kappa}, {"threshold", kGaugeThreshold},
+                        {"region", gauge["region"]}};
+        for (const char* k : {"r_m", "z_m", "location_m"})
+          if (gauge.contains(k)) details[k] = gauge[k];
+        if (nstages > 0) details["refresh_stages"] = nstages;
+        pass_findings.push_back(warning_finding(Error(
+            nstages > 0
+                ? strcat("gauge bias: after ", nstages, " proximal gauge-refresh stage(s) the gauge mass of the 3D static "
+                         "solve still changes the field by ", gauge_max, " of the total field in ",
+                         gauge_reg.empty() ? std::string("no region") : region_text(gauge_reg),
+                         " (estimated to first order by one more linear solve; above the threshold ", kGaugeThreshold,
+                         "; static.nonlinear.gauge_refresh)")
+                : strcat("gauge bias: the gauge mass of the 3D static solve changes the field by ", gauge_max,
+                         " of the total field in ", gauge_reg.empty() ? std::string("no region") : region_text(gauge_reg),
+                         " (estimated to first order by one more linear solve; above the threshold ", kGaugeThreshold,
+                         "): the mass acts as a current where the reaction cancels the background (a shielded volume)"),
+            "/background",
+            nstages > 0
+                ? std::string("Raise solver.static.gauge_refresh (at most 3), or lower AXMP_GAUGE (kappa) if the solve "
+                              "stays robust (docs/validation/gauge_bias_3d.md).")
+            : sst.gauge_refresh == 0
+                ? std::string("solver.static.gauge_refresh 0 forbids the gauge refresh, which removes this bias "
+                              "(one stage takes it to the solves' floor; docs/validation/gauge_bias_3d.md): remove the "
+                              "key, or lower AXMP_GAUGE (kappa) if the solve stays robust.")
+                : std::string("The bias is proportional to AXMP_GAUGE (kappa, default 1e-12): lower it if the solve "
+                              "stays robust (docs/validation/gauge_bias_3d.md, docs/validation/ams_robustness.md); it "
+                              "also grows with the shielding factor and with the square of the cavity's size over its "
+                              "element size."),
+            model::codes::static_gauge_bias, details.dump())));
+      }
+      static_json["background_checks"] = {
+          {"threshold", kThreshold},
+          {"not_curl_free", {{"reference_field_T", bref},
+                             {"reference_region", ref_name},
+                             {"reference", quiet_named ? "the smallest RMS |B| of a named non-magnetic region"
+                                                       : "the smallest RMS |B| of a magnetic region (no non-magnetic "
+                                                         "region is named)"},
+                             {"regions", curl_values}}},
+          {"cancellation", canc}};
+
+      // another refresh stage? Only after a converged solve, with a gauge mass, while the last stage converged and
+      // the bias that remains is above the threshold, up to the cap: automatically (the default: up to 3 stages, the
+      // first when the estimate exceeds the threshold), or forced by solver.static.gauge_refresh n > 0 (up to n, the
+      // first always); 0 forbids it.
+      const int g = sst.gauge_refresh;
+      const bool can = newton_result.reason == newton::Reason::converged && kappa > 0 && refresh_ok;
+      bool more = false;
+      if (can && g > 0)
+        more = static_cast<int>(nstages) < g && (nstages == 0 || gauge_max > kGaugeThreshold);
+      else if (can && g < 0 && gauge_max > kGaugeThreshold && static_cast<int>(nstages) < kAutoRefreshStages) {
+        more = true;
+        if (nstages == 0) {
+          newton_refresh_max = kAutoRefreshStages;
+          refresh_started_by = "automatic: the gauge-bias estimate above its threshold";
+        }
+      }
+      if (more) {
+        const json checks_json = static_json["background_checks"];
+        refresh_ok = refresh_stage(bodies, ms, b_newton, jb, newton_max, sst.newton_rtol);
+        if (!refresh_ok) refresh_estimate = gauge_max;  // u restored: this pass's estimate is the state's
+        newton_diagnostics(false);
+        static_state();
+        if (refresh_ok) continue;
+        newton_diag["gauge"] = gauge;  // the restored state's (this pass's) checks
+        static_json["nonlinear"] = newton_diag;
+        static_json["background_checks"] = checks_json;
+      }
+      for (auto& w : pass_warnings) warnings.push_back(w);
+      for (auto& f : pass_findings) add_finding(std::move(f));
+      break;
+      }
+    }
+
+    // ---- the continuation of an object-form B-H law at the converged state (law_findings.hpp): from the final pass's
+    // counts, reduced over the ranks, so every rank reports and decides alike (a solve that did not converge keeps its own reason)
+    if (nonlinear && static_json.contains("nonlinear") && static_json["nonlinear"].contains("regions")) {
+      law_report::Outcome o = law_report::converged_state(
+          d, "3d", law_report::counts_from_record(static_json["nonlinear"]["regions"]));
+      for (spec::EmFinding& f : o.findings) {
+        warnings.push_back(f.error.code() + ": " + f.error.message());
+        spec::append_finding(run_sink, std::move(f));
+      }
+      if (!o.lead.empty() && P.newton_reason.empty()) {
+        P.newton_reason = "law_out_of_range";
+        P.law_lead = o.lead;
+        static_json["nonlinear"]["reason"] = "law_out_of_range";
+      }
+    }
 
     // ---- forces and torques (about the origin) from the static field
-    //   windings: F = int J x B dV;  superconductors: F = -oint B^2/(2 mu0) n dA (n out of the body,
-    //   B on the vacuum side; B . n = 0 there). Iron forces are not computed.
+    //   windings: F = int J x B dV;  superconductors: the volume ("eggshell") form F = -int T . grad g dV over a vacuum
+    //   layer around the body (body_layer.hpp), with the surface integral F = -oint B^2/(2 mu0) n dA (n out of the
+    //   body, B on the vacuum side; B . n = 0 there) as the fallback; magnetic materials: below.
     json fw = json::object(), fs = json::object();
     double Fsum[3] = {0, 0, 0};
     auto vec3 = [](const double v[3]) { return json::array({v[0], v[1], v[2]}); };
@@ -3244,10 +5904,334 @@ void Model3D::run_once(const SolveOptions& o) {
       for (int k = 0; k < 3; ++k) Fsum[k] += F[k];
       fw[w.name.empty() ? w.region : w.name] = {{"F_N", vec3(F)}, {"torque_Nm", vec3(Tq)}};
     }
-    if (!bodies.empty()) {  // on the gathered serial view (every rank, no shared faces)
-      mfem::ParMesh& vm = P.vmesh();
-      const mfem::ParGridFunction& vA = *P.vA_lab();
-      const std::vector<int>& vbs = P.vbody_static();
+    // On the gathered serial view (every rank, no shared faces): the superconducting bodies, then the magnetic
+    // materials.
+    mfem::ParMesh& vm = P.vmesh();
+    const mfem::ParGridFunction& vA = *P.vA_lab();
+    const std::vector<int>& vbs = P.vbody_static();
+    // Volume ("eggshell") form (docs/physics/forces.md): F = -int T . grad g dV, T = (B B^T - |B|^2/2 I)/mu0, with g
+    // the layer cutoff of body_layer.hpp interpolated in H1 of the field's order: 1 on the body's DOFs, 0 on the DOFs
+    // of every other source of stress (windings, magnetic material, the other superconducting bodies, the open-boundary
+    // shell, the outer boundary). It holds for the exact field whatever g is, so only the field's error enters,
+    // through a smooth functional that converges at the energy rate, and the field at the body's faces and edges
+    // (singular at edges, and at every edge of a faceted surface) is never sampled. The surface integral is kept as
+    // F_surface_N and reported when the body touches another source of stress.
+    std::set<std::string> winding_regions;
+    for (auto& w : d.windings) winding_regions.insert(w.region);
+    const int nve = vm.GetNE(), nvf = vm.GetNumFaces();
+    mfem::H1_FECollection gfec(P.order, 3);
+    mfem::FiniteElementSpace gfes(&vm, &gfec);
+    const int ngd = gfes.GetNDofs();
+    // elements whose stress is not that of the vacuum field (besides the superconducting bodies themselves)
+    std::vector<char> source(nve, 0);
+    for (int e = 0; e < nve; ++e) {
+      const spec::Material* mt = ser_mat[e];
+      source[e] = winding_regions.count(ser_region[e]) || mt->kind == spec::MaterialKind::Iron ||
+                  (mt->kind == spec::MaterialKind::Linear && mt->mu_r != 1.0) ||
+                  (shell.attr > 0 && P.ser_attr[e] == shell.attr);
+    }
+    // the edge of a grid background (the tabulated field is cut there: a current sheet and a sheet of div B) is an
+    // obstacle too: the elements it crosses get g = 0 and the layer thins towards them
+    std::vector<char> grid_edge(nve, 0);
+    if (P.bg && P.bg->active()) {
+      mfem::Array<int> ev;
+      for (int e = 0; e < nve; ++e) {
+        vm.GetElementVertices(e, ev);
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (int v : ev) {
+          const double* x = vm.GetVertex(v);
+          const double ed =
+              P.bg->legacy() ? P.bg->edge_distance(std::hypot(x[0], x[1]), x[2]) : P.bg->edge_distance(x);
+          lo = std::min(lo, ed);
+          hi = std::max(hi, ed);
+        }
+        if (lo <= 0 && hi >= 0) grid_edge[e] = 1;
+      }
+    }
+    // a background loop's wire is a current where the identity needs div T = 0: the elements within one diameter of
+    // it are obstacles too. A point dipole lies outside the domain sphere (background.dipole_in_domain), but its field
+    // changes by orders of magnitude across an air element that reaches near it, which the layer's quadrature does not
+    // integrate (a layer element bridging from the body to the domain sphere next to the dipole: force errors of 3 %
+    // to 20 % with no finding): an element with a vertex nearer to a dipole than a fraction of its own diameter is an
+    // obstacle as well (docs/physics/forces.md, "Limits")
+    std::vector<char> wire_near(nve, 0), dipole_near(nve, 0);
+    if (P.bg && !P.bg->legacy()) {
+      std::vector<int> loops, dipoles;
+      for (int k = 0; k < P.bg->n_terms(); ++k) {
+        if (P.bg->kind(k) == "loop") loops.push_back(k);
+        if (P.bg->kind(k) == "dipole") dipoles.push_back(k);
+      }
+      mfem::Array<int> ev;
+      for (int e = 0; e < nve && !(loops.empty() && dipoles.empty()); ++e) {
+        vm.GetElementVertices(e, ev);
+        double h = 0, dmin = std::numeric_limits<double>::infinity(), ddip = dmin;
+        for (int i = 0; i < ev.Size(); ++i) {
+          const double* a = vm.GetVertex(ev[i]);
+          for (int k : loops) dmin = std::min(dmin, P.bg->term_source_distance(k, a));
+          for (int k : dipoles) ddip = std::min(ddip, P.bg->term_source_distance(k, a));
+          for (int j = i + 1; j < ev.Size(); ++j) {
+            const double* b = vm.GetVertex(ev[j]);
+            h = std::max(h, std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) +
+                                      (a[2] - b[2]) * (a[2] - b[2])));
+          }
+        }
+        if (dmin < h) grid_edge[e] = wire_near[e] = 1;
+        else if (ddip < bgsrc::kDipoleObstacleRatio * h) grid_edge[e] = dipole_near[e] = 1;
+      }
+    }
+    const std::vector<char> region_source = source;
+    // (a superconducting body that the edge crosses is not an obstacle to itself: the vacuum elements next to it
+    // that the edge crosses are, which is what makes it fall back)
+    for (int e = 0; e < nve; ++e) source[e] = source[e] || (grid_edge[e] && vbs[e] < 0);
+    std::vector<int> fe1(nvf), fe2(nvf);
+    for (int f = 0; f < nvf; ++f) vm.GetFaceElements(f, &fe1[f], &fe2[f]);
+    const int nsub = vm.GetNodes() ? 2 : 1;  // straight pieces per curved face edge, for the distances
+    auto pieces = [&](int f, SurfaceDistance& sd, const double* box) {  // box: lo xyz, hi xyz (or null)
+      mfem::ElementTransformation* T = vm.GetFaceTransformation(f);
+      const bool quad = vm.GetFaceGeometry(f) == mfem::Geometry::SQUARE;
+      mfem::IntegrationPoint ip;
+      mfem::Vector x(3);
+      std::vector<std::array<double, 3>> pts((nsub + 1) * (nsub + 1));
+      double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+      for (int i = 0; i <= nsub; ++i)
+        for (int j = 0; j <= nsub; ++j) {
+          if (!quad && i + j > nsub) continue;
+          ip.Set2(double(i) / nsub, double(j) / nsub);
+          T->Transform(ip, x);
+          pts[i * (nsub + 1) + j] = {x(0), x(1), x(2)};
+          for (int c = 0; c < 3; ++c) lo[c] = std::min(lo[c], x(c)), hi[c] = std::max(hi[c], x(c));
+        }
+      if (box && (hi[0] < box[0] || hi[1] < box[1] || hi[2] < box[2] || lo[0] > box[3] || lo[1] > box[4] ||
+                  lo[2] > box[5]))
+        return;
+      auto P3 = [&](int i, int j) { return pts[i * (nsub + 1) + j].data(); };
+      for (int i = 0; i < nsub; ++i)
+        for (int j = 0; j < nsub; ++j) {
+          if (quad) {
+            sd.add(P3(i, j), P3(i + 1, j), P3(i + 1, j + 1));
+            sd.add(P3(i, j), P3(i + 1, j + 1), P3(i, j + 1));
+          } else if (i + j < nsub) {
+            sd.add(P3(i, j), P3(i + 1, j), P3(i, j + 1));
+            if (i + j + 2 <= nsub) sd.add(P3(i + 1, j), P3(i + 1, j + 1), P3(i, j + 1));
+          }
+        }
+    };
+    // The layer force and torque of one body (in_body: its elements; obstacle: the elements whose stress is not the
+    // vacuum field's, the body's own excluded); `touches` names an obstacle that shares a DOF with the body, and
+    // then there is no layer (delta = 0).
+    struct LayerForce {
+      std::array<double, 6> F = {0, 0, 0, 0, 0, 0};
+      double delta = 0;
+      std::string touches;
+      std::set<std::string> touched;  // every obstacle that shares a DOF with the body
+      double min_elements = 0, min_squeezed_elements = 0;  // the thinnest local layer, in element heights (as in 2D)
+      double min_squeezed_sc = 0;  // the same next to a superconductor (the body is one, or the nearest obstacle)
+    };
+    auto layer_force = [&](const std::function<bool(int)>& in_body, const std::function<bool(int)>& obstacle,
+                           bool body_sc) {
+      LayerForce out;
+      mfem::Array<int> dofs;
+      std::vector<char> cls(ngd, 0);  // 1: on the body (g = 1), 2: on an obstacle (g = 0)
+      SurfaceDistance bsurf(3), osurf(3), osurf_sc(3);  // osurf_sc: the superconducting obstacles' faces only
+      for (int e = 0; e < nve; ++e) {
+        if (!in_body(e)) continue;
+        gfes.GetElementDofs(e, dofs);
+        for (int i : dofs) cls[i] = 1;
+      }
+      for (int f = 0; f < nvf; ++f)
+        if (fe2[f] >= 0 && in_body(fe1[f]) != in_body(fe2[f])) pieces(f, bsurf, nullptr);
+      if (bsurf.size() == 0) return out;
+      bsurf.build();
+      const double dmax = kLayerFraction * bsurf.diameter(), reach = dmax / kLayerObstacleRatio;
+      const double box[6] = {bsurf.lo(0) - 2 * reach, bsurf.lo(1) - 2 * reach, bsurf.lo(2) - 2 * reach,
+                             bsurf.hi(0) + 2 * reach, bsurf.hi(1) + 2 * reach, bsurf.hi(2) + 2 * reach};
+      auto mark = [&](const mfem::Array<int>& dd, int e) {
+        for (int i : dd) {
+          if (cls[i] == 1) {
+            const std::string what =
+                e < 0 ? std::string("the outer boundary of the domain")
+                : (grid_edge[e] && !region_source[e] && vbs[e] < 0)
+                    ? std::string(wire_near[e]     ? "the wire of a background loop"
+                                  : dipole_near[e] ? "the neighbourhood of a background dipole"
+                                                   : "the edge of the background grid")
+                    : "region '" + ser_region[e] + "'";
+            if (out.touches.empty()) out.touches = what;
+            out.touched.insert(what);
+          } else {
+            cls[i] = 2;
+          }
+        }
+      };
+      for (int e = 0; e < nve; ++e) {
+        if (!obstacle(e)) continue;
+        gfes.GetElementDofs(e, dofs);
+        mark(dofs, e);
+      }
+      for (int f = 0; f < nvf; ++f) {
+        const int e1 = fe1[f], e2 = fe2[f];
+        int who = -2;  // -1: the outer boundary; >= 0: the obstacle element
+        if (e2 < 0) who = -1;
+        else if (obstacle(e1) != obstacle(e2)) who = obstacle(e1) ? e1 : e2;
+        if (who == -2) continue;
+        gfes.GetFaceDofs(f, dofs);
+        mark(dofs, who);
+        pieces(f, osurf, box);
+        if (who >= 0 && vbs[who] >= 0) pieces(f, osurf_sc, box);
+      }
+      if (!out.touches.empty()) return out;
+      osurf.build();
+      if (osurf_sc.size() > 0) osurf_sc.build();
+      // the local layer thickness min(delta_max, ratio d_obstacle) at the centroid of each face of the body, in heights
+      // of the vacuum element there (3 volume / face area); below about two the layer's g is under-resolved
+      {
+        double mn = std::numeric_limits<double>::infinity(), mns = mn, mnsc = mn;
+        mfem::Array<int> fv;
+        for (int f = 0; f < nvf; ++f) {
+          const int e1 = fe1[f], e2 = fe2[f];
+          if (e2 < 0 || in_body(e1) == in_body(e2)) continue;
+          const int ev = in_body(e1) ? e2 : e1;
+          vm.GetFaceVertices(f, fv);
+          if (fv.Size() < 3) continue;
+          const double* a = vm.GetVertex(fv[0]);
+          const double* b = vm.GetVertex(fv[1]);
+          const double* c = vm.GetVertex(fv[2]);
+          const double u1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, u2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+          const double cr[3] = {u1[1] * u2[2] - u1[2] * u2[1], u1[2] * u2[0] - u1[0] * u2[2],
+                                u1[0] * u2[1] - u1[1] * u2[0]};
+          const double area = 0.5 * std::sqrt(cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]) * (fv.Size() == 4 ? 2 : 1);
+          if (!(area > 0)) continue;
+          double x[3] = {0, 0, 0};
+          for (int k = 0; k < fv.Size(); ++k)
+            for (int d3 = 0; d3 < 3; ++d3) x[d3] += vm.GetVertex(fv[k])[d3] / fv.Size();
+          const double d_o = osurf(x, reach);
+          const double delta = std::min(dmax, kLayerObstacleRatio * d_o);
+          const double el = delta / (3.0 * vm.GetElementVolume(ev) / area);
+          mn = std::min(mn, el);
+          if (delta < dmax) {
+            mns = std::min(mns, el);
+            if (body_sc || (osurf_sc.size() > 0 && osurf_sc(x, reach) <= d_o * (1 + 1e-9))) mnsc = std::min(mnsc, el);
+          }
+        }
+        out.min_elements = std::isfinite(mn) ? mn : 0.0;
+        out.min_squeezed_elements = std::isfinite(mns) ? mns : 0.0;
+        out.min_squeezed_sc = std::isfinite(mnsc) ? mnsc : 0.0;
+      }
+      // g at the DOFs near the body: physical node positions element by element (serial: the transformations are
+      // shared objects), then the distances in parallel
+      std::vector<int> qi;
+      std::vector<std::array<double, 3>> qx;
+      std::vector<char> seen(ngd, 0);
+      mfem::Vector xq(3);
+      mfem::Array<int> vv;
+      for (int e = 0; e < nve; ++e) {
+        if (in_body(e) || obstacle(e)) continue;
+        vm.GetElementVertices(e, vv);
+        bool near = false;
+        for (int v : vv) {
+          const double* p = vm.GetVertex(v);
+          bool in = true;
+          for (int c = 0; c < 3; ++c) in = in && p[c] > bsurf.lo(c) - 2 * dmax && p[c] < bsurf.hi(c) + 2 * dmax;
+          near = near || in;
+        }
+        if (!near) continue;
+        gfes.GetElementDofs(e, dofs);
+        const mfem::IntegrationRule& nodes = gfes.GetFE(e)->GetNodes();
+        mfem::ElementTransformation* T = vm.GetElementTransformation(e);
+        for (int k = 0; k < dofs.Size(); ++k) {
+          const int i = dofs[k];
+          if (cls[i] != 0 || seen[i]) continue;
+          seen[i] = 1;
+          T->Transform(nodes.IntPoint(k), xq);
+          qi.push_back(i);
+          qx.push_back({xq(0), xq(1), xq(2)});
+        }
+      }
+      mfem::GridFunction g(&gfes);
+      g = 0.0;
+      for (int i = 0; i < ngd; ++i)
+        if (cls[i] == 1) g(i) = 1.0;
+      const int nq = static_cast<int>(qi.size());
+#pragma omp parallel for schedule(static)
+      for (int k = 0; k < nq; ++k) {
+        const double db = bsurf(qx[k].data(), dmax);
+        if (db < dmax) g(qi[k]) = layer_cutoff(db, osurf(qx[k].data(), reach), dmax, kLayerObstacleRatio);
+      }
+      const auto& irv = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 2 * P.order + 2);
+      mfem::Vector gg(3), xv(3), Bv(3), Br(3), Bb(3);
+      auto& acc = out.F;
+      // Off the default path the background's own stress is left out of the integrand: its integral over the layer is
+      // zero for a field that is a vacuum field in the body and the layer (the elements around a loop's wire are
+      // obstacles), while near a dipole just outside the domain it grows as 1/r^6 and its quadrature error swamped the
+      // force (a mu_r 10 sphere, 4 mm elements, 0.03 m from the dipole: -1400 %; docs/physics/forces.md, "Limits").
+      // The integrand is then T(B_r + B_bg) - T(B_bg), written without the cancellation.
+      const bool self_free = P.bg && !P.bg->legacy();
+      for (int e = 0; e < nve; ++e) {
+        if (in_body(e) || obstacle(e)) continue;
+        gfes.GetElementDofs(e, dofs);
+        bool flat = true;
+        for (int k = 1; k < dofs.Size(); ++k) flat = flat && g(dofs[k]) == g(dofs[0]);
+        if (flat) continue;  // grad g = 0
+        mfem::ElementTransformation* T = vm.GetElementTransformation(e);
+        const auto& ir = vm.GetElementGeometry(e) == mfem::Geometry::TETRAHEDRON
+                             ? irv : mfem::IntRules.Get(vm.GetElementGeometry(e), 2 * P.order + 2);
+        for (int q = 0; q < ir.GetNPoints(); ++q) {
+          const mfem::IntegrationPoint& ip = ir.IntPoint(q);
+          T->SetIntPoint(&ip);
+          T->Transform(ip, xv);
+          vA.GetCurl(*T, Bv);
+          g.GetGradient(*T, gg);
+          const double wq = ip.weight * T->Weight();
+          double fq[3];
+          if (self_free) {
+            Br = Bv;
+            Bb = 0.0;
+            add_bg(*T, Bb);
+            Bv += Bb;
+            const double bvg = Bv * gg, brg = Br * gg, rb = Br * Bv + Br * Bb;  // |B|^2 - |B_bg|^2 = B_r . (B + B_bg)
+            for (int c = 0; c < 3; ++c) fq[c] = -(Br(c) * bvg + Bb(c) * brg - 0.5 * rb * gg(c)) / mu0 * wq;
+          } else {
+            add_bg(*T, Bv);
+            const double b2 = Bv * Bv, bg = Bv * gg;
+            for (int c = 0; c < 3; ++c) fq[c] = -(Bv(c) * bg - 0.5 * b2 * gg(c)) / mu0 * wq;
+          }
+          for (int c = 0; c < 3; ++c) acc[c] += fq[c];
+          acc[3] += xv(1) * fq[2] - xv(2) * fq[1];
+          acc[4] += xv(2) * fq[0] - xv(0) * fq[2];
+          acc[5] += xv(0) * fq[1] - xv(1) * fq[0];
+        }
+      }
+      out.delta = dmax;
+      return out;
+    };
+    // a coded warning, in `warnings` (as "code: message") and in the findings
+    auto coded_warning3 = [&](spec::EmFinding f) {
+      warnings.push_back(f.error.code() + ": " + f.error.message());
+      spec::append_finding(run_sink, std::move(f));
+    };
+    // a volume form whose layer an obstacle squeezes: a warning below one element next to a superconductor, a finding
+    // of kind info below two otherwise (as in the axisymmetric engine)
+    auto layer_squeezed = [&](const std::string& body, const LayerForce& l) {
+      const bool warn = l.min_squeezed_sc > 0 && l.min_squeezed_sc < 1.0;
+      if (!warn && !(l.min_squeezed_elements > 0 && l.min_squeezed_elements < 2.0)) return;
+      const double el = warn ? l.min_squeezed_sc : l.min_squeezed_elements;
+      spec::EmFinding f{warn ? spec::EmFinding::Kind::warning : spec::EmFinding::Kind::info,
+                        Error(warn ? strcat("the vacuum layer of the volume-form force on ", body, " is squeezed to ", el,
+                                            " element heights next to a superconductor (below 1: the layer's cutoff is "
+                                            "not resolved there, and the force's error reached several percent in the "
+                                            "tests)")
+                                   : strcat("the vacuum layer of the volume-form force on ", body, " is squeezed by an "
+                                            "obstacle to ", el, " element heights somewhere (below 2, the layer's cutoff "
+                                            "is under-resolved there; next to iron or a winding this cost about 1e-4 of "
+                                            "the force in the tests)"),
+                              "/mesh", "Refine the mesh between the body and the obstacle, or leave a wider gap.",
+                              model::codes::forces_layer_squeezed,
+                              json{{"body", body}, {"layer_min_elements", el}, {"superconductor", warn}}.dump())};
+      if (warn) coded_warning3(std::move(f));
+      else spec::append_finding(run_sink, std::move(f));
+    };
+    // superconductors: the surface integral F = -oint B^2/(2 mu0) n dA (n out of the body, B on the vacuum side;
+    // B . n = 0 there) as the fallback, the layer's volume form where it applies
+    if (!bodies.empty()) {
       std::vector<std::array<double, 6>> FT(bodies.size(), {0, 0, 0, 0, 0, 0});
       const auto& irf = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 2 * P.order + 2);
       mfem::Vector nor(3), xf(3);
@@ -3271,7 +6255,17 @@ void Model3D::run_once(const SolveOptions& o) {
           Te->SetIntPoint(&eip);
           vA.GetCurl(*Te, Bq);
           add_bg(*Te, Bq);
-          const double pr = (Bq * Bq) / (2 * mu0) * ip.weight;
+          // on a face shared with magnetic material the stress of a vanishing vacuum gap, mu0 |H_t|^2/2 (B.n = 0, H_t
+          // continuous), with H from the material's law or mu_r, not |B|^2/(2 mu0) of the material's own field
+          double pr = (Bq * Bq) / (2 * mu0) * ip.weight;
+          const spec::Material* nm = ser_mat[ev];
+          if (nm->kind == spec::MaterialKind::Iron || (nm->kind == spec::MaterialKind::Linear && nm->mu_r != 1.0)) {
+            const double nu = nm->kind == spec::MaterialKind::Iron
+                                  ? bh_of.at(d.find_region(ser_region[ev])->material)->nu(Bq.Norml2())
+                                  : 1.0 / (mu0 * nm->mu_r);
+            const double b3[3] = {Bq(0), Bq(1), Bq(2)};
+            pr = magnetic::gap_pressure(b3, nu, n3) * ip.weight;
+          }
           const double fq[3] = {-pr * n3[0], -pr * n3[1], -pr * n3[2]};
           for (int k = 0; k < 3; ++k) FT[bi][k] += fq[k];
           FT[bi][3] += x3[1] * fq[2] - x3[2] * fq[1];
@@ -3279,137 +6273,359 @@ void Model3D::run_once(const SolveOptions& o) {
           FT[bi][5] += x3[0] * fq[1] - x3[1] * fq[0];
         }
       }
+      std::vector<std::array<double, 6>> FV(bodies.size(), {0, 0, 0, 0, 0, 0});
+      std::vector<double> layer(bodies.size(), 0.0);
+      std::vector<std::string> touches(bodies.size());
+      std::vector<LayerForce> sc_lf(bodies.size());
       for (size_t bi = 0; bi < bodies.size(); ++bi) {
-        const double F[3] = {FT[bi][0], FT[bi][1], FT[bi][2]}, Tq[3] = {FT[bi][3], FT[bi][4], FT[bi][5]};
+        const int b = static_cast<int>(bi);
+        const LayerForce lf = layer_force([&](int e) { return vbs[e] == b; },
+                                          [&](int e) { return e >= 0 && (source[e] || (vbs[e] >= 0 && vbs[e] != b)); },
+                                          true);
+        FV[bi] = lf.F;
+        layer[bi] = lf.delta;
+        touches[bi] = lf.touches;
+        sc_lf[bi] = lf;
+      }
+      for (size_t bi = 0; bi < bodies.size(); ++bi) {
+        const bool vol = layer[bi] > 0;
+        const auto& a = vol ? FV[bi] : FT[bi];
+        const double F[3] = {a[0], a[1], a[2]}, Tq[3] = {a[3], a[4], a[5]};
+        const double Fs[3] = {FT[bi][0], FT[bi][1], FT[bi][2]};
         for (int k = 0; k < 3; ++k) Fsum[k] += F[k];
-        fs[bodies[bi].names.front()] = {{"F_N", vec3(F)}, {"torque_Nm", vec3(Tq)}};
+        const std::string& name = bodies[bi].names.front();
+        json& jb = fs[name];
+        jb = {{"F_N", vec3(F)}, {"torque_Nm", vec3(Tq)}, {"F_surface_N", vec3(Fs)},
+              {"method", vol ? "volume (eggshell) Maxwell stress" : "surface Maxwell stress"}};
+        if (bodies[bi].names.size() > 1) jb["regions"] = bodies[bi].names;
+        if (vol) {
+          jb["layer_thickness_m"] = layer[bi];
+          jb["layer_min_elements"] = sc_lf[bi].min_elements;
+          layer_squeezed("superconducting body '" + name + "'", sc_lf[bi]);
+        } else if (!touches[bi].empty())
+          warnings.push_back("superconducting body '" + name + "' touches " + touches[bi] +
+                             ": no vacuum layer separates them, so its force is the surface integral of the magnetic "
+                             "pressure, which samples the field at the body's surface and its edges and need not converge "
+                             "under refinement (on faces shared with magnetic material it takes mu0 |H_t|^2/2, the stress "
+                             "of a vanishing vacuum gap, but not the stress that stays at the edge of the contact as such "
+                             "a gap closes, so it is not the force through a closing gap either). The volume form needs a "
+                             "vacuum layer around the body (docs/physics/forces.md)." +
+                             std::string(bgsrc::touches_dipole(touches[bi]) ? bgsrc::kDipoleLayerRemedy : ""));
       }
     }
-    // magnetic materials (iron, linear): Maxwell stress of the vacuum field around the body. Default: the volume
-    // ("eggshell") form F = -int_layer T . grad g dV, T = (B B^T - B^2/2 I)/mu0, over the vacuum elements touching
-    // the body, g = the P1 function that is 1 on the body's vertices and 0 elsewhere; it avoids the field at the
-    // body's own faces and edges (singular there), which made the surface integral settle 2.7 % high. The surface integral oint T n dA on the faces (B from the non-magnetic side) is
-    // the fallback when the layer touches a winding, superconductor or another magnetic body (div T != 0 there).
-    // Gathered serial view; interfaces between two magnetic regions are not counted.
+    // Magnetic materials (iron, linear with mu_r != 1), one body per region: on the faces whose other side is not
+    // magnetic, the Maxwell stress of that side's field (on a face shared with a superconductor, the stress of a
+    // vanishing vacuum gap there, -(mu0 |H_t|^2 / 2) n with H_t from the body); on the faces shared with another
+    // magnetic region (a contact), the virtual-gap traction (magnetic_kernels.hpp face_traction; docs/physics/forces.md,
+    // "Bodies in contact"). An isolated body reports a volume form instead, with the surface integral as F_surface_N:
+    // F = -int T . grad g dV over the vacuum elements that share a vertex with the body, g the P1 function that is 1 on
+    // the body's vertices and 0 elsewhere (one element of layer: on the meshes we test it is closer than the smooth
+    // layer below, which is kept for a body whose one-element layer meets something that is not vacuum).
     json fm = json::object();
-    std::map<std::string, std::array<double, 6>> FTegg;
-    std::set<std::string> egg_bad;
+    json jclusters = json::array();
     {
-      mfem::ParMesh& vm = P.vmesh();
-      const mfem::ParGridFunction& vA = *P.vA_lab();
       auto magnetic = [&](int s2) {
-        return ser_mat[s2]->kind == spec::MaterialKind::Iron || ser_mat[s2]->kind == spec::MaterialKind::Linear;
+        return ser_mat[s2]->kind == spec::MaterialKind::Iron ||
+               (ser_mat[s2]->kind == spec::MaterialKind::Linear && ser_mat[s2]->mu_r != 1.0);
       };
-      std::set<std::string> winding_regions;
-      for (auto& w : d.windings) winding_regions.insert(w.region);
-      // vertex -> magnetic regions it belongs to
-      std::vector<std::vector<std::string>> vreg(vm.GetNV());
-      mfem::Array<int> vv;
-      for (int e = 0; e < vm.GetNE(); ++e) {
-        if (!magnetic(e)) continue;
-        vm.GetElementVertices(e, vv);
-        for (int v : vv)
-          if (std::find(vreg[v].begin(), vreg[v].end(), ser_region[e]) == vreg[v].end()) vreg[v].push_back(ser_region[e]);
-      }
-      mfem::H1_TetrahedronElement p1(1);
-      mfem::DenseMatrix dsh(4, 3);
-      mfem::Vector xq(3);
-      for (int e = 0; e < vm.GetNE(); ++e) {
-        if (magnetic(e) || vm.GetElementGeometry(e) != mfem::Geometry::TETRAHEDRON) continue;
-        vm.GetElementVertices(e, vv);
-        std::set<std::string> touched;
-        for (int v : vv)
-          for (auto& r : vreg[v]) touched.insert(r);
-        if (touched.empty()) continue;
-        const bool vacuum_layer = ser_mat[e]->kind == spec::MaterialKind::Vacuum && !winding_regions.count(ser_region[e]) &&
-                                  !(shell.attr > 0 && P.ser_attr[e] == shell.attr);
-        if (!vacuum_layer || touched.size() > 1) {
-          for (auto& r : touched) egg_bad.insert(r);
-          continue;
-        }
-        const std::string& reg = *touched.begin();
-        auto& acc = FTegg[reg];
-        mfem::ElementTransformation* T = vm.GetElementTransformation(e);
-        const auto& ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 2 * P.order + 2);
-        for (int q = 0; q < ir.GetNPoints(); ++q) {
-          const mfem::IntegrationPoint& ip = ir.IntPoint(q);
-          T->SetIntPoint(&ip);
-          T->Transform(ip, xq);
-          p1.CalcPhysDShape(*T, dsh);
-          double gg[3] = {0, 0, 0};
-          for (int k = 0; k < 4; ++k) {
-            const bool in = std::find(vreg[vv[k]].begin(), vreg[vv[k]].end(), reg) != vreg[vv[k]].end();
-            if (!in) continue;
-            for (int c = 0; c < 3; ++c) gg[c] += dsh(k, c);
-          }
-          vA.GetCurl(*T, Bq);
-          add_bg(*T, Bq);
-          const double b2 = Bq * Bq, bg = Bq(0) * gg[0] + Bq(1) * gg[1] + Bq(2) * gg[2];
-          const double wq = ip.weight * T->Weight();
-          double fq[3];
-          for (int c = 0; c < 3; ++c) fq[c] = -(Bq(c) * bg - 0.5 * b2 * gg[c]) / mu0 * wq;
-          for (int c = 0; c < 3; ++c) acc[c] += fq[c];
-          acc[3] += xq(1) * fq[2] - xq(2) * fq[1];
-          acc[4] += xq(2) * fq[0] - xq(0) * fq[2];
-          acc[5] += xq(0) * fq[1] - xq(1) * fq[0];
-        }
-      }
-    }
-    {
-      mfem::ParMesh& vm = P.vmesh();
-      const mfem::ParGridFunction& vA = *P.vA_lab();
-      auto magnetic = [&](int s2) {
-        return ser_mat[s2]->kind == spec::MaterialKind::Iron || ser_mat[s2]->kind == spec::MaterialKind::Linear;
+      auto view_nu = [&](int e, double B) {  // the secant reluctivity of a magnetic element of the view at |B|
+        return ser_mat[e]->kind == spec::MaterialKind::Iron ? bh_of.at(d.find_region(ser_region[e])->material)->nu(B)
+                                                            : 1.0 / (mu0 * ser_mat[e]->mu_r);
       };
-      std::map<std::string, std::array<double, 6>> FTm;
+      struct ContactPart {
+        std::array<double, 6> F = {0, 0, 0, 0, 0, 0};
+        double Fb[3] = {0, 0, 0}, Fo[3] = {0, 0, 0};  // with the body's H_t, with the neighbour's
+        double area = 0, jump2 = 0, hg2 = 0;
+      };
+      std::map<std::string, std::array<double, 6>> FTm;                        // the surface form, contacts included
+      std::map<std::string, std::map<std::string, ContactPart>> contacts;       // body -> neighbour -> its part
       const auto& irf = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 2 * P.order + 2);
-      mfem::Vector nor(3), xf(3);
-      for (int f = 0; f < vm.GetNumFaces(); ++f) {
-        int e1, e2;
-        vm.GetFaceElements(f, &e1, &e2);
+      mfem::Vector nor(3), xf(3), Bo(3), Bb(3);
+      for (int f = 0; f < nvf; ++f) {
+        const int e1 = fe1[f], e2 = fe2[f];
         if (e1 < 0 || e2 < 0) continue;
         const bool m1 = magnetic(e1), m2 = magnetic(e2);
-        if (m1 == m2) continue;
-        const int em = m1 ? e1 : e2, ev = m1 ? e2 : e1, side = m1 ? 2 : 1;
-        if (shell.attr > 0 && P.ser_attr[ev] == shell.attr) continue;
-        const double sgn = m1 ? 1.0 : -1.0;  // CalcOrtho points from element 1 to element 2
-        auto& acc = FTm[ser_region[em]];
-        mfem::FaceElementTransformations* FTr = vm.GetFaceElementTransformations(f);
-        for (int q = 0; q < irf.GetNPoints(); ++q) {
-          const mfem::IntegrationPoint& ip = irf.IntPoint(q);
-          FTr->SetAllIntPoints(&ip);
-          mfem::CalcOrtho(FTr->Jacobian(), nor);
-          FTr->Transform(ip, xf);
-          const mfem::IntegrationPoint eip = side == 1 ? FTr->GetElement1IntPoint() : FTr->GetElement2IntPoint();
-          mfem::ElementTransformation* Te = vm.GetElementTransformation(ev);
-          Te->SetIntPoint(&eip);
-          vA.GetCurl(*Te, Bq);
-          add_bg(*Te, Bq);
-          double n3[3], bn = 0, b2 = 0;
-          for (int k = 0; k < 3; ++k) {
-            n3[k] = sgn * nor(k);
-            bn += Bq(k) * n3[k];
-            b2 += Bq(k) * Bq(k);
+        if (!m1 && !m2) continue;
+        if (m1 && m2 && ser_region[e1] == ser_region[e2]) continue;
+        for (int side = 1; side <= 2; ++side) {  // each magnetic side is a body
+          const int em = side == 1 ? e1 : e2, ev = side == 1 ? e2 : e1;
+          if (!magnetic(em)) continue;
+          if (shell.attr > 0 && P.ser_attr[ev] == shell.attr) continue;
+          const int kind = magnetic(ev) ? 1 : ser_mat[ev]->kind == spec::MaterialKind::Superconductor ? 2 : 0;
+          const double sgn = side == 1 ? 1.0 : -1.0;  // CalcOrtho points from element 1 to element 2
+          auto& acc = FTm[ser_region[em]];
+          ContactPart* cp = kind == 1 ? &contacts[ser_region[em]][ser_region[ev]] : nullptr;
+          mfem::FaceElementTransformations* FTr = vm.GetFaceElementTransformations(f);
+          for (int q = 0; q < irf.GetNPoints(); ++q) {
+            const mfem::IntegrationPoint& ip = irf.IntPoint(q);
+            FTr->SetAllIntPoints(&ip);
+            mfem::CalcOrtho(FTr->Jacobian(), nor);
+            FTr->Transform(ip, xf);
+            const mfem::IntegrationPoint eipv = side == 2 ? FTr->GetElement1IntPoint() : FTr->GetElement2IntPoint();
+            const mfem::IntegrationPoint eipm = side == 1 ? FTr->GetElement1IntPoint() : FTr->GetElement2IntPoint();
+            mfem::ElementTransformation* Te = vm.GetElementTransformation(ev);
+            Te->SetIntPoint(&eipv);
+            vA.GetCurl(*Te, Bo);
+            add_bg(*Te, Bo);
+            const double n3[3] = {sgn * nor(0), sgn * nor(1), sgn * nor(2)};
+            const double bo[3] = {Bo(0), Bo(1), Bo(2)};
+            double bb[3] = {0, 0, 0}, nub = 0, nuo = 0;
+            if (kind != 0) {
+              mfem::ElementTransformation* Tm = vm.GetElementTransformation(em);
+              Tm->SetIntPoint(&eipm);
+              vA.GetCurl(*Tm, Bb);
+              add_bg(*Tm, Bb);
+              for (int k = 0; k < 3; ++k) bb[k] = Bb(k);
+              nub = view_nu(em, Bb.Norml2());
+              if (kind == 1) nuo = view_nu(ev, Bo.Norml2());
+            }
+            const magnetic::FaceTraction t = magnetic::face_traction(kind, bb, bo, nub, nuo, n3);
+            double fq[3];
+            for (int k = 0; k < 3; ++k) fq[k] = t.t[k] * ip.weight;
+            const double tq[3] = {xf(1) * fq[2] - xf(2) * fq[1], xf(2) * fq[0] - xf(0) * fq[2],
+                                  xf(0) * fq[1] - xf(1) * fq[0]};
+            for (int k = 0; k < 3; ++k) acc[k] += fq[k];
+            for (int k = 0; k < 3; ++k) acc[3 + k] += tq[k];
+            if (cp) {
+              const double dA = nor.Norml2() * ip.weight;
+              for (int k = 0; k < 3; ++k) {
+                cp->F[k] += fq[k], cp->F[3 + k] += tq[k];
+                cp->Fb[k] += t.t_b[k] * ip.weight, cp->Fo[k] += t.t_o[k] * ip.weight;
+              }
+              cp->area += dA;
+              cp->jump2 += t.Ht_jump2 * dA;
+              cp->hg2 += t.Hg2 * dA;
+            }
           }
-          double fq[3];
-          for (int k = 0; k < 3; ++k) fq[k] = (Bq(k) * bn - 0.5 * b2 * n3[k]) / mu0 * ip.weight;
-          for (int k = 0; k < 3; ++k) acc[k] += fq[k];
-          acc[3] += xf(1) * fq[2] - xf(2) * fq[1];
-          acc[4] += xf(2) * fq[0] - xf(0) * fq[2];
-          acc[5] += xf(0) * fq[1] - xf(1) * fq[0];
         }
       }
-      for (auto& [name, a0] : FTm) {
-        const bool egg = !egg_bad.count(name) && FTegg.count(name);
-        const auto& a = egg ? FTegg[name] : a0;
+      // clusters: the superconducting bodies and magnetic bodies (not windings) joined by shared faces
+      std::vector<std::string> mregs;  // the magnetic bodies, by region
+      for (auto& [name, a0] : FTm) mregs.push_back(name);
+      const int nsb = static_cast<int>(bodies.size());
+      auto key_of = [&](int e) {  // -1: no body; [0, nsb): a superconducting body; then the magnetic bodies
+        if (e < 0) return -1;
+        if (vbs[e] >= 0) return vbs[e];
+        if (!magnetic(e) || winding_regions.count(ser_region[e])) return -1;
+        const auto it = std::lower_bound(mregs.begin(), mregs.end(), ser_region[e]);
+        return it != mregs.end() && *it == ser_region[e] ? nsb + static_cast<int>(it - mregs.begin()) : -1;
+      };
+      std::vector<int> ek(nve);
+      for (int e = 0; e < nve; ++e) ek[e] = key_of(e);
+      const int nk = nsb + static_cast<int>(mregs.size());
+      std::vector<int> par(nk);
+      for (int k = 0; k < nk; ++k) par[k] = k;
+      std::function<int(int)> root = [&](int k) { return par[k] == k ? k : par[k] = root(par[k]); };
+      for (int f = 0; f < nvf; ++f) {
+        const int e1 = fe1[f], e2 = fe2[f];
+        if (e1 < 0 || e2 < 0 || ek[e1] < 0 || ek[e2] < 0 || ek[e1] == ek[e2]) continue;
+        par[root(ek[e1])] = root(ek[e2]);
+      }
+      std::map<int, std::vector<int>> members;
+      for (int k = 0; k < nk; ++k) members[root(k)].push_back(k);
+      std::vector<int> cluster_of(nk, -1);
+      std::vector<std::vector<int>> cl;
+      for (auto& [r, ks] : members)
+        if (ks.size() > 1) {
+          for (int k : ks) cluster_of[k] = static_cast<int>(cl.size());
+          cl.push_back(ks);
+        }
+      auto key_name = [&](int k) { return k < nsb ? bodies[k].names.front() : mregs[k - nsb]; };
+      // the one-element (P1) layer of each magnetic body: the elements that share a vertex with it; a body whose
+      // layer element is not vacuum-like (a winding, a superconductor, another magnetic body, the shell, the edge of
+      // a grid background) or not a tetrahedron goes to the smooth layer
+      std::map<std::string, std::array<double, 6>> FTegg;
+      std::set<std::string> egg_bad;
+      {
+        std::vector<std::vector<std::string>> vreg(vm.GetNV());
+        mfem::Array<int> vv;
+        for (int e = 0; e < nve; ++e) {
+          if (!magnetic(e)) continue;
+          vm.GetElementVertices(e, vv);
+          for (int v : vv)
+            if (std::find(vreg[v].begin(), vreg[v].end(), ser_region[e]) == vreg[v].end()) vreg[v].push_back(ser_region[e]);
+        }
+        mfem::H1_TetrahedronElement p1(1);
+        mfem::DenseMatrix dsh(4, 3);
+        mfem::Vector xq(3), bq0(3);
+        for (int e = 0; e < nve; ++e) {
+          if (magnetic(e)) continue;
+          vm.GetElementVertices(e, vv);
+          std::set<std::string> touched;
+          for (int v : vv)
+            for (auto& r : vreg[v]) touched.insert(r);
+          if (touched.empty()) continue;
+          const bool vacuum_layer = !source[e] && vbs[e] < 0 && vm.GetElementGeometry(e) == mfem::Geometry::TETRAHEDRON;
+          if (!vacuum_layer || touched.size() > 1) {
+            for (auto& r : touched) egg_bad.insert(r);
+            continue;
+          }
+          const std::string& reg = *touched.begin();
+          auto& acc = FTegg[reg];
+          mfem::ElementTransformation* T = vm.GetElementTransformation(e);
+          const auto& ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 2 * P.order + 2);
+          for (int q = 0; q < ir.GetNPoints(); ++q) {
+            const mfem::IntegrationPoint& ip = ir.IntPoint(q);
+            T->SetIntPoint(&ip);
+            T->Transform(ip, xq);
+            p1.CalcPhysDShape(*T, dsh);
+            double gg[3] = {0, 0, 0};
+            for (int k = 0; k < 4; ++k) {
+              const bool in = std::find(vreg[vv[k]].begin(), vreg[vv[k]].end(), reg) != vreg[vv[k]].end();
+              if (!in) continue;
+              for (int c = 0; c < 3; ++c) gg[c] += dsh(k, c);
+            }
+            vA.GetCurl(*T, Bq);
+            const double wq = ip.weight * T->Weight();
+            double fq[3];
+            if (P.bg && !P.bg->legacy()) {  // T(B_r + B_bg) - T(B_bg), as the smooth layer off the default path
+              double br[3] = {Bq(0), Bq(1), Bq(2)};
+              bq0 = 0.0;
+              add_bg(*T, bq0);
+              for (int c = 0; c < 3; ++c) Bq(c) += bq0(c);
+              double bvg = 0, brg = 0, rb = 0;
+              for (int c = 0; c < 3; ++c) {
+                bvg += Bq(c) * gg[c];
+                brg += br[c] * gg[c];
+                rb += br[c] * (Bq(c) + bq0(c));
+              }
+              for (int c = 0; c < 3; ++c) fq[c] = -(br[c] * bvg + bq0(c) * brg - 0.5 * rb * gg[c]) / mu0 * wq;
+            } else {
+              add_bg(*T, Bq);
+              const double b2 = Bq * Bq, bg = Bq(0) * gg[0] + Bq(1) * gg[1] + Bq(2) * gg[2];
+              for (int c = 0; c < 3; ++c) fq[c] = -(Bq(c) * bg - 0.5 * b2 * gg[c]) / mu0 * wq;
+            }
+            for (int c = 0; c < 3; ++c) acc[c] += fq[c];
+            acc[3] += xq(1) * fq[2] - xq(2) * fq[1];
+            acc[4] += xq(2) * fq[0] - xq(0) * fq[2];
+            acc[5] += xq(0) * fq[1] - xq(1) * fq[0];
+          }
+        }
+      }
+      for (size_t mi = 0; mi < mregs.size(); ++mi) {
+        const std::string& name = mregs[mi];
+        const auto& a0 = FTm.at(name);
+        const bool contact = contacts.count(name) > 0, clustered = cluster_of[nsb + mi] >= 0;
+        const bool egg = !clustered && !egg_bad.count(name) && FTegg.count(name);
+        LayerForce lf;
+        if (!egg) {
+          const std::string reg = name;
+          lf = layer_force([&](int e) { return magnetic(e) && ser_region[e] == reg; },
+                           [&](int e) {
+                             return e >= 0 && !(magnetic(e) && ser_region[e] == reg) && (source[e] || vbs[e] >= 0);
+                           },
+                           false);
+        }
+        const bool vol = egg || (!clustered && lf.delta > 0);
+        const auto& a = egg ? FTegg.at(name) : vol ? lf.F : a0;
         const double F[3] = {a[0], a[1], a[2]}, Tq[3] = {a[3], a[4], a[5]}, Fs[3] = {a0[0], a0[1], a0[2]};
         for (int k = 0; k < 3; ++k) Fsum[k] += F[k];
-        fm[name] = {{"F_N", vec3(F)}, {"torque_Nm", vec3(Tq)},
-                    {"method", egg ? "volume (eggshell) Maxwell stress" : "surface Maxwell stress"},
-                    {"F_surface_N", vec3(Fs)}};
-        if (!egg)
-          warnings.push_back("magnetic body '" + name + "' touches a winding, superconductor or other magnetic body, so "
-                             "its force uses the surface Maxwell stress, which converges slowly (a few percent)");
+        json& jm = fm[name];
+        jm = {{"F_N", vec3(F)}, {"torque_Nm", vec3(Tq)},
+              {"method", vol       ? "volume (eggshell) Maxwell stress"
+                         : contact ? "surface Maxwell stress with the virtual gap at contacts"
+                                   : "surface Maxwell stress"},
+              {"F_surface_N", vec3(Fs)}};
+        if (vol && !egg) {
+          jm["layer_thickness_m"] = lf.delta;
+          jm["layer_min_elements"] = lf.min_elements;
+          layer_squeezed("magnetic body '" + name + "'", lf);
+        }
+        if (egg) jm["layer_min_elements"] = 1.0;
+        std::set<std::string> touched = lf.touched;
+        if (contact) {
+          json cj = json::object();
+          for (auto& [nb, c] : contacts.at(name)) {
+            const double Fc[3] = {c.F[0], c.F[1], c.F[2]};
+            cj[nb] = {{"F_N", vec3(Fc)}, {"F_Ht_body_N", vec3(c.Fb)}, {"F_Ht_neighbour_N", vec3(c.Fo)},
+                      {"area_m2", c.area}, {"Ht_jump_relative", c.hg2 > 0 ? std::sqrt(c.jump2 / c.hg2) : 0.0}};
+            touched.erase("region '" + nb + "'");
+          }
+          jm["contact"] = cj;
+        }
+        if (!vol && !touched.empty()) {
+          std::string t;
+          for (auto& w : touched) t += (t.empty() ? "" : ", ") + w;
+          jm["touches"] = t;
+          warnings.push_back("magnetic body '" + name + "' touches " + t +
+                             ": no vacuum layer separates them, so its force is the surface integral of the Maxwell "
+                             "stress, which samples the field at the body's surface and its edges and converges more "
+                             "slowly than the volume form (docs/physics/forces.md)" +
+                             (clustered ? std::string("; the total of the touching bodies is in forces.clusters") : "") +
+                             (bgsrc::touches_dipole(t) ? std::string(".") + bgsrc::kDipoleLayerRemedy : std::string()));
+        }
+      }
+      // each cluster: its total by the volume form around it, the sum of its bodies' forces (surface forms with the
+      // contact tractions, opposite on the two sides of each contact), and the residual, the error of that split
+      for (const std::vector<int>& ks : cl) {
+        std::vector<std::string> names, regions;
+        std::vector<char> in(nk, 0);
+        for (int k : ks) {
+          in[k] = 1;
+          names.push_back(key_name(k));
+          if (k < nsb)
+            for (auto& r : bodies[k].names) regions.push_back(r);
+          else
+            regions.push_back(mregs[k - nsb]);
+        }
+        std::sort(names.begin(), names.end());
+        std::sort(regions.begin(), regions.end());
+        double sum[6] = {0, 0, 0, 0, 0, 0}, big = 0;
+        for (int k : ks) {
+          const json& jb = k < nsb ? fs[key_name(k)] : fm[key_name(k)];
+          double fn = 0;
+          for (int c = 0; c < 3; ++c) {
+            sum[c] += jb["F_N"][c].get<double>();
+            sum[3 + c] += jb["torque_Nm"][c].get<double>();
+            fn += std::pow(jb["F_N"][c].get<double>(), 2);
+          }
+          big = std::max(big, std::sqrt(fn));
+        }
+        json jc = {{"bodies", names}, {"regions", regions}, {"bodies_F_sum_N", vec3(sum)},
+                   {"bodies_torque_sum_Nm", vec3(sum + 3)}};
+        const LayerForce l = layer_force([&](int e) { return ek[e] >= 0 && in[ek[e]]; },
+                                         [&](int e) {
+                                           return e >= 0 && !(ek[e] >= 0 && in[ek[e]]) && (source[e] || vbs[e] >= 0);
+                                         },
+                                         std::any_of(ks.begin(), ks.end(), [&](int k) { return k < nsb; }));
+        if (l.delta > 0) {
+          const double F[3] = {l.F[0], l.F[1], l.F[2]}, Tq[3] = {l.F[3], l.F[4], l.F[5]};
+          const double r[3] = {sum[0] - F[0], sum[1] - F[1], sum[2] - F[2]};
+          const double res = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+          big = std::max(big, std::sqrt(F[0] * F[0] + F[1] * F[1] + F[2] * F[2]));
+          jc.update({{"F_N", vec3(F)}, {"torque_Nm", vec3(Tq)}, {"method", "volume (eggshell) Maxwell stress"},
+                     {"layer_thickness_m", l.delta}, {"layer_min_elements", l.min_elements},
+                     {"residual_F_N", vec3(r)}, {"residual_relative", big > 0 ? res / big : 0.0}});
+          std::string who;
+          for (auto& nm : names) who += (who.empty() ? "'" : ", '") + nm + "'";
+          layer_squeezed("the cluster " + who, l);
+          // a superconductor touching magnetic material: the split is not the closing-gap force whatever the residual
+          const bool with_sc = std::any_of(ks.begin(), ks.end(), [&](int k) { return k < nsb; });
+          if (res > 1e-2 * big || with_sc)
+            coded_warning3({spec::EmFinding::Kind::warning,
+                            Error(strcat("the touching bodies ", who, " feel together (", F[0], ", ", F[1], ", ", F[2],
+                                         ") N (the volume form around them), where ",
+                                         std::isfinite(res)
+                                             ? strcat("their forces add up to (", sum[0], ", ", sum[1], ", ", sum[2],
+                                                      ") N: the split among them, by surface tractions with the "
+                                                      "virtual gap at the contacts, is off by at least ", res, " N (",
+                                                      100.0 * res / big, " % of the largest force)")
+                                             : std::string("their forces are not finite (their surface tractions take "
+                                                           "a law that is not finite at the static field)"),
+                                         with_sc ? std::string("; the split between a superconductor and the magnetic "
+                                                               "material it touches is not the force through a "
+                                                               "closing gap, by more than the residual shows")
+                                                 : std::string(""),
+                                         "; a force concentrated at the contact's edges, which no face traction "
+                                         "carries, is the usual cause"),
+                                  "/regions", "Use the cluster's total (forces.clusters); for the forces between the "
+                                              "bodies resolve a small vacuum gap between them (docs/physics/forces.md).",
+                                  model::codes::forces_contact_split,
+                                  json{{"bodies", names}, {"F_N", vec3(F)}, {"bodies_F_sum_N", vec3(sum)}}.dump())});
+        } else {
+          jc["touches"] = l.touches;
+        }
+        jclusters.push_back(jc);
       }
     }
     double Fscale = 0;
@@ -3421,6 +6637,108 @@ void Model3D::run_once(const SolveOptions& o) {
                                       "stress); for an isolated system the sum vanishes up to discretization "
                                       "(closure check)"},
                              {"largest_component_N", Fscale}};
+    if (!jclusters.empty()) static_json["forces"]["clusters"] = jclusters;
+    // ---- the inductances of a design with an object-form law (static.inductance, as in the axisymmetric engine): per
+    // turn squared, for the current-driven windings in design order. incremental[i][j] = b_i . du_j, where
+    // (K_T + M_eps) du_j = b_j with K_T the static Newton tangent at the final state, the static body constraints held
+    // (fixed fluxoids and prescribed net currents keep their values; the background is fixed) and b_j the load of
+    // winding j per ampere-turn: d(flux per turn of i) / d(ampere-turns of j). apparent[i] = b_i . A / (ampere-turns of
+    // i): the flux per turn over the ampere-turns (null with a background, or for a winding without current).
+    if (object_laws && !unit_windings.empty() && P.have_lab) {
+      const int nw = static_cast<int>(unit_windings.size());
+      log(1, strcat("inductances of the windings (", nw, " incremental solves)"));
+      // the loads, cleaned as every solve cleans its right-hand side (no component along the discrete gradients that
+      // vanish on the essential set): as functionals they then do not see the gradient part of a solution, which only
+      // the gauge mass fixes, so the matrix is symmetric to the solver's accuracy and the fluxes are gauge-free
+      mfem::Array<int> ess_s;
+      essential(P.body_static, ess_s);
+      std::vector<mfem::Vector> bw(nw);
+      for (int k = 0; k < nw; ++k) {
+        SourceJ Jk;
+        Jk.by_attr[unit_windings[k].attr] = unit_windings[k].J;
+        mfem::ParLinearForm lf(&fes);
+        lf.AddDomainIntegrator(new mfem::VectorFEDomainLFIntegrator(Jk));
+        lf.Assemble();
+        bw[k].SetSize(fes.GetTrueVSize());
+        lf.ParallelAssemble(bw[k]);
+        for (int i : ess_s) bw[k](i) = 0.0;
+        clean(P.body_static, ess_s, bw[k]);
+      }
+      // the tangent at the static state; at a state where the law is not finite (law_not_finite at the drive's first
+      // iterate), the linear values: the iron's initial permeability, as the pickup
+      NuTensorCoefficient tangent(P.static_law_finite ? P.A_lab.get() : nullptr, P.elem_bh, nu_attr, false, shell, bgp);
+      mfem::ParBilinearForm aT(&fes);
+      auto* cc = new mfem::CurlCurlIntegrator(tangent);
+      cc->SetIntRule(&irq);
+      aT.AddDomainIntegrator(cc);
+      aT.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
+      aT.Assemble();
+      if (!P.operator_terms.empty())
+        for (auto& t : P.operator_terms)
+          if (t.add_operator) t.add_operator(aT.SpMat(), OperatorTerms::tangent);
+      aT.Finalize();
+      std::unique_ptr<mfem::HypreParMatrix> KT(aT.ParallelAssemble());
+      set_nu_mat(&tangent, OperatorTerms::tangent);
+      Kcur = KT.get();  // the body reactions of the incremental problem
+      auto held = ms;
+      for (auto& v : held)
+        for (auto& x : v) x.value = 0.0;
+      std::vector<std::vector<double>> Linc(nw, std::vector<double>(nw, 0.0));
+      mfem::Vector DU(fes.GetTrueVSize());
+      const size_t first_record = body_constraint_solves.size();
+      for (int j = 0; j < nw; ++j) {
+        mfem::ParGridFunction du(&fes);
+        json jtmp;
+        solve_with_bodies(bodies, P.body_static, held, bw[j], du, jtmp, false);
+        du.GetTrueDofs(DU);
+        for (int i = 0; i < nw; ++i) Linc[i][j] = gdot(bw[i], DU);
+        for (size_t r = first_record; r < body_constraint_solves.size(); ++r)  // these solves' records, labelled
+          if (!body_constraint_solves[r].contains("problem"))
+            body_constraint_solves[r]["problem"] = "inductance:" + unit_windings[j].name;
+      }
+      set_nu_mat(nullptr);
+      Kcur = Kfull.get();
+      // the apparent inductance: flux per turn over ampere-turns where the winding is the only source of its linkage
+      std::string none_reason;  // a reason that nulls every entry
+      if (P.bg) none_reason = "a background field: the linkage is not zero at zero winding current";
+      for (const spec::Superconductor& sc : d.superconductors)
+        if (none_reason.empty() && (sc.azimuthal.value != 0.0 || sc.poloidal.value != 0.0))
+          none_reason = "the superconductor '" + sc.body + "' has trapped flux or a net current: the linkage is not zero "
+                        "at zero winding current";
+      if (none_reason.empty() && !P.newton_reason.empty() && P.newton_reason != "law_out_of_range")
+        none_reason = "the static solve did not converge (" + P.newton_reason + "): its state is not the design's";
+      json apparent = nullptr, reasons = json::array();
+      bool any_null = false;
+      if (none_reason.empty()) {
+        mfem::Vector U(fes.GetTrueVSize());
+        P.A_lab->GetTrueDofs(U);
+        apparent = json::array();
+        for (int k = 0; k < nw; ++k) {
+          const double flux = gdot(bw[k], U), NIk = unit_windings[k].ampere_turns;
+          std::string why;
+          if (NIk == 0.0) why = "the winding carries no current";
+          for (int j = 0; j < nw && why.empty(); ++j)
+            if (j != k && unit_windings[j].ampere_turns != 0.0)
+              why = "the winding '" + unit_windings[j].name + "' carries current too: the flux per turn holds the mutual "
+                    "terms";
+          apparent.push_back(why.empty() ? json(flux / NIk) : json(nullptr));
+          reasons.push_back(why.empty() ? json(nullptr) : json(why));
+          any_null = any_null || !why.empty();
+        }
+      }
+      std::vector<std::string> names;
+      for (const UnitWinding& u : unit_windings) names.push_back(u.name);
+      json ind = {
+          {"windings", names},
+          {"incremental_H_per_turn2", Linc},
+          {"apparent_H_per_turn2", apparent},
+          {"note", "per turn squared, L_ij / (N_i N_j): incremental = d(flux per turn of i) / d(ampere-turns of j) about "
+                   "the static state, from the tangent of the static model; apparent = flux per turn over ampere-turns, "
+                   "where the winding is the only source of its linkage"}};
+      if (!none_reason.empty()) ind["apparent_null_reason"] = none_reason;
+      if (any_null) ind["apparent_null_reasons"] = reasons;
+      static_json["inductance"] = ind;
+    }
     if (d.mechanics.enabled) {  // 3D mechanics (model3d_mech.cpp) reads J after this block
       P.J_static = std::make_unique<SourceJ>(J);
       P.J_keep = std::move(keep_alive), P.J_keep_fes = std::move(keep_fes), P.J_keep_fec = std::move(keep_fec);
@@ -3696,20 +7014,35 @@ void Model3D::run_once(const SolveOptions& o) {
     P.A_pick = std::make_unique<mfem::ParGridFunction>(&fes);
     json jb;
     log(1, "solving pickup mode (3D)");
-    // iron: secant permeability at the static field (same convention as the axisymmetric engine)
+    // iron: secant permeability at the static field (same convention as the axisymmetric engine); an object-form law:
+    // its small-signal model (SmallSignalCoefficient)
     std::unique_ptr<NuTensorCoefficient> secant;
+    std::unique_ptr<SmallSignalCoefficient> small;
+    mfem::MatrixCoefficient* pick_nu = nullptr;
     std::unique_ptr<mfem::HypreParMatrix> Ksec;
-    if (nonlinear && P.have_lab) {
-      secant = std::make_unique<NuTensorCoefficient>(P.A_lab.get(), P.elem_bh, nu_attr, true, shell);
+    if (nonlinear && (P.have_lab || object_laws)) {
+      // at a static state where the law is not finite (law_not_finite at the drive's first iterate): the linear values
+      const mfem::ParGridFunction* bias = P.have_lab && P.static_law_finite ? P.A_lab.get() : nullptr;
+      if (object_laws) {
+        small = std::make_unique<SmallSignalCoefficient>(bias, P.elem_bh, P.elem_mat, nu_attr, shell, bgp);
+        pick_nu = small.get();
+      } else {
+        secant = std::make_unique<NuTensorCoefficient>(bias, P.elem_bh, nu_attr, true, shell, bgp);
+        pick_nu = secant.get();
+      }
       mfem::ParBilinearForm as(&fes);
-      auto* cc = new mfem::CurlCurlIntegrator(*secant);
+      auto* cc = new mfem::CurlCurlIntegrator(*pick_nu);
       cc->SetIntRule(&irq);
       as.AddDomainIntegrator(cc);
       as.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(eps));
       as.Assemble();
+      const int pick_kind = small ? OperatorTerms::small_signal : OperatorTerms::secant;
+      if (!P.operator_terms.empty())
+        for (auto& t : P.operator_terms)
+          if (t.add_operator) t.add_operator(as.SpMat(), pick_kind);
       as.Finalize();
       Ksec.reset(as.ParallelAssemble());
-      set_nu_mat(secant.get());
+      set_nu_mat(pick_nu, pick_kind);
       Kcur = Ksec.get();
     }
     solve_with_bodies(bodies, P.body_rf, ms, b, *P.A_pick, jb, false);
@@ -3742,7 +7075,7 @@ void Model3D::run_once(const SolveOptions& o) {
     set_nu_mat(nullptr);
     Kcur = Kfull.get();
     P.have_pick = true;
-    double Wp = energy(*P.A_pick, secant ? 2 : 0);
+    double Wp = energy(*P.A_pick, pick_nu ? 2 : 0);
     pick_json = {{"current_A", P.I_pick}, {"L_p_H", 2 * Wp / (P.I_pick * P.I_pick)}, {"energy_J", Wp}, {"bodies", jb}};
     if (az_pick) {
       // second estimate: fluxoid of the pickup loop per ampere (its generator has period exactly 1)
@@ -3760,14 +7093,77 @@ void Model3D::run_once(const SolveOptions& o) {
       pick_json["port_feed"] = P.port_diagnostics;  // terminal patches, pieces and their current fractions, conduction
                                                     // residual (also in full-wave `ports`)
     }
+    if (object_laws) {
+      // the first-order data uncertainty of L_p (as the 2D engine): (1/I^2) int (e . B_pick)^2 s nu_d dV over the
+      // elements whose model is "differential", s the law report's spread of the differential permeability
+      double u = 0.0;
+      mfem::Vector Bp3(3), Bs3(3);
+      for (int e = 0; e < ne; ++e) {
+        const BHLaw* law = P.elem_bh[e];
+        const spec::Material* mt = P.elem_mat[e];
+        // (none at a static state where the law is not finite: the pickup took the iron's initial permeability)
+        if (!law || in_shell(e) || !P.static_law_finite || !small_signal::object_law(*mt) ||
+            small_signal::model_of(*mt) != small_signal::Model::differential)
+          continue;
+        const double spread = small_signal::differential_spread(*mt);
+        mfem::ElementTransformation* T = pm.GetElementTransformation(e);
+        for (int q = 0; q < irq.GetNPoints(); ++q) {
+          const mfem::IntegrationPoint& ip = irq.IntPoint(q);
+          T->SetIntPoint(&ip);
+          P.A_pick->GetCurl(*T, Bp3);
+          P.A_lab->GetCurl(*T, Bs3);
+          if (bgp) {
+            double bb[3];
+            background_at(P, *T, ip, bb);
+            for (int i = 0; i < 3; ++i) Bs3(i) += bb[i];
+          }
+          const double b = Bs3.Norml2();
+          if (!(b > 0.0)) continue;
+          const double eB = (Bs3 * Bp3) / b;
+          u += eB * eB * spread * law->dHdB(b) * ip.weight * T->Weight();
+        }
+      }
+      pick_json["L_p_data_uncertainty_H"] = allsum(u) / (P.I_pick * P.I_pick);
+    }
+    if (object_laws) {  // the small-signal model of each object-form law and its findings (as the 2D engine)
+      std::map<std::string, std::set<std::string>> regions_of;
+      for (const spec::Region& g : d.regions)
+        if (small_signal::object_law(d.materials.at(g.material))) regions_of[g.material].insert(g.name);
+      // the largest static |B| of each material: the final pass of the static solve, reduced over the ranks
+      const json no_regions = json::object();
+      const json& rec = static_json.contains("nonlinear") && static_json["nonlinear"].contains("regions")
+                            ? static_json["nonlinear"]["regions"] : no_regions;
+      json ss = json::object();
+      for (const auto& [name, regs] : regions_of) {
+        const spec::Material& m = d.materials.at(name);
+        double bias = 0.0;
+        for (const std::string& r : regs)
+          if (rec.contains(r)) bias = std::max(bias, rec[r].value("B_max_T", 0.0));
+        ss[name] = {{"model", m.bh.small_signal_model}, {"source", m.bh.small_signal_given ? "given" : "default"},
+                    {"max_bias_T", bias}};
+        for (spec::EmFinding& f : small_signal::findings(m, name, std::vector<std::string>(regs.begin(), regs.end()),
+                                                         bias, ss[name])) {
+          warnings.push_back(f.error.code() + ": " + f.error.message());
+          spec::append_finding(run_sink, std::move(f));
+        }
+      }
+      pick_json["small_signal"] = ss;
+    }
   }
 
   lap("pickup_s");
   // ------------------------------------------------------------ post
   json R;
   R["static"] = static_json;
+  if (P.bg && !P.bg->legacy()) {  // the kinds, frames and memory of a background off the default path
+    R["static"]["background"] = P.bg->describe();
+    R["static"]["background"]["psi_established"] = static_cast<bool>(d.pickup);
+    if (!bg_source_resolution.is_null()) R["static"]["background"]["source_resolution"] = bg_source_resolution;
+  }
   R["pickup"] = pick_json;
-  double Psi = 0, W = static_json["energy_J"];
+  // W: the stored energy; with a background and nonlinear iron it is not defined (null), and so is everything read
+  // from it below (W_mag_J, g_factor, the benchmarks' W_mag_at_req_J and cost)
+  double Psi = 0, W = bgnl ? 0.0 : static_json["energy_J"].get<double>();
   if (P.have_pick) {
     mfem::Vector Av(3), Bv(3);
     for (int e = 0; e < ne; ++e) {
@@ -3795,7 +7191,12 @@ void Model3D::run_once(const SolveOptions& o) {
             mfem::Vector x(3);
             T->Transform(ir.IntPoint(q), x);
             double bb[3], aa[3];
-            P.bg_at(x, bb, aa);
+            if (P.bg->legacy()) {
+              P.bg_at(x, bb, aa);
+            } else {  // the terms that enter the pickup flux ("psi": false ones are left out)
+              P.bg->eval_psi(x.GetData(), aa);
+              for (int k = 0; k < 3; ++k) aa[k] *= P.bg_scale;
+            }
             for (int k = 0; k < 3; ++k) Av(k) += aa[k];
           }
           P.A_pick->GetCurl(*T, Bv);
@@ -3804,6 +7205,22 @@ void Model3D::run_once(const SolveOptions& o) {
       }
       Psi2 = allsum(Psi2) / P.I_pick;
     }
+    // The exterior term (A_bg . n does not vanish on the domain sphere: a background off the axis through the sphere's
+    // centre, or a grid_A): E = oint_S psi_p (A_bg . n) dS, added before the orientation step below
+    const auto& tw0 = d.pickup->toward;
+    const bool automatic0 = tw0.x == 0 && tw0.y == 0 && tw0.z == 0;
+    PsiExterior ext;
+    // every 3D static mesh has the mapped shell (only rf_only meshes lack it, and they have no static solve)
+    AXMP_REQUIRE(!(P.bg && !P.bg->legacy()) || shell.attr > 0,
+                 "internal: a 3D static solve with a background off the default path and no mapped shell (the domain "
+                 "sphere of the pickup flux's exterior term)",
+                 "/mesh");
+    const bool have_ext = P.bg && shell.attr > 0 && psi_exterior_needed(*P.bg, shell.c, shell.R1);
+    if (have_ext) {
+      ext = psi_exterior(pm, *P.A_pick, shell.attr, *P.bg, P.bg_scale, shell.c, shell.R1, P.I_pick, Psi2, automatic0);
+      for (Error& w : ext.warnings) add_finding(warning_finding(std::move(w)));
+      R["checks"]["Psi_exterior"] = ext.report;
+    }
     R["checks"]["Psi_A_pick_dot_B_lab"] = Psi;
     R["checks"]["Psi_A_lab_dot_B_pick"] = Psi2;
     R["checks"]["Psi_reciprocity_rel_diff"] = Psi != 0 ? (Psi2 - Psi) / Psi : 0.0;
@@ -3811,21 +7228,34 @@ void Model3D::run_once(const SolveOptions& o) {
     // which leaves a jump of its normal component there, so the form depends on the gauge of A_pick, i.e. on the
     // per-element gauge mass and so on the mesh (0.70-0.88 of the correct value for a uniform field over meshes and
     // radii; 2/3 in the Coulomb gauge). The reciprocal form int (A_lab + A_bg) . B_pick needs nothing outside R1 for a
-    // readout inside it (no readout current crosses a spherical cap outside R1, so the azimuthal average of B_pick,phi
-    // that A_bg sees vanishes there), and it is the form the axisymmetric engine reports. With a background it is the
-    // reported Psi; the primary form stays as a diagnostic.
+    // readout inside it when A_bg is azimuthal about an axis through the sphere's centre (no readout current crosses a
+    // spherical cap outside R1, so the azimuthal average of B_pick,phi that A_bg sees vanishes there), and it is the
+    // form the axisymmetric engine reports; otherwise the exterior term E (above) adds what lies outside. With a
+    // background the reciprocal form with E is the reported Psi; the primary form stays as a diagnostic.
     const double Psi_primary = Psi;
     if (P.bg) {
-      Psi = Psi2;
-      const double ratio = Psi2 != 0 ? Psi_primary / Psi2 : 0.0;
+      Psi = Psi2 + ext.E;
+      const double ratio = Psi != 0 ? Psi_primary / Psi : 0.0;  // relative to the reported Psi
       if (!(std::fabs(ratio - 1) <= 1e-3))
-        warnings.push_back(strcat("Psi with the background is the reciprocal form int (A_lab + A_bg) . B_pick; the "
+        warnings.push_back(strcat("Psi with the background is the reciprocal form int (A_lab + A_bg) . B_pick", 
+                                  have_ext ? " with the exterior term" : "", "; the "
                                   "primary form int A_pick . B_lab, which cuts the background at the domain sphere "
                                   "and so depends on the gauge (the mesh), is ", ratio,
                                   " of it (checks.Psi_primary_form)"));
     }
     R["checks"]["Psi_reported_form"] = P.bg ? "reciprocal: int (A_lab + A_bg) . B_pick (background present)"
                                             : "primary: int A_pick . B_lab";
+    if (have_ext)
+      R["checks"]["Psi_reported_form"] =
+          "reciprocal with the exterior term: int (A_lab + A_bg) . B_pick + oint_S psi_p A_bg . n";
+    if (P.bg && !P.bg->legacy()) {
+      std::string excluded;
+      for (int k = 0; k < P.bg->n_terms(); ++k)
+        if (!P.bg->psi_enabled(k)) excluded += (excluded.empty() ? "" : ", ") + P.bg->term_path(k);
+      if (!excluded.empty())
+        R["checks"]["Psi_reported_form"] =
+            R["checks"]["Psi_reported_form"].get<std::string>() + "; background terms excluded from Psi: " + excluded;
+    }
     // Orientation convention (matches the axisymmetric engine): without an explicit
     // `toward`, the readout current direction is chosen so that Psi >= 0.
     const auto& tw = d.pickup->toward;
@@ -3840,7 +7270,7 @@ void Model3D::run_once(const SolveOptions& o) {
     if (P.bg)
       R["checks"]["Psi_primary_form"] = {
           {"value_SI_H_T_m2", orientation * Psi_primary},
-          {"over_reported", Psi2 != 0 ? Psi_primary / Psi2 : 0.0},
+          {"over_reported", Psi2 + ext.E != 0 ? Psi_primary / (Psi2 + ext.E) : 0.0},
           {"scope", "int A_pick . B_lab with the background cut at the domain sphere: gauge- and mesh-dependent, a "
                     "diagnostic only; oriented as the reported Psi (Psi_A_pick_dot_B_lab is before the orientation)"}};
     R["pickup"]["orientation"] = automatic ? "automatic (current direction chosen so that Psi >= 0)"
@@ -4041,6 +7471,12 @@ void Model3D::run_once(const SolveOptions& o) {
                    {"F_SI_T4_H2_m8", F}, {"F_natural_T4_m10", F / (mu0 * mu0)}, {"W_mag_J", W},
                    {"device_radius_m", rmax}, {"device_height_m", zmax - zmin},
                    {"g_factor", (Lp > 0 && W > 0) ? Psi * Psi / (Lp * W * rmax * rmax) / (mu0 * mu0) : 0.0}};
+  // the stored energy not defined (a background with a law), or not finite (a law not finite at a law_not_finite state):
+  // so is g
+  if (bgnl || !std::isfinite(W)) {
+    R["coupling"]["W_mag_J"] = nullptr;
+    R["coupling"]["g_factor"] = nullptr;
+  }
   R["fields"] = {{"B_max_T", peak}, {"by_region_T", by_region}, {"superconductor_surface_T", sc_peak},
                  {"superconductor_surface_regular_T", sc_peak_regular}, {"superconductor_sharp_edges", sharp_json}};
   // ---------------------------------------------------------------- RF surface losses of the pickup
@@ -4055,10 +7491,13 @@ void Model3D::run_once(const SolveOptions& o) {
     mfem::ParMesh& vm = P.vmesh();
     const mfem::ParGridFunction& vAp = *P.vA_pick();
     const mfem::ParGridFunction* vAl = P.have_lab ? P.vA_lab() : nullptr;
+    // the static field where the pickup's operator evaluates the law: none at a state where it is not finite
+    const mfem::ParGridFunction* vAl_law = P.static_law_finite ? vAl : nullptr;
     const auto& irs = surface_loss_rule(P.order);
     auto is_rfc = [&](int s2) { return ser_sc(s2) || ser_cond(s2); };
     std::map<std::string, double> gamma, gamma_mr;
     std::map<std::string, std::map<std::string, double>> gamma_by;  // surface -> field-side region -> Gamma part
+    std::map<std::string, double> gamma_unc;  // object laws: the first-order data uncertainty of Gamma
     std::map<std::string, const spec::Material*> surf_mat;
     mfem::Vector Bp(3), Bs(3), Bi(3), nor(3);
     auto in_shell = [&](int s2) { return shell.attr > 0 && P.ser_attr[s2] == shell.attr; };
@@ -4072,9 +7511,10 @@ void Model3D::run_once(const SolveOptions& o) {
       const spec::Material* fm = ser_mat[ev];
       const double mu_lin = surface_loss_mu(*fm);
       // iron with a static solution: the pickup solve's secant permeability 1/nu(|B_static|), not the initial mu_r
-      // (nonlinear iron excludes a background field, so B_static = curl A_lab)
+      // (B_static = curl A_lab, plus the background with one)
       const BHLaw* law = nullptr;
-      if (fm->kind == spec::MaterialKind::Iron && nonlinear && vAl) law = bh_of.at(d.find_region(ser_region[ev])->material);
+      if (fm->kind == spec::MaterialKind::Iron && nonlinear && (vAl || small_signal::object_law(*fm)))
+        law = bh_of.at(d.find_region(ser_region[ev])->material);
       mfem::FaceElementTransformations* FT = vm.GetFaceElementTransformations(f);
       for (int q = 0; q < irs.GetNPoints(); ++q) {
         const mfem::IntegrationPoint& ip = irs.IntPoint(q);
@@ -4083,11 +7523,58 @@ void Model3D::run_once(const SolveOptions& o) {
         vAp.GetCurl(T, Bp);
         mfem::CalcOrtho(FT->Jacobian(), nor);
         double mu = mu_lin;
-        if (law) {
-          vAl->GetCurl(T, Bi);
-          mu = 1.0 / law->nu(Bi.Norml2());
+        // an object-form law: the tangential part of H = K B_pick with the pickup's small-signal tensor K (an
+        // anisotropic K gives H a normal component where the static field is oblique to the wall), and the first-order
+        // data uncertainty of Gamma (the 2D engine's pickup_along: |delta nu_d| <= s nu_d along the static field)
+        double H2 = -1.0;
+        if (law && small_signal::object_law(*fm)) {
+          Bi = 0.0;
+          if (vAl_law) vAl_law->GetCurl(T, Bi);
+          double bbv[3] = {0.0, 0.0, 0.0};
+          if (bgnl) {
+            mfem::Vector Bb(3);
+            Bb = 0.0;
+            add_bg(T, Bb);
+            for (int i = 0; i < 3; ++i) bbv[i] = Bb(i);
+          }
+          double K[3][3];
+          small_signal::tensor_3d(*fm, *law, Bi.GetData(), Bi.Norml2(), bgnl ? bbv : nullptr, K);
+          const double nn = nor.Norml2();
+          double H[3], n[3], Hn = 0.0;
+          for (int i = 0; i < 3; ++i) {
+            H[i] = K[i][0] * Bp(0) + K[i][1] * Bp(1) + K[i][2] * Bp(2);
+            n[i] = nor(i) / nn;
+            Hn += H[i] * n[i];
+          }
+          H2 = H[0] * H[0] + H[1] * H[1] + H[2] * H[2] - Hn * Hn;
+          if (small_signal::model_of(*fm) == small_signal::Model::differential) {
+            double Bt[3] = {Bi(0) + bbv[0], Bi(1) + bbv[1], Bi(2) + bbv[2]};
+            const double b = magnetic::norm3(Bt);
+            if (b > 0.0) {
+              const double dnu = small_signal::differential_spread(*fm) * law->dHdB(b);
+              double eB = 0.0, en = 0.0;
+              for (int i = 0; i < 3; ++i) {
+                eB += Bt[i] / b * Bp(i);
+                en += Bt[i] / b * n[i];
+              }
+              double cross = 0.0;  // H_t . dH_t with dH = dnu (e . B_pick) e
+              for (int i = 0; i < 3; ++i) cross += (H[i] - Hn * n[i]) * dnu * eB * (Bt[i] / b - en * n[i]);
+              gamma_unc[body] += 2.0 * std::fabs(cross) / (P.I_pick * P.I_pick) * ip.weight * nn;
+            }
+          }
+        } else if (law && vAl_law) {
+          vAl_law->GetCurl(T, Bi);
+          if (bgnl) {
+            mfem::Vector Bb(3);
+            Bb = 0.0;
+            add_bg(T, Bb);
+            mu = 1.0 / magnetic::secant_nu_3d(law, 0.0, Bi.GetData(), Bi.Norml2(), Bb.GetData());
+          } else {
+            mu = 1.0 / law->nu(Bi.Norml2());
+          }
         }
-        const double dG = (Bp * Bp) / (P.I_pick * P.I_pick * mu * mu) * ip.weight * nor.Norml2();
+        const double dG = (H2 >= 0.0 ? H2 / (P.I_pick * P.I_pick)
+                                      : (Bp * Bp) / (P.I_pick * P.I_pick * mu * mu)) * ip.weight * nor.Norml2();
         gamma[body] += dG;
         gamma_by[body][ser_region[ev]] += dG;
         if (!cm->rf.mr_model.empty()) {
@@ -4105,6 +7592,7 @@ void Model3D::run_once(const SolveOptions& o) {
     for (auto& [b, G0] : gamma) {
       json e = {{"Gamma", G0}, {"note", "R_eff = R_s(f) * Gamma; Q = 2 pi f L_p / R_eff"},
                 {"Gamma_by_field_region", gamma_by[b]}};  // where the loss sits: cavity, slit gap, port, ...
+      if (object_laws) e["Gamma_data_uncertainty"] = gamma_unc[b];
       const spec::Material* mt = surf_mat[b];
       double G = G0;
       if (!mt->rf.mr_model.empty()) {
@@ -4192,6 +7680,7 @@ void Model3D::run_once(const SolveOptions& o) {
       bj["amplitude_scale"] = s;
       bj["F_over_F_req"] = F / req.F_SI;
       bj["W_mag_at_req_J"] = Wr;
+      if (bgnl) bj["W_mag_at_req_J"] = nullptr;  // no stored energy, hence none at the required amplitude
       bj["B_max_at_req_T"] = s * peak;
       json scp = json::object(), scr = json::object();
       for (auto& [k2, v] : sc_peak) scp[k2] = s * v;
@@ -4199,8 +7688,16 @@ void Model3D::run_once(const SolveOptions& o) {
       bj["superconductor_surface_at_req_T"] = scp;
       bj["superconductor_surface_regular_at_req_T"] = scr;
       if (sc_cap > 0 || b_cap > 0) bj["caps_at_req"] = caps_json(s);
-      bj["cost"] = cost::evaluate(d.cost, Wr, A_cold, iron_kg).to_json();
-      if (iron_kg == 0) {
+      if (bgnl) {
+        // the cost model is a function of the stored energy at the requirement
+        bj["cost"] = nullptr;
+        bj["cost_note"] = strcat("not defined (", model::codes::static_energy_undefined,
+                                 "): the cost model needs the stored magnetic energy at the requirement, which a design "
+                                 "with a background field and a nonlinear magnetic law does not have");
+      } else {
+        bj["cost"] = cost::evaluate(d.cost, Wr, A_cold, iron_kg).to_json();
+      }
+      if (iron_kg == 0 && !bgnl) {
         const double l = cost::optimal_scale(d.cost, Wr, A_cold);
         auto copt = cost::evaluate(d.cost, Wr / (l * l), A_cold * l * l, 0);
         const double fs = s * std::pow(l, -2.5);  // field scale at the cost-optimal size
@@ -4214,7 +7711,10 @@ void Model3D::run_once(const SolveOptions& o) {
                                    {"cost", copt.to_json()}};
         if (sc_cap > 0 || b_cap > 0) bj["cost_optimal_size"]["caps"] = caps_json(fs);
       }
-      if (nonlinear) {
+      if (bgnl) {
+        bj["note"] = "iron is nonlinear and a background field does not scale with the winding currents: amplitude "
+                     "scaling is a first estimate; rescale the sources and re-solve";
+      } else if (nonlinear) {
         bj["note"] = "iron is nonlinear: amplitude scaling is a first estimate; rescale the sources and re-solve";
       } else if (fixed_sources) {
         bj["note"] = "fixed fluxes, prescribed superconductor currents or persistent-circuit linkages do not scale "
@@ -4230,6 +7730,11 @@ void Model3D::run_once(const SolveOptions& o) {
                 {"solves", solve_log}};
   if (!body_constraint_solves.empty()) R["solver"]["body_constraint_solves"] = body_constraint_solves;
   R["warnings"] = warnings;
+  {  // the design's findings, then this solve's (a re-solve, such as an adaptive cycle, starts from the design's)
+    std::vector<spec::EmFinding> all = d.findings;
+    all.insert(all.end(), run_sink.findings.begin(), run_sink.findings.end());
+    spec::write_findings(R, all);
+  }
   R["design"] = {{"name", d.name}, {"parameters", d.parameters}, {"symmetry", "3d"}};
   R["version"] = kVersion;
   lap("post_s");
@@ -4279,9 +7784,16 @@ std::vector<Model3D::Sample> Model3D::sample(const std::vector<double>& x, const
     const double sr = (rho / f) * (rho / f), st = rho / (f * fp);
     for (int k = 0; k < 3; ++k) B[k] = br * r[k] * sr + (B[k] - br * r[k]) * st;
   };
+  const std::vector<int>& vbs = P.vbody_static();
   for (int i = 0; i < n; ++i) {
     if (eid[i] < 0) {
       for (int k = 0; k < 3; ++k) out[i].B[k] = out[i].pB[k] = nan;
+      continue;
+    }
+    // inside a superconductor the field is zero (B and the pickup's field), as the axisymmetric engine samples it and
+    // the scene leaves it out; the discrete field there is round-off, or with a background its interpolation error
+    if (static_cast<size_t>(eid[i]) < vbs.size() && vbs[eid[i]] >= 0) {
+      out[i].region = P.vmesh().GetAttribute(eid[i]);
       continue;
     }
     mfem::ElementTransformation* T = P.vmesh().GetElementTransformation(eid[i]);
@@ -4329,9 +7841,10 @@ json Model3D::scene(const SceneOptions& o) const {
     for (auto& w : d_.windings)
       if (w.region == reg) return "winding";
     if (d_.pickup && d_.pickup->port == reg) return "port";
-    switch (d_.materials.at(g->material).kind) {
+    const spec::Material& mat = d_.materials.at(g->material);
+    switch (mat.kind) {
       case spec::MaterialKind::Superconductor: return "superconductor";
-      case spec::MaterialKind::Iron: return "iron";
+      case spec::MaterialKind::Iron: return spec::material_kind_label(mat);  // "soft_magnetic" or "iron", as written
       case spec::MaterialKind::Conductor: return "conductor";
       case spec::MaterialKind::Linear: return "magnetic";
       default: return "vacuum";
@@ -4467,6 +7980,11 @@ json Model3D::scene(const SceneOptions& o) const {
   auto make_slice = [&](int axis, double off, int haxis, double hsign, double hval) {
     // plane x[axis] = off; keep hsign * (x[haxis] - hval) >= 0 and the window box
     std::vector<double> V, qB, qBx, qBy, qBz, qpB, qrE, qrB;
+    std::vector<double> qSec, qDif, qMM;  // iron scalars, written only for designs with an iron region
+    std::map<const BHLaw*, double> Jsat;
+    for (const BHLaw* law : P.elem_bh)
+      if (law && !Jsat.count(law)) Jsat[law] = law_J_saturation_T(*law);
+    const bool has_iron = !Jsat.empty();
     std::vector<uint32_t> T, Ra;
     const double nan = std::numeric_limits<double>::quiet_NaN();
     mfem::Array<int> vv;
@@ -4552,6 +8070,19 @@ json Model3D::scene(const SceneOptions& o) const {
         qpB.push_back(p.pB);
         qrE.push_back(p.rE);
         qrB.push_back(p.rB);
+        if (has_iron) {
+          const BHLaw* law = P.elem_bh[e];
+          if (law && !sc_el) {
+            const LawScalars ls = law_scalars(*law, Jsat.at(law), p.B);
+            qSec.push_back(ls.mu_r_secant);
+            qDif.push_back(ls.mu_r_differential);
+            qMM.push_back(ls.M_over_Msat);
+          } else {
+            qSec.push_back(nan);
+            qDif.push_back(nan);
+            qMM.push_back(nan);
+          }
+        }
       }
       for (size_t k = 1; k + 1 < poly.size(); ++k) {
         T.push_back(base);
@@ -4582,6 +8113,15 @@ json Model3D::scene(const SceneOptions& o) const {
       ranges["rf_Bmag"] = range(qrB);
       units["rf_Emag"] = "V/(m A)";
       units["rf_Bmag"] = "T/A";
+    }
+    if (has_iron) {
+      q["mu_r_secant"] = scene_f32(qSec, 1);
+      q["mu_r_differential"] = scene_f32(qDif, 1);
+      q["M_over_Msat"] = scene_f32(qMM, 1);
+      ranges["mu_r_secant"] = range(qSec);
+      ranges["mu_r_differential"] = range(qDif);
+      ranges["M_over_Msat"] = range(qMM);
+      units["mu_r_secant"] = units["mu_r_differential"] = units["M_over_Msat"] = "1";
     }
     json sl = {{"plane", {{"normal", n}, {"offset", off}}}, {"vertices", scene_f32(V, 3)},
                {"indices", scene_u32(T, 3)}, {"region_attr", scene_u32(Ra, 1)}, {"quantities", q},
@@ -4706,6 +8246,14 @@ std::unique_ptr<Model3D> Model3D::load(const std::string& dir) {
   for (int i = 0; i < 3; ++i) P.sh_c[i] = st["shell"]["center"][i];
   if (!m->d_.background.type.empty()) P.bg = std::make_unique<BackgroundField>(m->d_.background);
   m->results_ = st["results"];
+  // a static nonlinear solve that ended at a partial drive factor saved its state at that factor: the background
+  // is added at the same factor (static.nonlinear.state_factor; 1 otherwise)
+  {
+    const json& r = m->results_;
+    if (r.contains("static") && r["static"].is_object() && r["static"].contains("nonlinear") &&
+        r["static"]["nonlinear"].is_object())
+      P.bg_scale = r["static"]["nonlinear"].value("state_factor", 1.0);
+  }
   return m;
 }
 
@@ -4714,6 +8262,12 @@ int mpi_rank() {
   MPI_Initialized(&inited);
   if (inited) MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank;
+}
+
+void mpi_barrier() {
+  int inited = 0;
+  MPI_Initialized(&inited);
+  if (inited) MPI_Barrier(MPI_COMM_WORLD);
 }
 
 json mesh_any(const json& doc, const SolveOptions& o) {

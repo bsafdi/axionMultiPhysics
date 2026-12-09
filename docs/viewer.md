@@ -7,7 +7,7 @@ The viewer displays a solved design (a *scene*, schema `axionmultiphysics.scene/
   default, leaving a 90° wedge open. The two cut half-planes show the material
   cross-sections and the field map, coloured by the selected quantity, with
   the poloidal field lines drawn on top. Superconductors are metallic grey,
-  windings copper, iron dark grey and readout ports green. There is a z-axis
+  windings copper, soft-magnetic material dark grey and readout ports green. There is a z-axis
   arrow with ticks and a radial ruler in metres. Rotate, pan and zoom with
   the mouse or touch.
 - **Section.** The meridional (r, z) half-plane mirrored to r < 0, drawn

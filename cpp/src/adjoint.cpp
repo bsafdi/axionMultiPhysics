@@ -10,6 +10,7 @@
 #include "axionmultiphysics/morph.hpp"
 #include "axionmultiphysics/scan.hpp"
 #include "axionmultiphysics/units.hpp"
+#include "model_errors.hpp"
 
 namespace axmp::sens {
 
@@ -27,6 +28,9 @@ const char* kPrimName[kNPrim] = {"Psi", "L_p", "W_mag", "A_cold", "iron_mass", "
 
 struct Prims {
   double q[kNPrim] = {};
+  // False when the results' W_mag_J is null: a design with a background field and a nonlinear law, whose stored
+  // energy is not defined. q[kW] is then 0 and no objective that needs it is evaluated.
+  bool energy_defined = true;
 };
 
 Prims primitives_of(const json& R) {
@@ -34,7 +38,8 @@ Prims primitives_of(const json& R) {
   const json& c = R.at("coupling");
   p.q[kPsi] = c.value("Psi_SI_H_T_m2", 0.0);
   p.q[kLp] = c.value("L_p_H", 0.0);
-  p.q[kW] = c.value("W_mag_J", 0.0);
+  p.energy_defined = !(c.contains("W_mag_J") && c["W_mag_J"].is_null());
+  p.q[kW] = p.energy_defined ? c.value("W_mag_J", 0.0) : 0.0;
   p.q[kRdev] = c.value("device_radius_m", 0.0);
   const json& g = R.at("geometry");
   p.q[kAcold] = g.value("A_cold_m2", 0.0);
@@ -145,6 +150,19 @@ struct Eval {
   double seconds = 0;
 };
 
+// Why a solve's static nonlinear solve did not converge (its reason), or empty: it converged, or there is none. Read
+// from the record, which every solve path writes (the marks are added by run() only).
+std::string not_converged(const json& R) {
+  const json st = R.value("static", json::object());
+  if (st.contains("nonlinear") && st["nonlinear"].is_object() && !st["nonlinear"].value("converged", true))
+    return st["nonlinear"].value("reason", std::string("not converged"));
+  if (st.contains("toroidal") && st["toroidal"].is_object() && st["toroidal"].contains("solver") &&
+      !st["toroidal"]["solver"].value("converged", true))
+    return st["toroidal"]["solver"].value("reason", std::string("not converged"));
+  if (R.contains("status")) return R["status"].get<std::string>();
+  return {};
+}
+
 spec::Design perturbed(const spec::Design& d0, const std::string& name, double value) {
   json doc = d0.source;
   AXMP_REQUIRE(doc.contains("parameters") && doc["parameters"].contains(name),
@@ -184,6 +202,13 @@ Eval evaluate(const AxiModel& base, const morph::Morpher* morpher, const spec::D
     }
     m.solve(so);
   }
+  const std::string why = not_converged(m.results());
+  AXMP_REQUIRE(why.empty(),
+              "the static nonlinear solve of the perturbed design (" + tag + ") did not converge (" + why +
+                  "): a finite difference of solves that did not converge is not a derivative",
+              "/solver/static",
+              "Make the solve converge over the parameter range (static.nonlinear says why: raise "
+              "solver.static.max_iterations, or give a continuation schedule), or take a smaller step.");
   ev.p = primitives_of(m.results());
   if (frozen) {
     if (m.poloidal_lab()) {
@@ -237,6 +262,15 @@ json sensitivities(const AxiModel& m0, const Options& o_in) {
   AXMP_REQUIRE(d0.symmetry == "axisymmetric", "sensitivities are implemented for axisymmetric designs",
               "/symmetry", "3D shape sensitivities are not implemented yet.");
   const json& R0 = m0.results();
+  {
+    const std::string why = not_converged(R0);
+    AXMP_REQUIRE(why.empty(),
+                "the design's static nonlinear solve did not converge (" + why +
+                    "): its sensitivities are not defined",
+                "/solver/static",
+                "Make the solve converge first (static.nonlinear says why: raise solver.static.max_iterations, or "
+                "give a continuation schedule).");
+  }
   const std::string method = opt.method;
   AXMP_REQUIRE(method == "adjoint" || method == "fd_morph" || method == "fd_remesh",
               "method must be 'adjoint', 'fd_morph' or 'fd_remesh'");
@@ -257,11 +291,29 @@ json sensitivities(const AxiModel& m0, const Options& o_in) {
                 "Add named entries to \"parameters\" and use them in the geometry expressions.");
   }
   const Prims p0 = primitives_of(R0);
+  // the objectives built from the stored energy
+  auto needs_energy = [](const std::string& name) {
+    const std::string base = name.substr(0, name.find(':'));
+    return base == "W_mag" || base == "g_factor" || base == "W_at_req" || base == "cost" || base == "cost_optimal";
+  };
   std::vector<std::string> objectives = opt.objectives;
   if (objectives.empty()) {
-    objectives = {"Psi", "L_p", "W_mag", "F"};
-    // the cost is defined through the amplitude that reaches F_req, so it needs a coupling
-    if (!d0.benchmarks.empty() && p0.q[kPsi] != 0.0 && p0.q[kLp] != 0.0) objectives.push_back("cost");
+    if (!p0.energy_defined) {
+      objectives = {"Psi", "L_p", "F"};  // a design whose stored energy is not defined: nothing built from it
+    } else {
+      objectives = {"Psi", "L_p", "W_mag", "F"};
+      // the cost is defined through the amplitude that reaches F_req, so it needs a coupling
+      if (!d0.benchmarks.empty() && p0.q[kPsi] != 0.0 && p0.q[kLp] != 0.0) objectives.push_back("cost");
+    }
+  } else if (!p0.energy_defined) {
+    for (const std::string& name : objectives)
+      if (needs_energy(name))
+        throw Error("the objective '" + name + "' is built from the stored magnetic energy, which is not defined for a "
+                    "design with a background field and a nonlinear magnetic law",
+                    "/sensitivities/objectives",
+                    "Ask for objectives that do not need the energy (Psi, L_p, F, F_over_F_req, amplitude_scale, the "
+                    "peak fields, A_cold, iron_mass, device_radius).",
+                    model::codes::static_energy_undefined);
   }
   const std::string bench = opt.benchmark;
 
@@ -282,9 +334,11 @@ json sensitivities(const AxiModel& m0, const Options& o_in) {
     double worst = 0;
     const json& c = R0.at("coupling");
     worst = std::max(worst, rel(objective_value("F", p0, d0, bench), c.value("F_SI_T4_H2_m8", 0.0)));
-    worst = std::max(worst, rel(objective_value("g_factor", p0, d0, bench), c.value("g_factor", 0.0)));
+    // g and the cost rows are null when the stored energy is not defined: nothing to compare
+    if (p0.energy_defined)
+      worst = std::max(worst, rel(objective_value("g_factor", p0, d0, bench), c.value("g_factor", 0.0)));
     for (auto& b : R0.value("benchmarks", json::array())) {
-      if (!b.contains("cost")) continue;
+      if (!b.contains("cost") || !p0.energy_defined) continue;
       const std::string nm = "cost:" + b["name"].get<std::string>();
       worst = std::max(worst, rel(objective_value(nm, p0, d0, bench), b["cost"].value("total_MCHF", 0.0)));
       worst = std::max(worst, rel(objective_value("W_at_req:" + b["name"].get<std::string>(), p0, d0, bench),

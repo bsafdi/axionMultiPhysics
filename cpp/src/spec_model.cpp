@@ -159,7 +159,7 @@ FieldExpr compile_field(const std::string& text, const ParamMap& params, const S
 // A field that a law reads or a step fixes: T, p, B_mag, or the concentration c_<species> of a species whose name is an
 // identifier, so that an expression can name it.
 bool is_field_name(const std::string& f) {
-  return f == "T" || f == "p" || f == "B_mag" || (f.size() > 2 && f.compare(0, 2, "c_") == 0 && is_identifier(f.substr(2)));
+  return f == "T" || f == "p" || f == "B_mag" || f == "H_mag" || (f.size() > 2 && f.compare(0, 2, "c_") == 0 && is_identifier(f.substr(2)));
 }
 
 // `positive_text`, when it is given, says that the property must be positive: a table whose y is not is refused with it.
@@ -578,7 +578,8 @@ M::ResolvedModel Parser::run() {
 // ----------------------------------------------------------------------------------------------- identity
 void Parser::top_level() {
   static const Strs kEmSections = {"windings", "circuits", "superconductors", "pickup", "background", "fullwave", "cavity", "hts",
-                                   "electrostatics", "mechanics", "thermal", "benchmarks", "scan", "cost", "conductors"};
+                                   "electrostatics", "mechanics", "thermal", "benchmarks", "scan", "cost", "conductors",
+                                   "solver"};
   json rest = doc_;
   for (auto it = doc_.begin(); it != doc_.end(); ++it) {
     if (std::find(kEmSections.begin(), kEmSections.end(), it.key()) != kEmSections.end()) {
@@ -811,7 +812,17 @@ void Parser::materials() {
   }
   for (auto it = ms.j.begin(); it != ms.j.end(); ++it) {
     const Node n = ms.at(it.key());
-    guard(n.path, [&] { m_.materials[it.key()] = detail::parse_model_material(it.key(), n); });
+    if (guard(n.path, [&] { m_.materials[it.key()] = detail::parse_model_material(it.key(), n); })) {
+      const spec::BHCurve& bh = m_.materials[it.key()].em.bh;
+      for (const Error& w : bh.warnings) out_.add(M::Finding::Kind::warning, w);
+      // a magnetic-law plug-in is loaded and checked only by a solve with plug-ins enabled
+      if (bh.kind == "plugin")
+        out_.add(M::Finding::Kind::deferred,
+                 Error("the magnetic-law plug-in '" + bh.doc.value("library", std::string()) + "' of the material '" + it.key() +
+                           "' is loaded and checked only by a solve with plug-ins enabled; whether it loads is decided there",
+                       n.path + "/bh", "Loading a plug-in runs its code; validation never loads one.",
+                       M::codes::law_plugin_refused));
+    }
   }
 }
 
@@ -1852,21 +1863,11 @@ void refuse_unserved_model_document(const json& doc, const std::string& operatio
 }
 
 json resolved_model_geometry(const M::ResolvedModel& m) {
-  auto kind_name = [](MaterialKind k) -> const char* {
-    switch (k) {
-      case MaterialKind::Vacuum: return "vacuum";
-      case MaterialKind::Linear: return "linear";
-      case MaterialKind::Iron: return "iron";
-      case MaterialKind::Superconductor: return "superconductor";
-      case MaterialKind::Conductor: return "conductor";
-    }
-    return "vacuum";
-  };
   const bool is3d = m.symmetry == "3d";
   json regions = json::array(), curves = json::array(), materials = json::object();
   for (const auto& g : m.regions) {
     json r = {{"name", g.name}, {"material", g.material}};
-    if (auto it = m.materials.find(g.material); it != m.materials.end()) r["kind"] = kind_name(it->second.em.kind);
+    if (auto it = m.materials.find(g.material); it != m.materials.end()) r["kind"] = material_kind_label(it->second.em);
     if (is3d) r["solid"] = g.solid.resolved();
     else r["shape"] = g.shape.resolved();
     if (g.mesh_size > 0) r["mesh_size"] = g.mesh_size;
@@ -1876,7 +1877,7 @@ json resolved_model_geometry(const M::ResolvedModel& m) {
   for (const auto& c : m.curves) curves.push_back({{"name", c.name}, {"path", c.path.resolved()}});
   for (const auto& [name, mp] : m.materials) {
     const Material& e = mp.em;
-    materials[name] = {{"kind", kind_name(e.kind)}, {"mu_r", e.mu_r}, {"eps_r", e.eps_r}, {"tan_delta", e.tan_delta},
+    materials[name] = {{"kind", material_kind_label(e)}, {"mu_r", e.mu_r}, {"eps_r", e.eps_r}, {"tan_delta", e.tan_delta},
                        {"sigma_S_m", e.sigma_S_m}, {"rf_model", e.rf.model}};
   }
   const json mesh = {{"size", m.mesh.size}, {"surface_size", m.mesh.surface_size}, {"geometry_order", m.mesh.geometry_order},

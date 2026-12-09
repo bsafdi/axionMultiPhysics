@@ -10,8 +10,10 @@
 #include "axionmultiphysics/omp_shim.hpp"
 
 #include "axionmultiphysics/adjoint.hpp"
+#include "axionmultiphysics/background.hpp"
 #include "axionmultiphysics/core.hpp"
 #include "axionmultiphysics/device.hpp"
+#include "axionmultiphysics/materials.hpp"
 #include "axionmultiphysics/model.hpp"
 #include "axionmultiphysics/mesher_input_3d.hpp"
 #include "axionmultiphysics/model3d.hpp"
@@ -361,9 +363,7 @@ NB_MODULE(_core, m) {
       if (!all_errors && strict && !report.unavailable.empty()) throw report.unavailable.front();
       return axmp::model::report_json(report, strict).dump();
     }
-    auto d = axmp::spec::parse_design(j);
-    json out = {{"ok", true}, {"name", d.name}, {"parameters", d.parameters}};
-    return out.dump();
+    return axmp::spec::validate_json(axmp::spec::parse_design(j), false).dump();
   }, nb::arg("design"), nb::arg("strict") = false, nb::arg("all_errors") = false);
   m.def("resolve", [](const std::string& doc) {
     const json j = parse(doc, "design");
@@ -371,6 +371,23 @@ NB_MODULE(_core, m) {
       return axmp::spec::resolved_model_geometry(axmp::spec::parse_model(j)).dump();
     return axmp::spec::resolved_geometry(axmp::spec::parse_design(j)).dump();
   });
+  // B (T) and A (T m) of a background block at points, as the engines evaluate it
+  // (axionmultiphysics.background.evaluate_background): xyz flat (x0, y0, z0, x1, ...); per point Bx, By, Bz, Ax, Ay,
+  // Az, flat. The block is parsed as a design's `background` (its refusals carry /background paths).
+  m.def("background_eval", [](const std::string& block, const std::vector<double>& xyz) {
+    const axmp::BackgroundField bg(axmp::spec::parse_background_block(parse(block, "background")));
+    const size_t n = xyz.size() / 3;
+    std::vector<double> out(6 * n);
+    for (size_t i = 0; i < n; ++i) bg.eval(&xyz[3 * i], &out[6 * i], &out[6 * i + 3]);
+    return to_numpy(std::move(out));
+  }, nb::arg("block"), nb::arg("xyz"));
+  // The law report of a material of kind soft_magnetic (axmp material --json; Design.material_report), as JSON text;
+  // at_B_T: the |B| values (T) at which the law is also evaluated (none: no "evaluated" block).
+  m.def("material_report", [](const std::string& doc, const std::string& material, const std::vector<double>& at_B_T) {
+    const json j = parse(doc, "design");
+    axmp::spec::require_em_document(j, "material");
+    return axmp::material_report(axmp::spec::parse_design(j), material, at_B_T).dump();
+  }, nb::arg("design"), nb::arg("material"), nb::arg("at_B_T") = std::vector<double>{});
   // The refusals of a model document by an operation on electromagnetic designs (named `operation`) and by one that
   // takes a model document in a later version; both return for a document without "physics".
   m.def("_require_em_document", [](const std::string& doc, const std::string& operation) {
@@ -928,17 +945,20 @@ NB_MODULE(_core, m) {
            })
       .def(
           "run",
-          [](axmp::Model3D& mdl, const std::string& workdir, int order, int verbose, const std::string& mesher) {
+          [](axmp::Model3D& mdl, const std::string& workdir, int order, int verbose, const std::string& mesher,
+             bool allow_plugins) {
             axmp::SolveOptions o;
             o.workdir = workdir;
             o.order = order;
             o.verbose = verbose;
             o.mesher = mesher;
+            o.allow_plugins = allow_plugins;
             axmp::log_level() = verbose;
             nb::gil_scoped_release release;
             mdl.run(o);
           },
-          nb::arg("workdir"), nb::arg("order") = 0, nb::arg("verbose") = 1, nb::arg("mesher") = "")
+          nb::arg("workdir"), nb::arg("order") = 0, nb::arg("verbose") = 1, nb::arg("mesher") = "",
+          nb::arg("allow_plugins") = false)
       .def("results", [](const axmp::Model3D& mdl) { return mdl.results().dump(); })
       .def(
           "scene",
@@ -1046,7 +1066,7 @@ NB_MODULE(_core, m) {
       .def(
           "run",
           [](axmp::AxiModel& mdl, const std::string& workdir, int order, int verbose, const std::string& mesher,
-             bool self_force, int force_samples) {
+             bool self_force, int force_samples, bool allow_plugins) {
             axmp::SolveOptions o;
             o.workdir = workdir;
             o.order = order;
@@ -1054,12 +1074,13 @@ NB_MODULE(_core, m) {
             o.mesher = mesher;
             o.winding_self_force = self_force;
             o.force_samples = force_samples;
+            o.allow_plugins = allow_plugins;
             axmp::log_level() = verbose;
             nb::gil_scoped_release release;
             mdl.run(o);
           },
           nb::arg("workdir"), nb::arg("order") = 0, nb::arg("verbose") = 1, nb::arg("mesher") = "",
-          nb::arg("self_force") = true, nb::arg("force_samples") = 200)
+          nb::arg("self_force") = true, nb::arg("force_samples") = 200, nb::arg("allow_plugins") = false)
       .def("results", [](const axmp::AxiModel& mdl) { return mdl.results().dump(); })
       .def("solved", &axmp::AxiModel::solved)
       .def(
@@ -1146,8 +1167,12 @@ NB_MODULE(_core, m) {
       // ---- mechanics/thermal ----
       .def("sample_mech", [](const axmp::AxiModel& mdl, std::vector<double> r, std::vector<double> z) {
         auto s = mdl.sample_mech(r, z);
-        std::vector<double> ur, uz, srr, szz, stt, srz, vm, T, solid, therm, reg;
+        std::vector<double> ur, uz, srr, szz, stt, srz, vm, T, solid, therm, reg, trr, tzz, ttt, trz;
         for (auto& x : s) {
+          trr.push_back(x.tau_rr);
+          tzz.push_back(x.tau_zz);
+          ttt.push_back(x.tau_tt);
+          trz.push_back(x.tau_rz);
           ur.push_back(x.ur);
           uz.push_back(x.uz);
           srr.push_back(x.s_rr);
@@ -1168,6 +1193,10 @@ NB_MODULE(_core, m) {
         d["sigma_hoop"] = to_numpy(stt);
         d["sigma_rz"] = to_numpy(srz);
         d["von_mises"] = to_numpy(vm);
+        d["tau_rr"] = to_numpy(trr);
+        d["tau_zz"] = to_numpy(tzz);
+        d["tau_hoop"] = to_numpy(ttt);
+        d["tau_rz"] = to_numpy(trz);
         d["T_K"] = to_numpy(T);
         d["in_structure"] = to_numpy(solid);
         d["in_thermal_domain"] = to_numpy(therm);

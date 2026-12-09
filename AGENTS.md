@@ -217,6 +217,7 @@ dates, no people, no branch names.
 | lumped-element detectors, axisymmetric magnetoquasistatics | `axmp.template`, `Design.solve` | `create_design`, `solve_design`, `render_design` | |
 | 3D designs | `"symmetry": "3d"`, `axionmultiphysics.convert.to_3d` | `make_3d` | MPI build |
 | full wave beyond MQS, adaptive sweep, Touchstone | design `fullwave` section, `Results.write_touchstone` | `set_fullwave`, `export_touchstone` | 3D: MPI build; 3D current ports validated; prescribed sources, imposed background, PML, error indicator, Gauss-law guard, adaptive sweep, tree-cotree solve, 3D eigenmodes, closed RF-only models, energy/field-export/reactive-load diagnostics and surface-resistance models: beta |
+| nonlinear magnetic materials (kind `soft_magnetic`): B-H laws, materials in a background field, small-signal permeability, magnetic forces (`docs/guides/magnetic_materials.md`) | material `"bh": {"law": ...}`, `Design.material_report`, `axionmultiphysics.bh` | `material_report`, `put_design`, `solve_design` | 3D: MPI build; general background kinds: beta; plug-in laws are not loaded by the MCP server |
 | HTS critical state, conductor margins | design `hts`, `conductors` | `set_hts`, `list_conductors` | |
 | electrostatics, mechanics and heat conduction | design `electrostatics`, `mechanics`, `thermal` | `put_design` | 3D: MPI build |
 | readout circuits, scans, reach | `axionmultiphysics.circuit`, `axionmultiphysics.scan`, `axionmultiphysics.multiport` | `requirement`; `solve_design` reports each benchmark | |
@@ -230,6 +231,8 @@ dates, no people, no branch names.
 | cavity coupling through a coaxial probe | `axionmultiphysics.cavity_coupling` | none | beta |
 | incompressible flow, scalar transport, Boussinesq | `axionmultiphysics.fluids`, `axionmultiphysics.transport` | none | beta, MPI build |
 | electrochemistry and kinetics | `axionmultiphysics.chem` | none | beta; 3D needs an MPI build |
+| model documents (fluids, heat, electrochemistry, coupled physics): catalogue, validation, named boundaries and 2D meshes | `axmp.physics`, `Design.explain`, `Design.patch`, `axmp.mesh`; `axmp physics`, `explain`, `patch`, `boundaries`, `mesh` | none | beta; a model document cannot be solved yet |
+| export to Geant4 and particle transport | `Results.export_field_map`, `axionmultiphysics.fieldmap`, `Design.export_gdml`, `axionmultiphysics.solids`, `axionmultiphysics.particles` | none | beta; `axmp-transport` is a separate Geant4 program, built on request (`-DAXMP_BUILD_TRANSPORT=ON`) |
 
 ### Honesty rules
 

@@ -598,8 +598,8 @@ void check_law_grammar() {
     f["expr"] = "1e6";
     check_one("a field that no physics publishes", with_law(f),
               W("law.unknown_field", P + "/of/0", "'Q' is not a field that a law can read")
-                  .with_hint("The fields are T, p, B_mag and c_<species>.")
-                  .with_details(J(R"j({"field": "Q", "valid": ["T", "p", "B_mag", "c_<species>"]})j")));
+                  .with_hint("The fields are T, p, B_mag, H_mag and c_<species>.")
+                  .with_details(J(R"j({"field": "Q", "valid": ["T", "p", "B_mag", "H_mag", "c_<species>"]})j")));
     json oor = expr_law;
     oor["out_of_range"] = "extrapolate";
     check_one("an unknown out_of_range", with_law(oor), W("law.unknown_option", P + "/out_of_range", "unknown out_of_range 'extrapolate'").with_hint("Use \"error\" or \"clamp\"."));
@@ -949,6 +949,95 @@ void check_builtin_materials_mirror_their_properties() {
   }
 }
 
+
+// ---- the kind soft_magnetic and its older name iron: one kind (MaterialKind::Iron) under two names, in both parsers.
+// Every value the parsers derive from the kind (the knee law, mu_r, the density and warm defaults) is the same under
+// either name; the resolved forms repeat the name the document used, and the built-in iron materials show "iron".
+// Reference: the same material written with the older name, which the parsers have always accepted. AUTHOR TEXT: the
+// hint of an unknown kind names soft_magnetic and its older name.
+void check_soft_magnetic_and_its_older_name() {
+  using axmp::spec::MaterialKind;
+  namespace S = axmp::spec;
+  CHECK(S::material_kind_of("soft_magnetic") == MaterialKind::Iron && S::material_kind_of("iron") == MaterialKind::Iron,
+        "soft_magnetic and iron name one kind");
+  for (const char* other : {"Iron", "soft-magnetic", "softmagnetic", "SOFT_MAGNETIC", "steel", ""})
+    CHECK(!S::material_kind_of(other), std::string("no other spelling names a kind: '") + other + "'");
+  for (const char* k : {"vacuum", "linear", "superconductor", "conductor"})
+    CHECK(S::material_kind_of(k) && std::string(S::material_kind_name(*S::material_kind_of(k))) == k,
+          std::string("the other kinds keep their one name: ") + k);
+  CHECK(std::string(S::material_kind_name(MaterialKind::Iron)) == "soft_magnetic", "the documented name");
+  S::Material unnamed;
+  unnamed.kind = MaterialKind::Iron;
+  CHECK(S::material_kind_label(unnamed) == "soft_magnetic", "a material built in code shows the documented name");
+  json resolved[2], model_resolved[2];
+  int i = 0;
+  for (const char* kind : {"iron", "soft_magnetic"}) {
+    json m = J(R"j({"bh": "knee", "mu_r": 800, "B_sat": 1.6})j");
+    m["kind"] = kind;
+    const S::Design d = S::parse_design(em_doc("m", m));
+    const S::Material& e = d.materials.at("m");
+    CHECK(e.kind == MaterialKind::Iron && e.kind_spelling == kind && S::material_kind_label(e) == kind,
+          std::string("the electromagnetic parser keeps the kind and its spelling: ") + kind);
+    CHECK(e.bh.model == "knee" && e.mu_r == 800.0 && e.bh.mu_r == 800.0 && e.bh.B_sat == 1.6 && e.density == 7874.0 && e.warm,
+          std::string("the kind's defaults: ") + kind);
+    // a legacy table without mu_r: the kind's default mu_r (1000), B_sat (2 T), density and warm
+    json t = J(R"j({"bh": "table", "B": [0, 1, 1.5], "H": [0, 500, 5000]})j");
+    t["kind"] = kind;
+    const S::Design dt = S::parse_design(em_doc("m", t));
+    const S::Material& u = dt.materials.at("m");
+    CHECK(u.kind == MaterialKind::Iron && u.mu_r == 1000.0 && u.bh.mu_r == 1000.0 && u.bh.B_sat == 2.0 &&
+              u.bh.model == "table" && u.density == 7874.0 && u.warm,
+          std::string("the kind's defaults without mu_r: ") + kind);
+    resolved[i] = S::resolved_geometry(d);
+    const json& r = resolved[i];
+    CHECK(r["regions"][0]["kind"] == kind && r["materials"]["m"]["kind"] == kind, std::string("resolve repeats ") + kind);
+    CHECK(r["materials"]["iron"]["kind"] == "iron" && r["materials"]["iron_knee"]["kind"] == "iron",
+          "the built-in iron materials show their older name");
+    const Parsed p = parse(model_doc("m", m));
+    for (const auto& x : errors_of(p.f)) fail(std::string("a model material of kind ") + kind + ": [" + x.code() + "] " + x.message());
+    if (const M::MaterialProps* mp = material_of(p, "m"))
+      CHECK(mp->em.kind == MaterialKind::Iron && mp->em.kind_spelling == kind && mp->em.density == 7874.0,
+            std::string("the model parser keeps the kind and its spelling: ") + kind);
+    model_resolved[i] = S::resolved_model_geometry(p.m);
+    CHECK(model_resolved[i]["regions"][0]["kind"] == kind && model_resolved[i]["materials"]["m"]["kind"] == kind,
+          std::string("the model's resolve repeats ") + kind);
+    ++i;
+  }
+  // the two resolved forms differ in the kind strings that repeat the spelling, and in nothing else
+  for (json* pair : {resolved, model_resolved}) {
+    json a = pair[0], b = pair[1];
+    b["regions"][0]["kind"] = "iron";
+    b["materials"]["m"]["kind"] = "iron";
+    CHECK(a == b, "the resolved forms are the same apart from the repeated spelling");
+  }
+  const Triple u = em_error(em_doc("m", J(R"j({"kind": "steel"})j")));
+  CHECK(u.threw && u.message == "unknown material kind 'steel'" && u.where == "/materials/m/kind" &&
+            u.hint.find("soft_magnetic") != std::string::npos && u.hint.find("iron") != std::string::npos,
+        "an unknown kind's hint names soft_magnetic and its older name iron: " + u.hint);
+  const Triple o = em_error(em_doc("m", J(R"j({"kind": "linear", "bh": {"law": "tanh", "Js_T": 1.8, "mu_r_initial": 5000}})j")));
+  CHECK(o.threw && o.message.find("\"soft_magnetic\"") != std::string::npos && o.hint.find("\"soft_magnetic\"") != std::string::npos,
+        "an object bh on another kind names soft_magnetic: " + o.message + " | " + o.hint);
+  // the schema's material kinds (the electromagnetic branch and the model branch each have the list): both names
+  std::vector<json> lists;
+  std::function<void(const json&)> walk = [&](const json& x) {
+    if (x.is_object()) {
+      for (auto it = x.begin(); it != x.end(); ++it) {
+        if (it.key() == "enum" && it.value().is_array() &&
+            std::find(it.value().begin(), it.value().end(), json("superconductor")) != it.value().end())
+          lists.push_back(it.value());
+        walk(it.value());
+      }
+    } else if (x.is_array()) {
+      for (const json& y : x) walk(y);
+    }
+  };
+  walk(S::design_schema());
+  CHECK(lists.size() >= 2, "the schema has the material kinds in both branches: " + std::to_string(lists.size()));
+  for (const json& kinds : lists)
+    for (const char* k : {"soft_magnetic", "iron", "vacuum", "linear", "superconductor", "conductor"})
+      CHECK(std::find(kinds.begin(), kinds.end(), json(k)) != kinds.end(), std::string("the schema lists the kind ") + k);
+}
+
 }  // namespace
 
 int main() {
@@ -968,6 +1057,7 @@ int main() {
   check_the_four_steps_run_in_order();
   check_positive_laws_and_field_names();
   check_builtin_materials_mirror_their_properties();
+  check_soft_magnetic_and_its_older_name();
   if (failures != 0) {
     std::printf("%d model-material check(s) failed\n", failures);
     return 1;

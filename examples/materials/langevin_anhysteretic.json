@@ -1,0 +1,7 @@
+{
+  "law": "langevin",
+  "Ms_A_m": 380000.0,
+  "a_A_m": 25.0,
+  "curve": "anhysteretic",
+  "source": "generic ferrite-like anhysteretic curve, Langevin function M = Ms (coth x - 1/x) with x = H/a (Langevin 1905; Jiles and Atherton, J. Magn. Magn. Mater. 61, 1986); illustrative parameters"
+}

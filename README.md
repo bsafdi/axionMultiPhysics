@@ -22,6 +22,25 @@ incompressible flow and electrochemistry. Geometries are axisymmetric profiles
 or 3D solids, including imported CAD (STEP). Axisymmetric problems run on one
 machine; 3D problems use MPI.
 
+**New in 0.3.0:**
+
+- *Nonlinear magnetic materials:* B-H laws as checked tables, analytic families,
+  expressions, temperature families, effective curves and compiled plug-ins,
+  with a law report (`axmp material`), a B-H file reader and the COMSOL curve
+  export ([magnetic materials](https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/guides/magnetic_materials.md)).
+- *Saturating soft-magnetic materials in a background field* (kind `soft_magnetic`;
+  `iron` is the older name, still accepted), in axisymmetric and 3D designs, with
+  checks of the background; and (beta) backgrounds from loops, dipoles, fields
+  about any axis and 3D grids of the vector potential.
+- *Robust nonlinear solves:* the `solver` key, continuation, inexact Newton in
+  3D, a record of every solve, and exit status 3 when a solve does not converge.
+- *Small-signal and full-wave permeability:* pickup problems through the law's
+  tangent or measured reversible data, incremental inductances, and full-wave
+  sweeps through the complex permeability tensor at the static bias.
+- *Forces and energies:* volume-form forces on superconductors and magnetic
+  bodies, contacts and clusters, the interaction potential and the co-energy,
+  and magnetic loads in the mechanics.
+
 **New in 0.2.0, all in beta:**
 
 - *Model documents:* one physics-based input format for fluids, heat,
@@ -93,7 +112,7 @@ drawn by the package itself: `readout.draw(annotate=False)` (with values: `reado
 by [docs/images/make_readme_panels.py](https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/images/make_readme_panels.py); the plain SVG versions come from
 [docs/images/make_circuit_figure.py](https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/images/make_circuit_figure.py).*
 
-> Status: version 0.2.0 (alpha). Axisymmetric and MPI 3D solvers, full-wave analysis, circuits, HTS, mechanics and
+> Status: version 0.3.0 (alpha). Axisymmetric and MPI 3D solvers, full-wave analysis, circuits, HTS, mechanics and
 > heat conduction, and the design tools are checked against closed-form solutions, manufactured solutions,
 > independent solvers or published results ([validation](https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/validation/index.md)). Beta (working and tested, but
 > with an interface or a validation that is not complete): cavity haloscopes, SRF heterodyne cavities, dc SQUID
@@ -107,11 +126,11 @@ by [docs/images/make_readme_panels.py](https://github.com/bsafdi/axionMultiPhysi
 
 ## What it computes for lumped-element detectors
 
-For a lumped-element detector geometry (windings, superconductors, iron, normal conductors,
+For a lumped-element detector geometry (windings, superconductors, soft-magnetic materials, normal conductors,
 readout port) axionMultiPhysics solves the magnetoquasistatic problems that define a
 lumped-element axion search:
 
-- the static laboratory field $`\mathbf B_\mathrm{lab}`$ (nonlinear iron, superconductors with
+- the static laboratory field $`\mathbf B_\mathrm{lab}`$ (nonlinear soft-magnetic materials, superconductors with
   frozen fluxoid or prescribed current, exact open boundary);
 - the pickup mode: the field of a unit readout current, giving $`L_p`$;
 - the signal coupling $`\Psi=\frac{1}{I}\int \mathbf A_I\cdot\mathbf B_\mathrm{lab}\,d^3x`$ ($`\Phi_a=\kappa_a\Psi`$);
@@ -126,11 +145,11 @@ lumped-element axion search:
 
 ## Quick start
 
-The 0.2.0 wheels follow on PyPI after the release. Until `pip index versions axionmultiphysics` lists 0.2.0,
-`pip install axionmultiphysics` installs 0.1.0, whose API lacks the 0.2.0 features, and we install 0.2.0 from source
+The 0.3.0 wheels follow on PyPI after the release. Until `pip index versions axionmultiphysics` lists 0.3.0,
+`pip install axionmultiphysics` installs 0.1.0, whose API lacks the 0.2.0 and 0.3.0 features, and we install 0.3.0 from source
 ([installation](https://github.com/bsafdi/axionMultiPhysics/blob/main/docs/guides/install.md#build-and-installation)).
 Once the wheels are listed, we install the wheel from PyPI with meshing and notebook support. The wheels are planned for
-Linux x86_64 and macOS (x86_64 and arm64), CPython 3.10–3.14; 0.2.0 itself was built and tested on Linux x86_64 only:
+Linux x86_64 and macOS (x86_64 and arm64), CPython 3.10–3.14; 0.2.0 and 0.3.0 were built and tested on Linux x86_64 only:
 
 ```bash
 pip install "axionmultiphysics[mesh,notebook]"

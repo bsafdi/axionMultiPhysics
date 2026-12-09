@@ -123,8 +123,12 @@ def test_persistent_with_iron_converges(tmp_path):
     assert c["flux_linkage_Wb"] == pytest.approx(0.05, rel=1e-7)
     assert c["current_A"] > 0
     assert not rp.data["warnings"]
-    # the iron force is a Maxwell-stress estimate, and the force closure says so
-    assert any("nonlinear iron" in x for x in rp.forces["closure"].get("caveats", [])), rp.forces["closure"]
+    # the iron is an isolated body: its force is the volume form of the Maxwell stress (docs/physics/forces.md), the
+    # closure holds (measured on lr8: 2.7e-6 of the largest force) and carries no caveat of the surface form, which
+    # only a body in contact with another source of stress keeps
+    assert rp.forces["iron:core"]["method"].startswith("volume"), rp.forces["iron:core"]
+    assert not any("surface form" in x for x in rp.forces["closure"].get("caveats", [])), rp.forces["closure"]
+    assert abs(rp.forces["closure"]["relative"]) < 3e-5, rp.forces["closure"]
 
 
 def test_persistent_loop_screens_background(tmp_path):
@@ -213,11 +217,11 @@ def test_iron_filled_toroid_memory_is_linear(tmp_path):
     assert out["B_core"] == pytest.approx(B_ref, rel=1e-6)
 
 
-def test_sheet_with_poloidal_pickup_rejected():
+def test_sheet_with_poloidal_pickup_rejected(tmp_path):
     d = axmp.template("core")
     d.doc["curves"] = [{"name": "s", "path": {"segment": [[1.5, -0.5], [1.5, 0.5]]}, "material": "nb"}]
     with pytest.raises(Exception, match="sheet"):
-        d.solve("/tmp/axmp_should_not_run", verbose=0)
+        d.solve(tmp_path / "should_not_run", verbose=0)
 
 
 # ---------------------------------------------------------------- sharp corners

@@ -30,7 +30,8 @@ designs; it is not a construction estimate.
 We ask that the paper above be cited in work that uses axionMultiPhysics. The software itself is archived on Zenodo and
 can be cited with the metadata in [CITATION.cff](https://github.com/bsafdi/axionMultiPhysics/blob/main/CITATION.cff).
 The DOI [10.5281/zenodo.24298305](https://doi.org/10.5281/zenodo.24298305) always resolves to the newest version;
-each release also has its own DOI (0.1.0: [10.5281/zenodo.24298306](https://doi.org/10.5281/zenodo.24298306)).
+each release also has its own DOI (0.1.0: [10.5281/zenodo.24298306](https://doi.org/10.5281/zenodo.24298306);
+0.2.0: [10.5281/zenodo.24409995](https://doi.org/10.5281/zenodo.24409995)).
 
 ```bibtex
 @article{Benabou2026,
@@ -45,7 +46,7 @@ each release also has its own DOI (0.1.0: [10.5281/zenodo.24298306](https://doi.
 @software{axionMultiPhysics,
   author  = {Benabou, Joshua N. and Foster, Joshua W. and Safdi, Benjamin R.},
   title   = {axionMultiPhysics},
-  version = {0.2.0},
+  version = {0.3.0},
   year    = {2026},
   doi     = {10.5281/zenodo.24298305},
   url     = {https://github.com/bsafdi/axionMultiPhysics}

@@ -11,6 +11,7 @@ from typing import Sequence
 import numpy as np
 
 from . import scan
+from ._kinds import SOFT_MAGNETIC, material_kind
 
 
 def _plt():
@@ -105,7 +106,7 @@ def section(scene: dict, quantity: str = "Bmag", log: bool = False, ax=None, lin
             continue
         RV = _decode(reg["triangles"]["vertices"]).astype(float)
         RI = _decode(reg["triangles"]["indices"]).astype(int)
-        if reg["role"] in ("superconductor", "iron", "conductor"):
+        if material_kind(reg["role"]) in ("superconductor", SOFT_MAGNETIC, "conductor"):
             for sgn in (1, -1):
                 ax.tripcolor(mtri.Triangulation(sgn * RV[:, 0], RV[:, 1], RI), np.zeros(len(RV)),
                              cmap="Greys", vmin=-1, vmax=3, shading="flat")

@@ -86,6 +86,16 @@ void Elasticity::set_pressure(std::vector<PressureFace> faces, PressureFn p) {
   pfn_ = std::move(p);
 }
 
+void Elasticity::set_traction(std::vector<PressureFace> faces, TractionFn t) {
+  tfaces_ = std::move(faces);
+  tfn_ = std::move(t);
+}
+
+void Elasticity::interior_stress(int e, const PointEval& pe, double tau[4]) const {
+  for (int k = 0; k < 4; ++k) tau[k] = 0.0;
+  if (roles_[e].solid && roles_[e].interior_stress && tau_) tau_(e, pe, tau);
+}
+
 double Elasticity::von_mises(double srr, double szz, double stt, double srz) {
   const double a = srr - szz, b = szz - stt, c = stt - srr;
   return std::sqrt(0.5 * (a * a + b * b + c * c) + 3.0 * srz * srz);
@@ -121,6 +131,14 @@ void Elasticity::stress(const ElasticSolution& s, int e, const PointEval& pe, do
   szz = ro.lambda * tr + 2.0 * ro.mu * ezz - s0;
   stt = ro.lambda * tr + 2.0 * ro.mu * ett - s0;
   srz = ro.mu * grz;
+  if (ro.interior_stress && tau_) {
+    double tau[4];
+    tau_(e, pe, tau);
+    srr += tau[0];
+    szz += tau[1];
+    stt += tau[2];
+    srz += tau[3];
+  }
 }
 
 ElasticSolution Elasticity::solve(int verbose) {
@@ -222,6 +240,12 @@ ElasticSolution Elasticity::solve(int verbose) {
         Eigen::Vector4d sth(s0, s0, s0, 0.0);
         fe += wr * (B.transpose() * sth);
       }
+      if (ro.interior_stress && tau_) {  // -int tau : eps(v): no resultant, no moment
+        double tau[4];
+        tau_(e, pe, tau);
+        const Eigen::Vector4d tv(tau[0], tau[1], tau[2], tau[3]);
+        fe -= wr * (B.transpose() * tv);
+      }
       if (ro.body_force && body_) {
         double fr = 0, fz = 0;
         body_(e, pe, fr, fz);
@@ -286,7 +310,46 @@ ElasticSolution Elasticity::solve(int verbose) {
     }
   }
 
+  // ------------------------------------------------------------ traction loads
+  if (!tfaces_.empty()) {
+    const mfem::IntegrationRule& ir = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 2 * sp_.order + 6);
+    for (const auto& pf : tfaces_) {
+      int e1 = -1, e2 = -1;
+      m.GetFaceElements(pf.face, &e1, &e2);
+      AXMP_REQUIRE(pf.solid_elem == e1 || pf.solid_elem == e2,
+                  "internal: traction face does not touch the element it loads");
+      const int which = (pf.solid_elem == e1) ? 1 : 2;
+      mfem::FaceElementTransformations* FT = m.GetFaceElementTransformations(pf.face);
+      const auto& d = sp_.edofs(pf.solid_elem);
+      for (int q = 0; q < ir.GetNPoints(); ++q) {
+        const mfem::IntegrationPoint& ip = ir.IntPoint(q);
+        FT->SetAllIntPoints(&ip);
+        mfem::Vector nor(2), x(2);
+        mfem::CalcOrtho(FT->Jacobian(), nor);  // element 1 -> element 2, |nor| = dl/dxi
+        FT->Transform(ip, x);
+        const double len = nor.Norml2();
+        double nr = nor(0) / len, nz = nor(1) / len;
+        if (which == 2) { nr = -nr; nz = -nz; }  // outward normal of the loaded solid
+        double tr = 0, tz = 0;
+        if (tfn_) tfn_(pf, *FT, nr, nz, tr, tz);
+        const double wl = ip.weight * len * x(0);  // r dl
+        const mfem::IntegrationPoint& eip = which == 1 ? FT->GetElement1IntPoint() : FT->GetElement2IntPoint();
+        sp_.eval_at(pf.solid_elem, eip, pe);
+        for (size_t i = 0; i < d.size(); ++i) {
+          F(2 * d[i]) += wl * pe.N[i] * tr;
+          F(2 * d[i] + 1) += wl * pe.N[i] * tz;
+        }
+        s.applied_Fr_per_rad += wl * tr;
+        s.applied_Fz_N += 2 * pi * wl * tz;
+        s.load_scale_N += 2 * pi * wl * (std::fabs(tr) + std::fabs(tz));
+        s.axial_load_scale_N += 2 * pi * wl * std::fabs(tz);
+        comp_Fz[comp[pf.solid_elem]] += 2 * pi * wl * tz;
+      }
+    }
+  }
+
   // ------------------------------------------------------------ solve
+  s.loads_finite = F.allFinite();
   SpMat K(N, N);
   K.setFromTriplets(trip.begin(), trip.end());
   SpMat P = selection(idx, N, nfree);
@@ -367,6 +430,7 @@ ElasticSolution Elasticity::solve(int verbose) {
                    {"pressure_faces", static_cast<int>(pfaces_.size())},
                    {"relative_residual", rnorm},
                    {"seconds", timer.seconds()}};
+  if (!tfaces_.empty()) s.diagnostics["traction_faces"] = static_cast<int>(tfaces_.size());
   if (verbose > 1) log(2, strcat("  elasticity: ", nfree, " free dofs, residual ", rnorm));
   return s;
 }

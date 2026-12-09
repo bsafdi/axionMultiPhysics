@@ -52,8 +52,9 @@ inline const mfem::IntegrationRule& surface_loss_rule(int order) {
 }
 
 // The permeability on a face's field side: mu0 mu_r for linear and iron materials, mu0 otherwise. This is the
-// full-wave solve's permeability; the MQS pickup losses replace it next to nonlinear iron by the secant permeability
-// of the static field.
+// full-wave solve's permeability for these materials (a legacy law: its unbiased mu_r); the MQS pickup losses replace
+// it next to nonlinear iron by the secant permeability of the static field. An object law's field side takes its
+// full-wave tensor instead (FwSurfaceLosses::Point::object).
 inline double surface_loss_mu(const spec::Material& m) {
   const bool linear = m.kind == spec::MaterialKind::Linear || m.kind == spec::MaterialKind::Iron;
   return linear ? units::mu0 * m.mu_r : units::mu0;
@@ -112,6 +113,10 @@ class FwSurfaceLosses {
     double n[3] = {0, 0, 0};     // unit normal
     double mr = 1;               // magnetoresistance weight R_s(B) / R_s
     int slot = 0;                // surface * regions + field-side region
+    // an object magnetic law on the field side: H = nu(f, B) curl E / (i omega) with its reversible data at the static
+    // total field B (zero without a static solution), and the tangential part of H
+    const spec::Material* object = nullptr;
+    double B[3] = {0, 0, 0};
   };
   const Model3D::Impl& P_;
   mfem::ParMesh& pm_;

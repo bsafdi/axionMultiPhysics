@@ -132,8 +132,14 @@ struct ARole {
   bool master = false;     // DOFs tied to a master value psi_m (field excluded)
   int master_id = -1;
   double nu = 0;           // linear reluctivity (m/H) for integrated elements
-  const BHLaw* bh = nullptr;                 // nonlinear iron, overrides nu
+  const MagneticLaw* law = nullptr;          // nonlinear iron, overrides nu: the material's law
+  const BHLaw* bh = nullptr;                 // its isotropic view (law->isotropic()), which the 2D kernels evaluate
   std::function<double(int, const PointEval&)> nu_at;  // optional nu(element, point) (linearized RF)
+  // Optional symmetric reluctivity tensor of a linearized problem (the small-signal operator of a magnetic law about its
+  // static state) in the meridional plane: K_at(element, point, {K_rr, K_rz, K_zz}). It takes precedence over nu_at and
+  // nu in the assembly (energy (1/2) B.K B, flux K B, tangent K); nu_at, when also given, is still what marks the element
+  // as field-dependent.
+  std::function<void(int, const PointEval&, double*)> K_at;
   double J = 0;            // source azimuthal current density (A/m^2)
 };
 
@@ -169,6 +175,21 @@ struct ASolution {
   std::vector<double> residual_y, residual_circuit;
   double energy = 0;                   // stored magnetic energy (J, 3D; int H.dB for iron)
   double energy_quadratic = 0;         // 0.5 int B.H dV (J), equals energy for linear media
+  // False for a background field with a nonlinear law: the problem's functional is then the line-search merit
+  // int [w(B_bg + B[u]) - w(B_bg) - nu_vac B_bg . B[u]], which is no stored energy, so `energy` holds no energy and
+  // is not reported; energy_quadratic is the reaction's secant form 0.5 int nu(|B_bg + B[u]|) |B[u]|^2 dV.
+  bool energy_defined = true;
+  // Without a background: the co-energy int (H . B - w) (J), which equals `energy` for linear media.
+  double coenergy = 0;
+  // With a background (set_background_field and set_background_flux): the interaction potential
+  //   Pi_c = int [w(B_tot) - nu_vac |B_bg|^2 / 2 - nu_vac B_bg . B[u]] - int J . (A[u] + A_bg)
+  //          - sum (prescribed net currents x total flux) of superconducting bodies   (J)
+  // over all space: the exterior map's energy and the superconductors' elements (int nu_vac |B_bg|^2 / 2 there)
+  // included. Persistent circuits enter as the Lagrangian at the solution (their windings' currents are its
+  // multipliers, so they carry no source term). Its parts: the exterior map's energy beyond the domain radius, the
+  // superconductors' elements, and -int J . A_bg of the driven windings.
+  bool has_interaction_potential = false;
+  double interaction_potential = 0, ip_exterior = 0, ip_superconductors = 0, ip_windings_background = 0;
   json diagnostics;
 };
 
@@ -184,6 +205,20 @@ struct ThinLayer {
   double thickness = 0;  // m
   int curve_index = -1;  // index in the design's `curves` (error locations)
   std::string where() const { return curve_index >= 0 ? "/curves/" + std::to_string(curve_index) : "/curves"; }
+};
+
+// Options of the static poloidal Newton solve (the `solver.static` key; docs/design_format.md, "Solver options").
+struct PoloidalNewtonOptions {
+  int max_newton = 60;                // the cap per stage
+  double newton_tol = 1e-10;          // the update test of the default stopping rule
+  double rtol = 0;                    // > 0: a stage converges at this relative residual after a step >= 1/4
+  std::string initial_guess = "zero"; // "zero", "transparent", "linear" or "secant_background"
+  bool automatic = true;              // continuation "auto"; else the explicit schedule `factors`
+  std::vector<double> factors;
+  bool continuation_given = false;    // the document wrote the continuation (it is then always recorded)
+  bool record = false;                // diagnostics["newton"]: the stages, the final merit, the law statistics
+  bool keep_no_step = false;          // a line search that finds no step keeps the iterate (line_search_collapsed)
+  std::function<std::string(int)> region_of;  // element -> region name (the law statistics)
 };
 
 class PoloidalProblem {
@@ -202,10 +237,19 @@ class PoloidalProblem {
   // region_of(e) names element e's region for error messages (optional).
   void set_thin_layers(const std::vector<ThinLayer>& layers,
                        const std::function<std::string(int)>& region_of = nullptr);
-  // Background field B_bg(r, z) of a reduced (scattered-field) formulation: linear magnetic regions and
-  // thin layers respond to it.  Without this call they do not see the background.
+  // Background field B_bg(r, z) of a reduced (scattered-field) formulation: linear magnetic regions and thin layers
+  // respond to it through a constant load; elements with a nonlinear law evaluate the law at the total field
+  // B_bg + B[u] (magnetization form, F = H(B_bg + B[u]) - nu_vac B_bg).  Without this call nothing sees the background.
   void set_background_field(std::function<void(double, double, double&, double&)> Bbg) { bg_B_ = std::move(Bbg); }
+  // The background's flux function psi_bg(r, z) = r A_bg,phi (Wb/rad), for the windings' term -int J . A_bg of the
+  // interaction potential (ASolution::interaction_potential, computed when both background calls were made).
+  void set_background_flux(std::function<double(double, double)> psi) { bg_psi_ = std::move(psi); }
   ASolution solve(int verbose = 0, double newton_tol = 1e-10, int max_newton = 60);
+  // One or more Newton stages at drive factors (newton_continuation.hpp), the initial guess, the stopping rule and the
+  // record of `o`. diagnostics as solve() above (of the stage that produced the returned state), and with o.record
+  // diagnostics["newton"]: the initial guess, the stages, the totals, the reason, the directional-derivative check of
+  // a collapse and the law statistics of the returned state.
+  ASolution solve(const PoloidalNewtonOptions& o, int verbose = 0);
   // Per-layer diagnostics of a solution (empty array without layers).
   json thin_layer_report(const ASolution& s) const;
   // DOFs of element e in this problem's numbering (the space's, plus the layer copies).
@@ -247,7 +291,12 @@ class PoloidalProblem {
   struct Assembled;   // assembled operator, gradient and energies at one state
   struct Tangent;     // cached factorization for adjoint solves
   std::unique_ptr<Reduction> reduce() const;
-  void assemble_at(const Reduction& R, const Eigen::VectorXd& u, bool want_K, Assembled& out) const;
+  // guess > 0: the elements with a law are linear, at the reluctivity of an initial guess (1 vacuum, 2 the material's
+  // mu_r, 3 the law's secant at the background), with the background's linear load
+  void assemble_at(const Reduction& R, const Eigen::VectorXd& u, bool want_K, Assembled& out, int guess = 0) const;
+  json law_statistics(const Reduction& R, const Eigen::VectorXd& u, const std::function<std::string(int)>& region_of) const;
+  // whether every law value (H, dH/dB, w) at the quadrature points of the law elements is finite at the state u
+  bool law_finite_at(const Reduction& R, const Eigen::VectorXd& u) const;
   ASolution outputs(const Reduction& R, const Eigen::VectorXd& y, const Eigen::VectorXd& Icur) const;
   void residual_impl(const Reduction& R, const Eigen::VectorXd& y, const Eigen::VectorXd& Icur,
                      std::vector<double>& g, std::vector<double>& gc) const;
@@ -270,6 +319,7 @@ class PoloidalProblem {
   std::vector<LayerFace> lfaces_;
   std::vector<int> layer_end_;        // space DOF -> layer whose unsplit end it is, else -1 (empty: no layers)
   std::function<void(double, double, double&, double&)> bg_B_;
+  std::function<double(double, double)> bg_psi_;
   void layer_pivot_guard(double min_pivot) const;  // throws when the layered system is not positive definite
   int outer_attr_ = 0;
   double Rb_ = 0, center_z_ = 0;

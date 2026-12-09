@@ -56,13 +56,13 @@ The sigma_zz residual is a thickness effect, not an end effect: at t/R = 0.02 it
 
 A zero-field-cooled niobium tube (inner radius 0.5 m, length 8.0 m) inside a longer solenoid. The tube screens its bore (B_bore < 1e-9 T), so it feels the external pressure p = B^2/2 mu0. The reference is the **exact** thick-wall Lamé solution for an external pressure with free ends, k = -p b^2/(b^2 - a^2), sigma_tt = k (1 + a^2/r^2), sigma_rr = k (1 - a^2/r^2), whose thickness mean is exactly -p b/t. The membrane form -p Rm/t is kept beside it: using Rm instead of the outer radius b is what made this comparison look 0.5-2 % off.
 
-| t/R | B outside [T] | p [Pa] | max rel. err sigma_tt | max \|d sigma_rr\|/p | mean hoop FE [Pa] | exact -p b/t [Pa] | rel. | membrane -p Rm/t | rel. | F_z assembly [N] | F_z from `forces[]` [N] | rel. |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 0.04 | 0.10449 | 4344.6 | 1.24e-04 | 6.55e-03 | -112951 | -112960 | -7.76e-05 | -110788 | +1.95e-02 | -152.884 | -153.161 | -1.8e-03 |
-| 0.02 | 0.10449 | 4344.4 | 3.46e-05 | 3.28e-03 | -221562 | -221565 | -1.69e-05 | -219393 | +9.88e-03 | 96.7304 | 96.6088 | +1.3e-03 |
-| 0.01 | 0.10448 | 4343.8 | 3.37e-05 | 1.64e-03 | -438728 | -438719 | +2.07e-05 | -436547 | +5.00e-03 | -60.119 | -60.1338 | -2.5e-04 |
+| t/R | B outside [T] | p [Pa] | max rel. err sigma_tt | max \|d sigma_rr\|/p | mean hoop FE [Pa] | exact -p b/t [Pa] | rel. | membrane -p Rm/t | rel. | F_z assembly [N] | F_z of the distributed load [N] | rel. | reported force F_z [N] |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.04 | 0.10449 | 4344.6 | 1.24e-04 | 6.55e-03 | -112951 | -112960 | -7.76e-05 | -110788 | +1.95e-02 | -152.884 | -153.161 | -1.8e-03 | -0.436 |
+| 0.02 | 0.10449 | 4344.4 | 3.46e-05 | 3.28e-03 | -221562 | -221565 | -1.69e-05 | -219393 | +9.88e-03 | 96.7304 | 96.6088 | +1.3e-03 | 0.0388 |
+| 0.01 | 0.10448 | 4343.8 | 3.37e-05 | 1.64e-03 | -438728 | -438719 | +2.07e-05 | -436547 | +5.00e-03 | -60.119 | -60.1338 | -2.5e-04 | -0.00192 |
 
-The axial column is the independent cross-check: the same surface integral computed by the Maxwell-pressure post-processing of `cpp/src/model.cpp` (different quadrature order).
+The axial columns are the independent cross-check of the load: the same surface traction integrated in `forces.distributions` (another quadrature). The tube is centred, so its exact axial force is zero: the applied net load (the traction's resultant) carries the surface form's discretization error, while the reported force (`forces["superconductor:sh"].Fz_N`, the volume form of the Maxwell stress, docs/physics/forces.md) is 3e-05 to 3e-03 of it.
 
 ## 3b. Zero-thickness superconducting sheet: the load it transmits
 
@@ -91,13 +91,13 @@ u_z is reported relative to the component's volume-weighted mean, which for this
 
 Default parameters, `mechanics: {cooldown: true}`, built-in `winding` (smeared isotropic composite, E = 80 GPa, alpha = 3.0e-3), `nb` (E = 105 GPa, alpha = 1.43e-3) and `copper` (E = 130 GPa, alpha = 3.26e-3). These are engineering sanity numbers, not a design: the structures are unsupported, so only the cooldown and the magnetic loads act.
 
-`results["forces"]` reports F_z for windings and superconductors but only the radial resultant of windings, so the axial sum is the complete cross-check of the load assembly; the radial residual is the superconductor surface pressure, which `forces` does not report.
+The applied axial load is the windings' Lorentz force plus the superconductors' surface traction, whose net values are the windings' `Fz_N` and the superconductors' `forces.distributions.<body>.Fz_N`: their sum is the cross-check of the load assembly, to the difference between the two quadratures of the traction (the distributions use another one). The superconductors' reported force (the volume form of the Maxwell stress) is listed beside their load: the difference is the traction's discretization error, which the applied net load carries. `forces` reports only the radial resultant of windings, so the radial residual is the superconductor surface pressure.
 
-| template | applied F_z [N] | sum forces[] F_z [N] | residual [N] | applied radial [N/rad] | windings [N/rad] | superconductors [N/rad] | equilibrium round-off |
-|---|---|---|---|---|---|---|---|
-| toroid | -2.55308e-10 | -2.5644e-10 | +1.1e-12 | -10591.6 | -10591.6 | 0 | 1.4e-15 |
-| solenoid | 0.337364 | 0.337364 | -4.5e-12 | 182006 | 182006 | 0 | 1.5e-15 |
-| core | -8.41303 | -8.41303 | +5.6e-10 | 152468 | 111403 | 4.106e+04 | 1.9e-13 |
+| template | applied F_z [N] | windings + superconductor loads F_z [N] | residual [N] | superconductor load F_z [N] | superconductor force F_z [N] | applied radial [N/rad] | windings [N/rad] | superconductors [N/rad] | equilibrium round-off |
+|---|---|---|---|---|---|---|---|---|---|
+| toroid | -2.55308e-10 | -2.5644e-10 | +1.1e-12 | -1.283e-41 | 8.156e-42 | -10591.6 | -10591.6 | 0 | 1.4e-15 |
+| solenoid | 0.337364 | 0.337364 | -2.5e-12 | 0 | 0 | 182006 | 182006 | 0 | 1.5e-15 |
+| core | -8.41303 | -8.41314 | +1.1e-04 | -8.731 | 0.03935 | 152468 | 111403 | 4.106e+04 | 1.9e-13 |
 
 | template | loaded windings | pressurised bodies | superconductor surface field [T] |
 |---|---|---|---|
@@ -171,7 +171,7 @@ A wall r = 0.4..0.5 m, height 1.0 m, k = 10 W/(m K), carried between a sink at 4
 | superconductor surface pressure, sigma_tt(r) | exact thick-wall Lamé | 3e-05 |
 | superconductor surface pressure, thickness mean | exact -p b/t | 2e-05 |
 | superconducting SHEET load on a structure | exact thick-wall Lamé | 1e-04 |
-| superconductor axial load vs forces[] | independent code path | 2e-03 |
+| superconductor axial load vs its distributed load | independent quadrature | 2e-03 |
 | free cooldown displacement | exact | 4e-13 |
 | free cooldown stress | zero | 7e-13 of E alpha |
 | axial equilibrium closure | exact identity | 5e-11 |

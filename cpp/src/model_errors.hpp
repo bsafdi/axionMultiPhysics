@@ -100,6 +100,25 @@ inline constexpr const char* law_unknown_kind = "law.unknown_kind";
 inline constexpr const char* law_unknown_field = "law.unknown_field";
 inline constexpr const char* law_unknown_option = "law.unknown_option";
 inline constexpr const char* law_table_invalid = "law.table_invalid";
+inline constexpr const char* law_not_applicable = "law.not_applicable";
+inline constexpr const char* law_not_monotone = "law.not_monotone";
+inline constexpr const char* law_below_vacuum = "law.below_vacuum";
+inline constexpr const char* law_units_suspect = "law.units_suspect";
+inline constexpr const char* law_ends_before_saturation = "law.ends_before_saturation";
+inline constexpr const char* law_initial_slope_mismatch = "law.initial_slope_mismatch";
+inline constexpr const char* law_initial_slope_undetermined = "law.initial_slope_undetermined";
+inline constexpr const char* law_extrapolated = "law.extrapolated";
+inline constexpr const char* law_small_signal_unmodelled = "law.small_signal_unmodelled";
+inline constexpr const char* law_reversible_data_limits = "law.reversible_data_limits";
+inline constexpr const char* law_reversible_data_required = "law.reversible_data_required";
+inline constexpr const char* law_continued = "law.continued";
+inline constexpr const char* law_parameter_invalid = "law.parameter_invalid";
+inline constexpr const char* law_expression_invalid = "law.expression_invalid";
+inline constexpr const char* law_temperature_out_of_range = "law.temperature_out_of_range";
+inline constexpr const char* law_not_smooth = "law.not_smooth";
+inline constexpr const char* law_construction_slow = "law.construction_slow";
+inline constexpr const char* law_plugin_refused = "law.plugin_refused";
+inline constexpr const char* law_plugin_not_allowed = "law.plugin_not_allowed";
 // the route-level checks of the validation
 inline constexpr const char* geometry_order_exceeds_field_order = "model.geometry_order_exceeds_field_order";
 inline constexpr const char* geometry_order_not_offered = "model.geometry_order_not_offered";
@@ -176,6 +195,44 @@ inline constexpr const char* duplicate_key = "json.duplicate_key";
 inline constexpr const char* arc_span = "geometry.arc_span";
 inline constexpr const char* arc_degenerate = "geometry.arc_degenerate";
 inline constexpr const char* arc_negative_r = "geometry.arc_negative_r";
+// a background field with magnetic regions in the electromagnetic engines: the edge of a grid inside magnetic
+// material, a bilinear grid, the two indicators of a design with a nonlinear law, and its undefined stored energy
+inline constexpr const char* background_grid_edge = "background.grid_edge_in_magnetic_region";
+inline constexpr const char* background_bilinear_grid = "background.bilinear_grid";
+inline constexpr const char* background_not_curl_free = "background.not_curl_free";
+inline constexpr const char* background_cancellation = "background.cancellation";
+inline constexpr const char* background_magnetic_region_outside_grid = "background.magnetic_region_outside_grid";
+// the general background kinds: the pickup flux and its exterior term, the axisymmetric engine's admissibility, sources
+// near material, the size of a potential grid, sums
+inline constexpr const char* background_psi_not_established = "background.psi_not_established";
+inline constexpr const char* background_not_axisymmetric = "background.not_axisymmetric";
+inline constexpr const char* background_psi_exterior_truncated = "background.psi_exterior_truncated";
+inline constexpr const char* background_div_check = "background.div_check";
+inline constexpr const char* background_psi_term_excluded = "background.psi_term_excluded";
+inline constexpr const char* background_source_near_material = "background.source_near_material";
+inline constexpr const char* background_source_in_material = "background.source_in_material";
+inline constexpr const char* background_grid_too_large = "background.grid_too_large";
+inline constexpr const char* background_sum_unsupported = "background.sum_unsupported";
+inline constexpr const char* background_dipole_in_domain = "background.dipole_in_domain";
+inline constexpr const char* static_energy_undefined = "static.energy_undefined";
+// the bias of the gauge mass of the 3D static solve of a design with a background and a nonlinear law
+inline constexpr const char* static_gauge_bias = "static.gauge_bias";
+// the mechanics of a structural region that is magnetic and carries current
+inline constexpr const char* mechanics_magnetic_current_region = "mechanics.magnetic_current_region";
+// the magnetic net load of a body or a bonded cluster corrected to its reported force by more than 1e-3 of its scale
+inline constexpr const char* mechanics_net_load_correction = "mechanics.net_load_correction";
+// a cluster of touching bodies only some of whose bodies are structural: their applied load is the surface split
+inline constexpr const char* mechanics_cluster_partly_structural = "mechanics.cluster_partly_structural";
+// a mechanics whose loads are not finite (its magnetic loads take a law that is not finite at the static field)
+inline constexpr const char* mechanics_load_not_finite = "mechanics.load_not_finite";
+// forces on bodies: a magnetic body's surface-form fallback, the split of a cluster of touching bodies, a squeezed layer
+inline constexpr const char* forces_surface_form = "forces.surface_form";
+inline constexpr const char* forces_contact_split = "forces.contact_split";
+inline constexpr const char* forces_layer_squeezed = "forces.layer_squeezed";
+// thin surfaces of the 3D static engine: a surface mesh that its crack cannot split, and a partition that cannot keep
+// the two faces of every pair on one rank (thin_surface3d.hpp)
+inline constexpr const char* surface_underresolved = "surface.underresolved";
+inline constexpr const char* surface_partition_failed = "surface.partition_failed";
 }  // namespace codes
 
 // One row of the table of codes: the finding kinds it is raised as (space separated, out of error, unavailable,
@@ -185,6 +242,9 @@ struct CodeInfo {
   const char* kinds;
   const char* summary;
   bool reserved;
+  // The documents the code is raised for, space separated, in this order: "model" (a document with a physics section)
+  // and "em" (an electromagnetic design, a document without one).
+  const char* paths = "model";
 };
 
 // The table of the codes of the model path, one row per constant of namespace codes.  The reference page
@@ -234,17 +294,36 @@ inline std::vector<CodeInfo> code_table() {
       {c::material_block_incomplete, "error", "A material block without the key it needs (a thermal block without k_W_mK, a fluid block without mu_Pa_s).", false},
       {c::material_expansion_ambiguous, "error", "A material with both mechanical.alpha (the total contraction strain) and mechanical.alpha_1_K (the coefficient per kelvin).", false},
       {c::material_conductivity_ambiguous, "error", "A material with sigma_S_m at the material level and in its electric block, with different values.", false},
-      {c::law_range_missing, "error", "A property law without the validity range of a field it reads.", false},
-      {c::law_unknown_kind, "error", "A property law that is neither an expression nor a table.", false},
-      {c::law_unknown_field, "error", "A property law of a field that no physics publishes.", false},
-      {c::law_unknown_option, "error", "An interpolation or out_of_range value that a property law does not have.", false},
-      {c::law_table_invalid, "error", "A table law with too few points, lists of different length, abscissae that do not increase, more than one field, or a tabulated value outside the range its property allows.", false},
+      {c::law_range_missing, "error", "A property law without the validity range of a field it reads; for a magnetic law, an expression law without its range, or an effective curve of a base law without a data end and without a range.", false, "model em"},
+      {c::law_unknown_kind, "error", "A property law that is neither an expression nor a table, or a magnetic law (the object form of a material's bh) whose kind is not registered.", false, "model em"},
+      {c::law_unknown_field, "error", "A property law of a field that no physics publishes (the fields are T, p, B_mag, H_mag and c_<species>).", false, "model em"},
+      {c::law_unknown_option, "error", "An interpolation or out_of_range value that a property law does not have; for a magnetic table, an interpolation, out_of_range, repair or curve value it does not offer (clamp and linear are refused with their reasons); also an unknown `gives` of an expression law, `interpolation` of a temperature family, `method` or `sinusoidal` of an effective curve, an `out_of_range` that an expression or effective law does not have, and a small-signal model that does not exist", false, "model em"},
+      {c::law_table_invalid, "error", "A table law with too few points, lists of different length, abscissae that do not increase, more than one field, or a tabulated value outside the range its property allows; for a magnetic table, also a second column that is missing or doubled, a negative field, a remanent origin, no magnetization, a resolution key that is not a column, an approach-to-saturation tail that is not admissible, or a table that could not be resampled; also an effective curve that is not admissible at some amplitude (the node guard), could not be computed to 1e-13 or could not be resampled; for reversible small-signal data, a frequency or field column that does not increase, values of the wrong shape, a negative imaginary part (an active material), a non-positive real part at the lowest frequency, lossless data whose real part changes sign between neighbouring rows or columns (the interpolant passes through mu = 0), or tables along and across the bias that differ at B = 0", false, "model em"},
+      {c::law_not_applicable, "error", "An object bh on a material that is not of kind soft_magnetic (or its older name iron), a bh key of the string forms (B, H, B_sat) beside an object bh, or Ms_A_m without out_of_range \"approach_to_saturation\"; also a temperature family or effective curve nested where only a single law is allowed, a member's `at_T_K`, an `at_T_K` without `T_K`, an expression of a field other than B_mag or H_mag, `--repair` of a law that is not a table, the law report of a material that is not of kind soft_magnetic, and reversible small-signal data with a model other than \"reversible\"", false, "model em"},
+      {c::law_not_monotone, "error", "A magnetic table whose H rows do not increase, or whose B column falls by more than its resolution; also an expression law whose H (or B) decreases or is flat at a sample point.", false, "model em"},
+      {c::law_below_vacuum, "error warning", "A magnetic table whose magnetization M = B/mu0 - H falls (the curve would be less permeable than vacuum), by more than the table's resolution (an error, with the rows and the resolution that would accept it); a warning when a fall is repaired on request (repair \"monotone_fit\"), or when the monotone fit within the resolution replaced more than max(3, 10 %) of the rows; also a Brauer law with k1 + k3 >= 1/mu0 and an expression law less permeable than vacuum at the origin", false, "model em"},
+      {c::law_units_suspect, "warning", "A magnetic table whose initial relative permeability exceeds 2e6 or whose saturation polarization exceeds 4 T: a plausibility limit, usually a unit error (B in gauss or mT, H in kA/m); also every analytic, expression and temperature law (not an effective curve), at its own pointer, members included.", false, "model em"},
+      {c::law_ends_before_saturation, "warning", "A magnetic table that ends where its differential relative permeability is still above 10 or its logarithmic slope d ln M / d ln H above 0.05: the data stop in the knee and the law beyond them is its continuation.", false, "model em"},
+      {c::law_initial_slope_mismatch, "error", "A material-level mu_r beside an object bh that differs by more than 10 % from the initial relative permeability of the table; also a material-level mu_r beside any other object law", false, "model em"},
+      {c::law_initial_slope_undetermined, "warning", "A magnetic table whose initial slope is not determined by its rows (exactly 1, or the first row already carries more than a tenth of the magnetization): every linear and small-signal analysis of the material uses it.", false, "model em"},
+      {c::law_extrapolated, "warning", "A converged static field that exceeds the data of an object magnetic table at some quadrature points, where the law's continuation was used (with out_of_range \"error\" the results are marked law_out_of_range and the command exits with status 3).", false, "em"},
+      {c::law_small_signal_unmodelled, "warning", "A pickup (small-signal) problem through a region of an object magnetic law without reversible data whose curve is \"anhysteretic\" or \"unknown\" (the default), at any bias, zero included, or \"normal\" or \"initial\" under a static bias above 1 % of the saturation polarization or where the curve's slope differs from its initial permeability by more than 5 %: the small-signal permeability is taken from the static law (its tangent, or its secant), which such data do not determine (under bias the curve's slope is an upper bound on the reversible permeability). Legacy string laws never raise it.", false, "em"},
+      {c::law_reversible_data_limits, "warning", "Reversible small-signal data used where they say little: the lowest-frequency row, which the quasi-static pickup problems read, has |im/re| above 0.1, or the static |B| of the material exceeds the tables' last column (held constant beyond it); in a full-wave sweep, the static |B| beyond the last column.", false, "em"},
+      {c::law_reversible_data_required, "error", "A full-wave sweep (a frequency list, f_min/f_max, or a 3D adaptive band) through a region of an object magnetic law without reversible small-signal data (bh.small_signal model \"reversible\") whose frequency rows cover every swept frequency: the static law's tangent and secant hold only well below the material's relaxation frequencies, which full-wave sweeps reach.", false, "em"},
+      {c::law_continued, "warning", "A magnetic law of a soft-magnetic material that is cut where its differential permeability falls to that of vacuum (Brauer, Marrocco, an expression law) and continued from there with slope 1/mu0 (constant magnetization); the finding carries the cut, its H and the saturation polarization.", false, "model em"},
+      {c::law_parameter_invalid, "error", "A parameter of an analytic, expression, temperature or effective magnetic law outside its domain, or a pair of alternative keys (Ms_A_m or Js_T, a_A_m or mu_r_initial) given both or neither; also a range that is not [0, x], temperatures that do not increase, and an effective range beyond the data of its base law.", false, "model em"},
+      {c::law_expression_invalid, "error", "An expression law that is longer than 4096 characters, not finite at a sample point or at a Gauss node of its energy table, not zero at the origin, or whose energy integral is not positive on an interval of its table.", false, "model em"},
+      {c::law_temperature_out_of_range, "error", "An operating temperature at_T_K outside the temperatures of a temperature family's curves (laws are not extrapolated in temperature), or an at_T_K that is not the T_K of a single law's data.", false, "model em"},
+      {c::law_construction_slow, "warning", "A magnetic law whose construction (an effective curve on a table or a temperature family of tables) took longer than the budget of 10 s; every parse of the document pays it again unless the law is still in the cache.", false, "model em"},
+      {c::law_plugin_refused, "error", "A magnetic-law plug-in (\"bh\": {\"law\": \"plugin\"}) that a solve with plug-ins enabled could not load or that failed a load-time check, with details.check naming the step (open, sha256, entry, descriptor, descriptor_size, abi_version, declarations, reserved, create, range, finite, zero, isotropic_consistency, tangent, symmetry, energy, admissibility, thread_safety) and the measured defect; validate lists every plug-in law as a deferred finding of this code, since only such a solve loads it.", false, "model em"},
+      {c::law_plugin_not_allowed, "error", "A design with a magnetic-law plug-in solved without the explicit switch (`axmp solve --allow-plugins`, Design.solve(allow_plugins=True)), or through any other entry point that solves (scan, sweeps, sensitivities, optimization, the MCP server), none of which loads plug-ins: loading a plug-in runs its code; also the cross-section and imported-mesh full-wave solvers, which never load one, and the MCP server's tools for any design that names one unless the server was started with --accept-plugin-designs.", false, "em"},
+      {c::law_not_smooth, "error warning", "A knee law, whose differential permeability jumps at B_sat (a C0 law that can make Newton's method cycle): an error unless allow_c0 is true, then a warning.", false, "model em"},
       {c::geometry_order_exceeds_field_order, "error deferred", "A geometry order above the field order of an instance; deferred to the reading of the file for an imported mesh.", false},
       {c::geometry_order_not_offered, "error deferred", "Geometry order 2 with an option value that needs straight elements (SUPG of a heat instance); deferred to the reading of the file for an imported mesh.", false},
       {c::geometry_order_lowered, "warning", "The default geometry order is lowered to 1 by a P1 instance, or by an option that needs straight elements, in a model with curved boundaries.", false},
       {c::element_type_not_offered, "deferred", "An imported mesh on a route whose engine takes triangles only; checked when the file is read.", false},
       {c::beta_feature, "warning", "A physics type, a coupling term or a route of the document is beta.", false},
-      {c::route_not_implemented, "unavailable", "The document is valid and this version cannot solve it: its route is not implemented yet, or no route exists for its combination of physics, coupling terms, geometry and study type; also the refusal of solving a model document, and of meshing a 3D model document, one on an imported mesh, or (in Python) one with no geometry, which this version does not do.", false},
+      {c::route_not_implemented, "unavailable", "The document is valid and this version cannot solve it: its route is not implemented yet, or no route exists for its combination of physics, coupling terms, geometry and study type; also the refusal of solving a model document, and of meshing a 3D model document, one on an imported mesh, or (in Python) one with no geometry, which this version does not do. For an electromagnetic design: a combination this version still refuses, decided by the document (`validate` refuses it): the critical-state analysis with a background field and a nonlinear magnetic law, persistent circuits with a nonlinear magnetic law in 3D, full-wave eigenmodes through a region of an object magnetic law, and a 3D PML layer region of one, and full wave (both engines) with a background off the default path (anything but a uniform field or an (r, z) grid about the z axis through the origin); also, at solve after loading and checking it, a magnetic-law plug-in that is not isotropic, declares a tangent that is not symmetric or declares law state (details.feature: isotropic, symmetric_tangent, state_size).", false, "model em"},
       {c::route_law_not_offered, "error", "A property law of a field in a property that a route of this version takes as a constant.", false},
       {c::route_domains_must_coincide, "error", "Two instances of a route that solves them on one mesh have different domains.", false},
       {c::physics_material_block_missing, "error", "A region in a physics whose material lacks the data the route needs; also an instance that no region can take part in.", false},
@@ -287,21 +366,47 @@ inline std::vector<CodeInfo> code_table() {
       {c::output_boundary_not_in_domain, "error", "An output of a physics on a boundary that lies outside the domain of that physics.", false},
       {c::output_force_on_interior, "error", "A force or torque on a boundary interior to the domain of its flow, where the engine has no reaction.", false},
       {c::physics_option_not_offered, "error", "An option value that a route refuses, for a physics that is neither a flow nor a heat instance; no route of this version refuses one.", true},
-      {c::patch_operation_failed, "error", "An operation of a patch (RFC 6902) that cannot be applied: a path that does not exist, a test that does not hold, an unknown operation or a malformed one; the document is unchanged.", false},
+      {c::patch_operation_failed, "error", "An operation of a patch (RFC 6902) that cannot be applied: a path that does not exist, a test that does not hold, an unknown operation or a malformed one; the document is unchanged.", false, "model em"},
       {c::route_single_rank, "unavailable", "A route that runs on one MPI rank, asked to run on several.", true},
       {c::route_table_out_of_date, "error", "An engine refused what validation accepted: a defect of the route table, not of the document.", true},
       {c::mesh_export, "error", "The meshed model or an exporter of an instance mesh met what a valid document never produces (a boundary face of an instance without an atom, mesher files that disagree with the library's resolution of the boundaries, a curved mesh for a P1 chemistry field or for a route that needs straight elements): a defect of the program, not of the document.", false},
-      {c::mesh_tangled, "error", "A 2D mesh with curved (order-2) elements of which one is tangled (its Jacobian determinant changes sign, vanishes or is inverted against the other elements of its region), refused where the mesh file is read, before anything is solved; electromagnetic designs and imported mesh files raise it too.", false},
+      {c::mesh_tangled, "error", "A 2D mesh with curved (order-2) elements of which one is tangled (its Jacobian determinant changes sign, vanishes or is inverted against the other elements of its region), refused where the mesh file is read, before anything is solved; electromagnetic designs and imported mesh files raise it too.", false, "model em"},
       {c::requires_fluids, "unavailable", "An instance mesh handed to the fluids engines (im.fluids_mesh()) in a build without the fluids module: a wheel from PyPI or the sequential source build; the MPI source build has it.", false},
-      {c::requires_mesher, "unavailable", "A model document with a geometry in an installation whose mesher does not run: a wheel installed without the mesh extra, or a mesher whose libraries are missing; the validation reports it, and the commands that mesh refuse the document. `Design.export_gdml` refuses with it a mesher that cannot be run or loaded.", false},
+      {c::requires_mesher, "unavailable", "A model document with a geometry in an installation whose mesher does not run: a wheel installed without the mesh extra, or a mesher whose libraries are missing; the validation reports it, and the commands that mesh refuse the document. `Design.export_gdml` refuses with it a mesher that cannot be run or loaded.", false, "model em"},
       {c::mesh_generation_failed, "error", "The mesher ran and failed on the geometry of a model document: the message carries the mesher's error and the hint the path of its log.", false},
       {c::shape_not_offered, "error", "A contour with an elliptical segment in an enabled region of a model document: the bounded meshes take lines and circular arcs.", false},
-      {c::section_needs_physics, "error", "A section of a model document (domains, boundaries, reactions, couplings, study or outputs) in a document without a physics section.", false},
+      {c::section_needs_physics, "error", "A section of a model document (domains, boundaries, reactions, couplings, study or outputs) in a document without a physics section.", false, "em"},
       {c::em_only_operation, "error", "A model document given to an operation that works on electromagnetic designs only (sensitivities, optimization, the electromagnetic models, the 3D conversion).", false},
       {c::duplicate_key, "error", "A key repeated in one object of a model document's file, whose value JSON would silently replace.", false},
-      {c::arc_span, "error", "An arc path whose angles span more than one turn (2 pi radians), or are not finite; the angles of an arc are in radians.", false},
-      {c::arc_degenerate, "error", "An arc path with a radius that is not positive, or an arc shorter than 1e-7 m (radius times angle span), which the CAD kernel cannot build.", false},
-      {c::arc_negative_r, "error", "An arc path that reaches r < 0, in any electromagnetic design but a cross-section (xsec) one (a planar design on an imported mesh included) and in an axisymmetric model document: it crosses the symmetry axis or lies beyond it.", false},
+      {c::arc_span, "error", "An arc path whose angles span more than one turn (2 pi radians), or are not finite; the angles of an arc are in radians.", false, "model em"},
+      {c::arc_degenerate, "error", "An arc path with a radius that is not positive, or an arc shorter than 1e-7 m (radius times angle span), which the CAD kernel cannot build.", false, "model em"},
+      {c::arc_negative_r, "error", "An arc path that reaches r < 0, in any electromagnetic design but a cross-section (xsec) one (a planar design on an imported mesh included) and in an axisymmetric model document: it crosses the symmetry axis or lies beyond it.", false, "model em"},
+      {c::background_grid_edge, "error deferred warning", "Magnetic material on the edge of a grid background (an element across the edge, or a face between magnetic elements of any regions on its two sides), where the background jumps to zero: inside magnetic material a current sheet. Refused when a region on the cut has a nonlinear magnetic law; a finding, with the size of the sheet, when they are all linear. Decided on the mesh: `validate` lists it as deferred for a grid background with a nonlinear law.", false, "em"},
+      {c::background_bilinear_grid, "error warning", "A bilinear grid background (interpolation \"bilinear\"), whose kinks make it not curl-free, with magnetic regions: refused with a nonlinear magnetic law (by `validate`: the document decides it); a finding with linear regions only.", false, "em"},
+      {c::background_not_curl_free, "warning", "A background field that is not curl-free inside a magnetic region of a design with a nonlinear magnetic law: its curl acts there as a current, reported per region as a current density, a sheet current and the scale of the field it changes, when that field exceeds 1 % of the reference field (the smallest RMS field of a named non-magnetic region).", false, "em"},
+      {c::background_cancellation, "warning", "In a design with a nonlinear magnetic law, the background's interpolation error in the finite-element space, weighted by the fraction of the background the reaction cancels, above 1 % of the total field somewhere (a shielded volume): a lower estimate of the error of the field there.", false, "em"},
+      {c::background_magnetic_region_outside_grid, "warning", "Magnetic material wholly outside a grid background, where the grid's field is zero: it sees no background (in warnings too for a design with a nonlinear magnetic law; in findings only for linear regions).", false, "em"},
+      {c::background_psi_not_established, "error", "A design with a pickup and a background term that enters the pickup flux Psi whose free-space potential on the domain sphere is not established: a grid_A not declared \"gauge\": \"free_space\" (details.reason gauge_unspecified), a uniform field given off the default path without `center` (uniform_axis_unspecified), a grid that does not contain the domain sphere (domain_sphere_outside_grid), a wire or dipole within a tenth of the domain radius of the domain sphere (source_on_domain_sphere), or a grid_A whose potential is not divergence-free on the sphere (not_divergence_free). Decided by `validate` when the document fixes the domain sphere, otherwise before the 3D solve; a term with \"psi\": false is not required to meet it.", false, "em"},
+      {c::background_not_axisymmetric, "error", "An axisymmetric design whose background (or a term of it) is not axisymmetric about the z axis: a loop, dipole or uniform field off or tilted from the axis, a placed grid not along +z on the axis, or a grid_A.", false, "em"},
+      {c::background_psi_exterior_truncated, "warning", "The exterior term of the 3D pickup flux (the solid-harmonic series on the domain sphere) did not converge to 1e-5 of Psi by degree 24, or its two quadrature rules differ by more: the details carry the series' tail, the quadrature difference and the part of each degree.", false, "em"},
+      {c::background_div_check, "warning", "A grid_A declared \"free_space\" whose potential has a divergence on the domain sphere above 1e-3 of |A|/R (a necessary condition of the free-space potential, or a grid too coarse there; above 0.05 the design is refused with background.psi_not_established). It cannot detect harmonic gradients, which change Psi.", false, "em"},
+      {c::background_psi_term_excluded, "warning", "A background term with \"psi\": false in a design with a pickup: the term acts on the static problem and is left out of the pickup flux.", false, "em"},
+      {c::background_source_near_material, "warning", "An analytic background source (a loop's wire or a dipole) close enough to a non-air element (for a superconductor, one of its surface elements; in 2D also a sheet or thin layer) that the element may not resolve its field: the indicator h |grad B| / |B| above the region's threshold (1.5 in 2D, 1.0 in 3D, 1.5 for superconductors), set where the measured force error approaches 1 % at order 2. An indicator of the body's elements, not a bound: at order 2 volume-form forces within 7.2e-3 below the threshold on the measured meshes; where the air of a body's force layer reaches near a dipole, the force falls back to the surface form with its own warning; order 1 is a percent-level method throughout (docs/physics/general_backgrounds.md).", false, "em"},
+      {c::background_source_in_material, "error", "An analytic background source (a loop's wire or a dipole) inside or within two element diameters of a non-air element (superconductor, magnetic material, winding, cavity wall), or in 2D of a superconducting sheet or thin magnetic layer (the diameters of the elements next to it; details.curve): its field is singular there. A superconductor's interior elements refuse only a source within one of their diameters (details.interior_element; it may run inside the body, or the interior is coarser than the source's distance). Decided on the mesh, before the solve.", false, "em"},
+      {c::background_grid_too_large, "error", "A grid_A background above 256 MiB (24 bytes per node, per MPI rank).", false, "em"},
+      {c::background_dipole_in_domain, "error", "A point dipole of the background inside the meshed domain (the domain sphere): its 1/r^2 potential and 1/r^3 field are not integrated accurately by the elements around it (errors of a few % of the pickup flux, not reduced by refining). Decided by `validate` when the document fixes the domain sphere, otherwise before the solve, for every analysis. Place the dipole outside the domain sphere, or model the source as a loop or a winding.", false, "em"},
+      {c::background_sum_unsupported, "error", "A background sum with a sum inside it, with more than one grid term (grid or grid_A), or with more than 256 terms.", false, "em"},
+      {c::static_energy_undefined, "error warning", "The stored magnetic energy of a design with a background field and a nonlinear magnetic law is not defined: the energy keys of the results are null (a finding says so), and every consumer of the energy (adaptive refinement, sensitivities) refuses it.", false, "em"},
+      {c::mechanics_net_load_correction, "info warning", "The mechanics' magnetic net load on a body, or on a bonded cluster of touching bodies, whose force is the volume form was corrected to that force (as a body force) by more than 1e-3 of its load scale, the ratio in the message: info up to 1e-2 (the surface form's error at practical meshes), a warning above (the surface load is poorly resolved; for touching bodies with a superconductor, the force along the contact line that the surface split misses).", false, "em"},
+      {c::mechanics_cluster_partly_structural, "warning", "Only some bodies of a cluster of touching bodies are structural: the magnetic load applied to them is their part of the surface split, which for a superconductor touching magnetic material is not the force through a closing gap; the cluster's total cannot be applied to a part of it.", false, "em"},
+      {c::mechanics_load_not_finite, "warning", "The loads of the mechanics are not finite: its magnetic loads (the traction and the interior stress of structural magnetic bodies, the pressure of a superconductor's face bonded to magnetic material) take the B-H law at the static field, and a static solve that ended with law_not_finite leaves the law not finite there. The elasticity is not solved: results.mechanics is null (present), and the rest of the results are written and marked not converged.", false, "em"},
+      {c::forces_surface_form, "info", "A magnetic body touches another source of stress (a winding, a superconductor, a thin layer, the edge of a grid background or the outer boundary), so its force is the surface integral of the Maxwell stress, a percent-level estimate, instead of the volume form; listed in findings only.", false, "em"},
+      {c::forces_contact_split, "warning", "The forces of a cluster of touching bodies (superconducting or magnetic) are split among them by surface tractions whose sum differs from the cluster's total, the volume form around the cluster, by more than 1 % of its largest force, or the cluster has a superconductor touching magnetic material (whose split is not the force through a closing gap): the per-body forces are estimates, the cluster's total is not.", false, "em"},
+      {c::forces_layer_squeezed, "info warning", "The vacuum layer of a volume-form force is squeezed between the body and an obstacle: a warning below one element height next to a superconductor (the body or the obstacle; the force's error reached several percent there), info below two otherwise (the layer's cutoff is under-resolved; about 1e-4 of the force next to iron or a winding); refine the mesh there or leave a wider gap.", false, "em"},
+      {c::mechanics_magnetic_current_region, "error", "A structural region (its material has a mechanical block) that is magnetic (soft_magnetic, or linear with mu_r != 1) and carries a winding's current: the interior magnetic stress that loads magnetic material already contains the force on the current, so the Lorentz load would count it twice.", false, "em"},
+      {c::static_gauge_bias, "warning", "The gauge mass of the 3D static solve changes the field of a design with a background and a nonlinear magnetic law by more than 1e-6 of the total field (estimated to first order by one more linear solve, and always reported in static.nonlinear.gauge; largest where the reaction cancels the background).", false, "em"},
+      {c::surface_underresolved, "error", "A thin surface whose mesh the crack of the 3D mesh cannot split: an edge inside the surface joins two vertices of its rim (or two vertices where surfaces touch), so the two sides stay joined there; the details give the number of such edges and the location of one.", true, "em"},
+      {c::surface_partition_failed, "error", "A 3D mesh with thin surfaces whose partition cannot keep the two faces of every pair on one MPI rank and give every rank elements; the details give the rank count.", true, "em"},
   };
 }
 
@@ -730,14 +835,244 @@ inline Error law_unknown_kind(const std::string& kind, const std::string& where)
   return coded("unknown law '" + kind + "'", where, "Use \"expression\" or \"table\".", codes::law_unknown_kind);
 }
 inline Error law_unknown_field(const std::string& field, const std::string& where) {
-  return coded("'" + field + "' is not a field that a law can read", where, "The fields are T, p, B_mag and c_<species>.",
-               codes::law_unknown_field, {{"field", field}, {"valid", Strs{"T", "p", "B_mag", "c_<species>"}}});
+  return coded("'" + field + "' is not a field that a law can read", where, "The fields are T, p, B_mag, H_mag and c_<species>.",
+               codes::law_unknown_field, {{"field", field}, {"valid", Strs{"T", "p", "B_mag", "H_mag", "c_<species>"}}});
 }
 inline Error law_unknown_option(const std::string& option, const std::string& value, const std::string& where, const std::string& hint) {
   return coded("unknown " + option + " '" + value + "'", where, hint, codes::law_unknown_option);
 }
 inline Error table_invalid(const std::string& what, const std::string& where, const std::string& hint = "") {
   return coded(what, where, hint, codes::law_table_invalid);
+}
+
+// ---- the object form of a material's B-H law (a magnetic table): the texts of its checks
+inline std::string jnum(double x) { return json(x).dump(); }
+inline const char* magnetic_unit_conversions() {
+  return "Check the units: H in A/m (1 Oe = 79.5775 A/m, 1 kA/m = 1000 A/m), B in T (1 G = 1e-4 T, 1 mT = 1e-3 T); a column "
+         "of polarization J = mu0 M belongs in J_T.";
+}
+inline Error magnetic_unknown_kind(const std::string& kind, const std::string& where, const Strs& valid) {
+  std::string list;
+  for (const std::string& v : valid) list += (list.empty() ? "" : ", ") + v;
+  return coded("unknown law '" + kind + "'", where, "The magnetic laws are: " + list + ".", codes::law_unknown_kind,
+               {{"law", kind}, {"valid", valid}});
+}
+inline Error magnetic_table_invalid(const std::string& what, const std::string& where, const std::string& hint = "",
+                                    const json& details = nullptr) {
+  return coded(what, where, hint, codes::law_table_invalid, details);
+}
+inline Error magnetic_not_applicable(const std::string& what, const std::string& where, const std::string& hint) {
+  return coded(what, where, hint, codes::law_not_applicable);
+}
+// `fall`: for column B_T, the largest fall of B below its running maximum (T), the resolution that accepts the column here.
+inline Error magnetic_not_monotone(const std::string& column, const json& rows, const std::string& where, double fall = 0.0) {
+  const std::string what = column == "H_A_m" ? "the rows of H_A_m do not increase (rows " + rows.dump() + " are not above the row before)"
+                                              : "B_T falls by more than its resolution (rows " + rows.dump() + ")";
+  std::string hint = "Rows must be sorted by increasing H, with one row per H; a B-H curve rises (dB/dH >= mu0).";
+  json details = {{"column", column}, {"rows", rows}};
+  if (column == "B_T") {
+    hint += " If the falls are measurement noise, give 'resolution': {\"B_T\": " + jnum(fall) +
+            "} (the smallest that accepts this column; the magnetization is then checked against it), or \"repair\": "
+            "\"monotone_fit\" to fit a monotone magnetization.";
+    details["resolution_needed"] = {{"B_T", fall}};
+  }
+  return coded(what, where, hint, codes::law_not_monotone, details);
+}
+inline Error magnetic_below_vacuum(double drop, const json& rows, const json& drops, double resolution, const std::string& column,
+                                   double needed, const std::string& where) {
+  return coded("the magnetization M = B/mu0 - H of this table falls by up to " + jnum(drop) + " A/m (rows " + rows.dump() +
+                   "), more than the table's resolution " + jnum(resolution) +
+                   " A/m: the curve would be less permeable than vacuum there; 'resolution': {\"" + column + "\": " + jnum(needed) +
+                   "} would accept these rows as noise",
+               where,
+               std::string(magnetic_unit_conversions()) +
+                   " Give 'resolution' if these are measurement noise, or \"repair\": \"monotone_fit\" to fit a monotone M.",
+               codes::law_below_vacuum,
+               {{"rows", rows}, {"drops_A_m", drops}, {"largest_drop_A_m", drop}, {"resolution_A_m", resolution},
+                {"resolution_needed", {{column, needed}}}});
+}
+inline Error magnetic_below_vacuum_repaired(double drop, double change, const json& rows, double resolution, const std::string& column,
+                                            double needed, const std::string& where) {
+  return coded("the magnetization of this table falls by up to " + jnum(drop) + " A/m (rows " + rows.dump() +
+                   "), more than its resolution " + jnum(resolution) + " A/m; 'repair' replaced it by its monotone fit, which changes it by up to " +
+                   jnum(change) + " A/m",
+               where,
+               std::string(magnetic_unit_conversions()) +
+                   " A repaired table is the fit, not the data; if these are measurement noise, give 'resolution' (" + column + ": " +
+                   jnum(needed) + " accepts them).",
+               codes::law_below_vacuum,
+               {{"rows", rows}, {"largest_drop_A_m", drop}, {"largest_change_A_m", change}, {"resolution_A_m", resolution},
+                {"resolution_needed", {{column, needed}}}});
+}
+inline Error magnetic_fit_changed_many(int changed, int rows, int flat, double change, double resolution, const std::string& where) {
+  return coded("the magnetization of " + std::to_string(changed) + " of " + std::to_string(rows) +
+                   " rows was replaced by a monotone fit (largest change " + jnum(change) +
+                   " A/m): the differential permeability of this table is not determined by its data; smooth or thin the table",
+               where,
+               "The scheme interpolates its data and does not smooth them; the static solve is valid, small-signal results "
+               "are not. Use fewer, cleaner rows, or give a coarser 'resolution' only if the noise is larger than the default.",
+               codes::law_below_vacuum,
+               {{"rows_changed", changed}, {"flat_segments", flat}, {"largest_change_A_m", change}, {"resolution_A_m", resolution}});
+}
+inline Error magnetic_units_suspect(const json& details, const std::string& where, const char* what = "table") {
+  return coded(std::string("the B-H ") + what + " exceeds a plausibility limit of its initial relative permeability or saturation polarization", where,
+               std::string(magnetic_unit_conversions()) +
+                   " An anhysteretic curve of a very soft alloy can legitimately exceed the permeability limit (its initial "
+                   "slope is limited by the sample's demagnetizing factor, not by the material).",
+               codes::law_units_suspect, details);
+}
+inline Error magnetic_ends_before_saturation(double B_end, double mu_d, double log_slope, const std::string& continuation,
+                                             const json& details, const std::string& where) {
+  return coded("the table ends at B = " + jnum(B_end) + " T where its differential relative permeability is " + jnum(mu_d) +
+                   " and d ln M / d ln H is " + jnum(log_slope) + ": the data stop in the knee, and the law beyond them is its continuation (" +
+                   continuation + ")",
+               where,
+               "Extend the table to saturation (a differential relative permeability near 1), or give out_of_range "
+               "\"approach_to_saturation\" with Ms_A_m.",
+               codes::law_ends_before_saturation, details);
+}
+inline Error magnetic_initial_slope_mismatch(double given, double law, double rel, const std::string& where) {
+  return coded("mu_r = " + jnum(given) + " contradicts the initial relative permeability " + jnum(law) +
+                   " of the material's B-H table (relative difference " + jnum(rel) + ", more than 0.1)",
+               where,
+               "An object 'bh' defines the initial permeability by its first rows; remove mu_r, or correct the table (add rows at "
+               "low field). mu_r beside an object bh is never used.",
+               codes::law_initial_slope_mismatch,
+               {{"mu_r", given}, {"mu_r_initial", law}, {"relative_difference", rel}, {"tolerance", 0.1}});
+}
+inline Error magnetic_initial_slope_undetermined(const json& details, const std::string& where) {
+  return coded("the initial permeability of this B-H table is not determined by its rows", where,
+               "The initial permeability, used by every linear and small-signal analysis of this material, is set by the first "
+               "rows: add rows at low field.",
+               codes::law_initial_slope_undetermined, details);
+}
+inline Error magnetic_extrapolated(const std::string& material, const std::string& regions, long points, double B_max, double B_data,
+                                   const json& details, const std::string& where) {
+  return coded("the converged field of the material '" + material + "' (regions " + regions + ") exceeds its B-H table at " +
+                   std::to_string(points) + " quadrature points (|B| up to " + jnum(B_max) + " T; the table ends at " + jnum(B_data) +
+                   " T): the law's continuation was used there",
+               where,
+               "Extend the table to higher fields, or choose the continuation (out_of_range: \"saturation\" holds M constant beyond "
+               "the data, \"approach_to_saturation\" fits M = Ms (1 - a/H - b/H^2)); \"error\" marks such results.",
+               codes::law_extrapolated, details);
+}
+
+// A magnetic-law plug-in: refused at load (`check` names the step; the details carry the measured defect, the library and
+// the law), not allowed without the explicit switch, or not usable by the engines yet (route.not_implemented).
+inline Error law_plugin_refused(const std::string& what, const std::string& hint, const json& details,
+                                const std::string& where = "") {
+  return coded(what, where, hint, codes::law_plugin_refused, details);
+}
+inline Error law_plugin_not_allowed(const std::string& material, const std::string& where) {
+  return coded("the material '" + material + "' has a magnetic-law plug-in, and this solve does not load plug-ins", where,
+               "Loading a plug-in runs its code: enable it explicitly with `axmp solve --allow-plugins` or "
+               "`Design.solve(allow_plugins=True)`; the MCP server never loads plug-ins.",
+               codes::law_plugin_not_allowed, {{"material", material}});
+}
+inline Error law_plugin_initial_slope_mismatch(double given, double law, double rel, const std::string& where) {
+  return coded("mu_r = " + jnum(given) + " contradicts the initial relative permeability " + jnum(law) +
+                   " of the material's plug-in law, 1/(mu0 dH/dB(0)) (relative difference " + jnum(rel) + ", more than 0.1)",
+               where,
+               "The plug-in law defines the initial permeability; remove mu_r (it is never used beside a law), or correct it.",
+               codes::law_initial_slope_mismatch,
+               {{"mu_r", given}, {"mu_r_initial", law}, {"relative_difference", rel}, {"tolerance", 0.1}});
+}
+inline Error law_plugin_feature_not_implemented(const std::string& material, const std::string& feature,
+                                                const std::string& what, const std::string& where) {
+  return coded("the magnetic-law plug-in of the material '" + material + "' " + what +
+                   ": the engines of this version solve isotropic plug-in laws with a symmetric tangent and no state",
+               where,
+               "The law loaded and passed its checks; it can be solved once the engines take laws of this kind. Meanwhile "
+               "give an isotropic law (AXMP_LAW_ISOTROPIC with evaluate_isotropic).",
+               codes::route_not_implemented, {{"feature", feature}, {"implemented", false}, {"material", material}});
+}
+// ---- the small-signal model of an object magnetic law (bh.small_signal)
+inline Strs small_signal_models() { return {"differential", "secant", "reversible"}; }
+inline Error small_signal_unknown_model(const std::string& value, const std::string& where) {
+  return coded("unknown small-signal model '" + value + "'", where,
+               "The small-signal models are: differential (the default: the law's tangent dH/dB at the static field, "
+               "differential along the field and secant across it), secant (H/B at the static field in every direction) "
+               "and reversible (given permeability data mu_r_parallel and mu_r_transverse).",
+               codes::law_unknown_option, {{"option", "model"}, {"value", value}, {"valid", jarr(small_signal_models())}});
+}
+// A small-signal solve through an object-law region whose data do not say what a small signal sees. `reason`: "curve" (an
+// anhysteretic or unknown curve), "biased" (a normal or initial curve under a significant static bias), "effective" (an
+// effective, amplitude curve) or "mixed" (a temperature family whose members' curves are of different kinds).
+inline Error small_signal_unmodelled(const std::string& material, const std::string& curve, const std::string& model,
+                                     const std::string& reason, double max_bias_T, const json& details,
+                                     const std::string& where) {
+  const std::string lead =
+      "the pickup (small-signal) problem uses the " + model + " permeability of the material '" + material + "'";
+  std::string what;
+  if (reason == "biased") {
+    auto g4 = [](double x) {
+      char b[32];
+      std::snprintf(b, sizeof b, "%.4g", x);
+      return std::string(b);
+    };
+    std::string slope;
+    if (details.contains("mu_r_initial") && details.contains("mu_r_differential_at_max_bias") &&
+        details.value("slope_change", 0.0) > details.value("slope_change_limit", 0.0))
+      slope = " (there the curve's slope is mu_r " + g4(details["mu_r_differential_at_max_bias"].get<double>()) +
+              ", against an initial permeability of mu_r " + g4(details["mu_r_initial"].get<double>()) + ")";
+    what = lead + " at a static bias of up to " + jnum(max_bias_T) + " T, from a \"" + curve + "\" curve" + slope +
+           ": under bias a small signal follows a minor loop, whose reversible permeability is below the curve's "
+           "slope, so the result along the bias is an upper bound";
+  }
+  else if (reason == "effective")
+    what = lead + ", an effective (amplitude) curve: its slope is not a small-signal permeability";
+  else if (reason == "mixed")
+    what = lead + ", a temperature family whose curves are of different kinds (" + curve +
+           "): the curve kind of the law at the operating temperature is not defined";
+  else
+    what = lead + " at the static field, from B-H data whose curve is \"" + curve +
+           "\": a small signal about a static state follows the material's reversible permeability, which such data do "
+           "not give (the slope of an anhysteretic curve exceeds it, most at low field)";
+  return coded(what, where,
+               "Give measured reversible data (bh.small_signal: {\"model\": \"reversible\", \"mu_r_parallel\": ..., "
+               "\"mu_r_transverse\": ...}). The slope of a \"normal\" or \"initial\" curve is the small-signal "
+               "permeability at zero bias only; under bias it is an upper bound.",
+               codes::law_small_signal_unmodelled, details);
+}
+// Reversible data used where they say little: the row read by the quasi-static problems is lossy, or the static bias
+// exceeds the table's last column (held constant beyond it).
+inline Error reversible_data_limits(const std::string& material, const std::string& what, const json& details,
+                                    const std::string& where) {
+  return coded("the reversible permeability data of the material '" + material + "': " + what, where,
+               "The quasi-static pickup problems read the real part of the lowest-frequency row: give a row on the "
+               "low-frequency plateau (|im/re| well below 0.1) and columns up to the largest static |B| of the material.",
+               codes::law_reversible_data_limits, details);
+}
+// A full-wave sweep through a region of an object magnetic law whose reversible data are missing (`uncovered` empty) or
+// do not cover the swept frequencies `uncovered`.
+inline Error reversible_data_required(const std::string& material, const std::string& model, const std::vector<double>& uncovered,
+                                      const json& details, const std::string& where) {
+  std::string what;
+  if (uncovered.empty()) {
+    what = "a full-wave sweep passes through the object magnetic law of the material '" + material + "', whose "
+           "small-signal model is \"" + model + "\": the full wave needs the material's reversible permeability as a "
+           "function of frequency (bh.small_signal model \"reversible\"), since the static law's tangent and secant "
+           "hold only well below its relaxation frequencies";
+  } else {
+    std::string fs;
+    for (size_t i = 0; i < uncovered.size(); ++i) fs += (i ? ", " : "") + jnum(uncovered[i]);
+    what = "a full-wave sweep passes through the object magnetic law of the material '" + material + "' at " + fs +
+           " Hz, outside the frequency rows of its reversible data (" + jnum(details.value("rows_f_min_Hz", 0.0)) +
+           " to " + jnum(details.value("rows_f_max_Hz", 0.0)) + " Hz, the range both tables cover)";
+  }
+  return coded(what, where,
+               "Give reversible data (bh.small_signal: {\"model\": \"reversible\", \"mu_r_parallel\": {\"f_Hz\", \"B_T\", "
+               "\"re\", \"im\"}, \"mu_r_transverse\": ...}) whose rows f_Hz cover every swept frequency, or sweep "
+               "only within them.",
+               codes::law_reversible_data_required, details);
+}
+// The two reversible tables disagree at zero bias, where an isotropic material has no direction.
+inline Error reversible_zero_bias(double f, double par, double tr, const std::string& where) {
+  return coded("the reversible permeability along and across the static field must agree at B = 0 (an isotropic "
+               "material has no direction there); at f = " + jnum(f) + " Hz they are " + jnum(par) + " and " + jnum(tr) +
+               " (first columns; relative tolerance 1e-6)",
+               where, "Give both tables the same value at B = 0 (or in their first column, which holds below it).",
+               codes::law_table_invalid, {{"f_Hz", f}, {"mu_r_parallel", par}, {"mu_r_transverse", tr}, {"tolerance", 1e-6}});
 }
 
 // ==================================================================================================== validation

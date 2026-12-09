@@ -342,7 +342,7 @@ needed (emw, Lumped Port).
 
 | axionMultiPhysics | COMSOL |
 |---|---|
-| air, `vacuum`/`linear`/`iron` regions | emw domains, one `Common` material per axionMultiPhysics material: `relpermittivity` ε_r, `relpermeability` μ_r, `electricconductivity` σ + 2π·freq·ε0·ε_r·tanδ (axionMultiPhysics's ε'(1 + i tanδ) + iσ/ω) |
+| air, `vacuum`/`linear`/`soft_magnetic` regions | emw domains, one `Common` material per axionMultiPhysics material: `relpermittivity` ε_r, `relpermeability` μ_r, `electricconductivity` σ + 2π·freq·ε0·ε_r·tanδ (axionMultiPhysics's ε'(1 + i tanδ) + iσ/ω) |
 | `superconductor`, `conductor` (e.g. `copper`) regions, and the walls of `mesh.remove_pec` holes | left out of the emw interface; `PerfectElectricConductor` on their walls (`pec_walls`) |
 | `fullwave.boundary: pec` | closed PEC sphere at `mesh.domain_radius` (COMSOL's default `pec1` on the exterior; the mphtxt route also leaves the infinity-shell domain out) |
 | `fullwave.boundary: radiation` | `Scattering` boundary condition on the outer sphere: first order, **approximate** (axionMultiPhysics uses an exact exterior map). Use `pec` for like-for-like comparisons |
@@ -413,6 +413,7 @@ order (gap size / loop size). Expect it in L at the per-cent level for gaps that
 | `selection("sel<k>").add(int[])` | mphtxt route, selections with more than 2000 entities |
 | entity numbering after Mesh > Import: domains as in the file, boundaries = file index + 1 | mphtxt route; check the domain volumes against `entities.json` once |
 | a lumped port on several non-coplanar faces | fallback for gaps that are not boxes |
+| `propertyGroup().create("BHCurve", "BHCurve", ...)`, `func("BH").create("BH", "Interpolation")` with `table`/`argunit`/`fununit`/`extrap`, and `set("normB", "BH(normHin)")` | the B-H curve of a `soft_magnetic` material (below); every line is marked `UNVERIFIED` |
 | the default port numbering (lport1 → `Zport_1`), datasets created by `sol1.runAll()` | the evaluation groups use the default dataset |
 
 The verified pieces come from the template:
@@ -430,6 +431,21 @@ The verified pieces come from the template:
 The geometry selections (`UnionSelection`, `AdjacentSelection`, `DifferenceSelection`, `BoxSelection`) follow
 the Programming Reference Manual, as in section 2. **The generated physics Java has not been run in COMSOL**;
 check it with `comsol batch` before relying on it.
+
+### The B-H curve of soft-magnetic materials
+
+A `soft_magnetic` region of the emw domains keeps its `relpermeability` line (the material's `mu_r`: for an object law its initial
+relative permeability), and the law is also written as the interpolation function `BH` of a `BHCurve` property group of the
+material (`H` in A/m, `B` in T, `extrap` linear, `normB` = `BH(normHin)`) for a Magnetic Fields study. The rows are the
+sample of the law report (`axmp material`): B = 0 and 401 points log-spaced from 1e-4 to 10 times the law's data end (the
+saturation polarization for a closed-form law), with their H; `physics_spec()["bh_curves"]` carries them. Every
+`BHCurve` line is marked `UNVERIFIED` (the COMSOL 6.4 template has no Magnetic Fields interface) and each such material
+adds a warning: the emw (frequency-domain) model uses the initial relative permeability, as axionMultiPhysics's full-wave
+solve does for a legacy law (for an object law the full wave reads its reversible small-signal data instead,
+`bh.small_signal`, which a full-wave sweep requires and the export does not carry: the warning says so, and COMSOL's
+relative permeability must be set from those data before comparing); COMSOL interpolates and extrapolates the table by its own rules, not by this law's monotone scheme and
+continuation, and runs none of its checks. The table is written for `normB = BH(normHin)` only; the A formulation of a Magnetic Fields study uses the inverse of this table, which is well defined because both columns are strictly increasing (the export test checks it). The legacy `knee` and `table` laws are exported the same way. Without the
+compiled core the curve is not written and a warning says so.
 
 ### Not exported
 

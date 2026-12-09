@@ -80,7 +80,10 @@ const ROLE = {
   superconductor: { label: 'superconductor', color: '#b3bbc6', flat: '#8f99a7', metal: 0.92, rough: 0.28, alpha2d: 1 },
   winding: { label: 'winding', color: '#c46a2c', metal: 0.85, rough: 0.34, alpha2d: 0.5 },
   conductor: { label: 'normal conductor', color: '#b8862b', metal: 0.85, rough: 0.32, alpha2d: 0.5 },
-  iron: { label: 'iron', color: '#50555d', metal: 0.6, rough: 0.5, alpha2d: 0.92 },
+  // a region of kind soft_magnetic has the role of the kind as its design spelled it, 'soft_magnetic' or 'iron':
+  // the two show as one kind
+  soft_magnetic: { label: 'soft-magnetic material', color: '#50555d', metal: 0.6, rough: 0.5, alpha2d: 0.92 },
+  iron: { label: 'soft-magnetic material', color: '#50555d', metal: 0.6, rough: 0.5, alpha2d: 0.92 },
   port: { label: 'readout port', color: '#2f9e6f', metal: 0.0, rough: 0.5, alpha2d: 0.6 },
   magnetic: { label: 'magnetic material', color: '#7b6aa8', metal: 0.2, rough: 0.6, alpha2d: 0.6 },
   vacuum: { label: 'vacuum', color: '#9fb7d6', metal: 0.0, rough: 0.8, alpha2d: 0.25, opacity: 0.25 },
@@ -1464,13 +1467,15 @@ export function createViewer(container, scene, options = {}) {
     if (!ui.legend) return;
     const el = ui.legend;
     el.textContent = '';
+    // one entry per kind: the roles 'soft_magnetic' and 'iron' are the two names of one kind
+    const kindOf = (role) => (role === 'iron' ? 'soft_magnetic' : role);
     const roles = new Map();
-    for (const R of model.regions) if (!roles.has(R.role)) roles.set(R.role, R);
+    for (const R of model.regions) if (!roles.has(kindOf(R.role))) roles.set(kindOf(R.role), R);
     const row = h('div');
-    for (const [role, R] of roles) {
-      const st = roleStyle(role);
-      const mats = [...new Set(model.regions.filter((x) => x.role === role).map((x) => x.material).filter((m) => m && m !== role))];
-      row.append(h('span', { class: 'it' }, h('span', { class: 'axmp-sw', style: { background: role === 'superconductor' ? st.color : R.color } }), st.label + (mats.length ? ` (${mats.join(', ')})` : '')));
+    for (const [kind, R] of roles) {
+      const st = roleStyle(R.role);
+      const mats = [...new Set(model.regions.filter((x) => kindOf(x.role) === kind && x.material && x.material !== x.role).map((x) => x.material))];
+      row.append(h('span', { class: 'it' }, h('span', { class: 'axmp-sw', style: { background: R.role === 'superconductor' ? st.color : R.color } }), st.label + (mats.length ? ` (${mats.join(', ')})` : '')));
     }
     if (model.curves.length) row.append(h('span', { class: 'it' }, lineSw(ROLE.superconductor.color), 'superconducting sheet'));
     for (const fam of ['static', 'pickup']) {

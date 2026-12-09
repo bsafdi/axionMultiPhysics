@@ -1,0 +1,105 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_iron_toroidal_axi",
+ "description": "G0 gate: a knee-law iron block in the static toroidal field of a poloidal winding, inside a slit superconducting sheath that holds a prescribed toroidal flux (the pointwise secant fixed point), with an azimuthal pickup on the sheath.",
+ "parameters": {
+  "r0": 0.2,
+  "r1": 0.5,
+  "h": 0.3,
+  "tw": 0.01,
+  "g": 0.01,
+  "ts": 0.005,
+  "NI": 20000.0
+ },
+ "materials": {
+  "soft_iron": {
+   "kind": "iron",
+   "bh": "knee",
+   "mu_r": 500.0,
+   "B_sat": 1.2
+  }
+ },
+ "regions": [
+  {
+   "name": "winding",
+   "shape": {
+    "frame": {
+     "r": [
+      "r0-tw",
+      "r1+tw"
+     ],
+     "z": [
+      "-h/2-tw",
+      "h/2+tw"
+     ],
+     "thickness": "tw"
+    }
+   },
+   "material": "winding"
+  },
+  {
+   "name": "sheath",
+   "shape": {
+    "frame": {
+     "r": [
+      "r0-tw-g-ts",
+      "r1+tw+g+ts"
+     ],
+     "z": [
+      "-h/2-tw-g-ts",
+      "h/2+tw+g+ts"
+     ],
+     "thickness": "ts",
+     "fillet": 0.01
+    }
+   },
+   "material": "nb"
+  },
+  {
+   "name": "block",
+   "shape": {
+    "rect": {
+     "r": [
+      0.22,
+      0.45
+     ],
+     "z": [
+      -0.08,
+      0.08
+     ]
+    }
+   },
+   "material": "soft_iron",
+   "mesh_size": 0.01
+  }
+ ],
+ "windings": [
+  {
+   "name": "toroid",
+   "region": "winding",
+   "type": "poloidal",
+   "ampere_turns": "NI"
+  }
+ ],
+ "superconductors": [
+  {
+   "body": "sheath",
+   "azimuthal_slit": true,
+   "azimuthal": {
+    "net_current": 0
+   },
+   "poloidal": {
+    "flux": 0.034
+   }
+  }
+ ],
+ "pickup": {
+  "type": "azimuthal",
+  "conductor": "sheath"
+ },
+ "mesh": {
+  "order": 2,
+  "size": 0.05,
+  "surface_size": 0.005
+ }
+}

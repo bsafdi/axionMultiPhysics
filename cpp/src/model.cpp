@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -21,10 +22,19 @@
 #include "axionmultiphysics/core.hpp"
 #include "axionmultiphysics/cost.hpp"
 #include "bdr_face.hpp"
+#include "body_layer.hpp"
+#include "magnetic_kernels.hpp"
 #include "axionmultiphysics/hts.hpp"
 #include "axionmultiphysics/mesh_quality.hpp"
 #include "axionmultiphysics/scan.hpp"
 #include "axionmultiphysics/units.hpp"
+#include "model_errors.hpp"
+#include "background_terms.hpp"
+#include "newton_fault.hpp"
+#include "law_findings.hpp"
+#include "plugin_laws.hpp"
+#include "newton_marks.hpp"
+#include "small_signal.hpp"
 
 namespace axmp {
 
@@ -376,6 +386,583 @@ void tie_enclosed_cavities(const Space& sp, std::vector<ARole>& roles, const std
   }
 }
 
+// ---------------------------------------------------------------- a background field with magnetic regions
+// (docs/design_format.md, "Background field"; the reduced formulation evaluates a nonlinear law at the total field)
+
+// An element that responds to a background field: a nonlinear law, or a linear permeability other than mu0 (the
+// elements to which the reduced formulation gives a background term).
+bool responds_to_background(const ARole& ro) { return !ro.master && (ro.bh != nullptr || ro.nu != 1.0 / mu0); }
+
+// A design with a background field and a nonlinear magnetic law (a region of kind "soft_magnetic"): its stored energy
+// is not defined. Decided from the document alone, before anything is meshed.
+bool background_with_law(const spec::Design& d) {
+  if (d.background.type.empty()) return false;
+  for (const auto& g : d.regions) {
+    auto it = d.materials.find(g.material);
+    if (it != d.materials.end() && it->second.kind == spec::MaterialKind::Iron) return true;
+  }
+  return false;
+}
+
+const char* const kEnergyUndefined =
+    "the stored magnetic energy of a design with a background field and a nonlinear magnetic law is not defined";
+
+// A finding as a line of `warnings`: "<code>: <message>".
+std::string coded_warning(const spec::EmFinding& f) {
+  return f.error.code().empty() ? f.error.message() : f.error.code() + ": " + f.error.message();
+}
+
+// "'a'", "'a' and 'b'", "'a', 'b' and 'c'"
+std::string quoted_list(const std::vector<std::string>& names) {
+  std::string s;
+  for (size_t i = 0; i < names.size(); ++i)
+    s += (i == 0 ? "" : (i + 1 == names.size() ? " and " : ", ")) + ("'" + names[i] + "'");
+  return s;
+}
+
+// The tangential background at the edge of a grid's box, from inside (the field the cut removes): the point is clamped
+// into the box and moved to the nearest cut side (r = r_hi, z = z_lo, z = z_hi; r = r_lo only off the axis); B_z on an
+// r side, B_r on a z side.
+double tangential_at_edge(const BackgroundField& bg, double r_lo, double r_hi, double z_lo, double z_hi, double r,
+                          double z) {
+  r = std::clamp(r, r_lo, r_hi);
+  z = std::clamp(z, z_lo, z_hi);
+  double best = r_hi - r;
+  int side = 0;  // 0: r = r_hi, 1: z = z_hi, 2: z = z_lo, 3: r = r_lo
+  if (z_hi - z < best) best = z_hi - z, side = 1;
+  if (z - z_lo < best) best = z - z_lo, side = 2;
+  if (r_lo > 0 && r - r_lo < best) side = 3;
+  double br = 0, bz = 0;
+  if (side == 0 || side == 3) {
+    bg.B(side == 0 ? r_hi : r_lo, z, br, bz);
+    return std::fabs(bz);
+  }
+  bg.B(r, side == 1 ? z_hi : z_lo, br, bz);
+  return std::fabs(br);
+}
+
+// A region with magnetic material on the edge of a grid background.
+struct RegionCut {
+  std::string region;
+  bool law = false;       // the region has a nonlinear law
+  double B_t = 0;         // the largest tangential background at the cut (T)
+};
+
+// What the edge of a grid background does to the magnetic material (elements that respond to the background):
+//  - `cut`: the regions, in the design's order, with material on the edge, decided per element and per face, whatever
+//    the regions are called: an element whose quadrature points lie on both sides of the edge, or an interior face
+//    shared by two magnetic elements (of any regions) of which one lies inside the grid and the other outside. There
+//    the background jumps to zero inside magnetic material, a current sheet of B_t / mu0 (A/m), with B_t the largest
+//    tangential background at the cut (at the projections of those elements' quadrature points onto the cut side);
+//  - `outside`: the regions with magnetic material wholly outside the grid (every quadrature point outside) that no
+//    cut touches: that material sees no background at all (the grid's field is zero outside it).
+// The side of the box on the axis is not a cut.
+struct GridEdgeCheck {
+  std::vector<RegionCut> cut;
+  std::vector<std::string> outside;
+  std::vector<bool> outside_all;  // per region of `outside`: all of its magnetic material (else a part) is outside
+};
+
+// An analytic background source (a loop's wire, the point (a, z0) of the meridional plane; a dipole, a point on the
+// axis) at least two element diameters from every non-air element (superconducting, magnetic, winding, conductor):
+// background.source_in_material otherwise. A superconductor sees the background through its surface only, so its
+// interior elements refuse only a source within one of their diameters (a source point inside an element is within
+// 0.58 of its diameter of a vertex): one that may run inside the body. Where h |grad B| / |B| of the background on a
+// non-air element (a superconductor's surface elements only) exceeds the threshold, the warning
+// background.source_near_material. The curves that see the background (superconducting sheets and thin magnetic
+// layers) the same way, with h the largest diameter of the elements next to each edge of the curve, reported under the
+// curve's name. Returns the largest value per region or curve ({"regions": [...], "threshold"}; null without a
+// source).
+json background_source_clearance(const Space& sp, const std::vector<ElemInfo>& info, const BackgroundField& bg,
+                                 spec::Design& d, const std::map<std::string, int>& attr_of_curve) {
+  bool has_source = false;
+  for (int k = 0; k < bg.n_terms(); ++k) has_source = has_source || bg.kind(k) == "loop" || bg.kind(k) == "dipole";
+  if (!has_source) return nullptr;
+  const int ne = sp.mesh.GetNE();
+  const RefTable& tab = sp.table(sp.quad_rule());
+  PointEval pe;
+  mfem::Array<int> vv;
+  // a superconductor sees the background through its surface only: its surface elements (a face with a
+  // non-superconducting neighbour)
+  std::vector<char> sc_surface(ne, 0);
+  for (int f = 0; f < sp.mesh.GetNumFaces(); ++f) {
+    int e1 = -1, e2 = -1;
+    sp.mesh.GetFaceElements(f, &e1, &e2);
+    if (e1 < 0 || e2 < 0 || is_sc(info[e1]) == is_sc(info[e2])) continue;
+    sc_surface[is_sc(info[e1]) ? e1 : e2] = 1;
+  }
+  std::map<std::string, double> value, threshold;  // per region (or curve): the largest value, the threshold
+  for (int e = 0; e < ne; ++e) {
+    const ElemInfo& x = info[e];
+    if (x.region == "air" || (x.mat->kind == spec::MaterialKind::Vacuum && !x.winding)) continue;
+    sp.mesh.GetElementVertices(e, vv);
+    double h = 0, dmin = std::numeric_limits<double>::infinity();
+    int term = -1;
+    auto nearest = [&](double r, double z) {
+      const double p[3] = {r, 0.0, z};
+      for (int k = 0; k < bg.n_terms(); ++k) {
+        const double dk = bg.term_source_distance(k, p);
+        if (dk < dmin) dmin = dk, term = k;
+      }
+    };
+    for (int i = 0; i < vv.Size(); ++i) {
+      const double* a = sp.mesh.GetVertex(vv[i]);
+      nearest(a[0], a[1]);
+      for (int j = i + 1; j < vv.Size(); ++j) {
+        const double* b = sp.mesh.GetVertex(vv[j]);
+        h = std::max(h, std::hypot(a[0] - b[0], a[1] - b[1]));
+      }
+    }
+    for (int q = 0; q < tab.nq; ++q) {
+      sp.eval(e, tab, q, pe);
+      nearest(pe.r, pe.z);
+    }
+    const bool interior = is_sc(x) && !sc_surface[e];
+    if (interior && dmin < h)
+      throw Error(strcat("the background's ", bg.kind(term), " (", bg.term_path(term), ") passes ", dmin,
+                         " m from an interior element of the superconductor '", x.region, "' (", h,
+                         " m across): within one element diameter, so it may run inside the body"),
+                  bg.term_path(term),
+                  "Move the source out of the superconductor. If it lies outside, the body's interior elements are "
+                  "coarser than its distance from the body: refine them (the region's mesh_size).",
+                  model::codes::background_source_in_material,
+                  json{{"region", x.region}, {"distance_m", dmin}, {"element_size_m", h}, {"term", term},
+                       {"interior_element", true}}
+                      .dump());
+    if (!interior && dmin < 2 * h)
+      throw Error(strcat("the background's ", bg.kind(term), " (", bg.term_path(term), ") passes ", dmin,
+                         " m from an element of the region '", x.region, "' (", h,
+                         " m across): within two element diameters of material, where its field is singular or not "
+                         "resolved"),
+                  bg.term_path(term), "Move the loop or dipole away from the material, or give that source as a meshed "
+                                      "winding.",
+                  model::codes::background_source_in_material,
+                  json{{"region", x.region}, {"distance_m", dmin}, {"element_size_m", h}, {"term", term},
+                       {"interior_element", false}}
+                      .dump());
+    if (interior) continue;
+    double gmax = 0, bmax = 0;
+    for (int q = 0; q < tab.nq; ++q) {
+      sp.eval(e, tab, q, pe);
+      double br, bz, a1, a2, a3, a4;
+      bg.B(pe.r, pe.z, br, bz);
+      bg.dB(pe.r, pe.z, a1, a2, a3, a4);
+      const double bor = pe.r > 0 ? br / pe.r : a1;  // the hoop part of the gradient
+      gmax = std::max(gmax, std::sqrt(a1 * a1 + a2 * a2 + a3 * a3 + a4 * a4 + bor * bor));
+      bmax = std::max(bmax, std::hypot(br, bz));
+    }
+    if (bmax > 0) value[x.region] = std::max(value[x.region], h * gmax / bmax);
+    threshold[x.region] = is_sc(x) ? bgsrc::kSourceResolutionThresholdSuperconductor : bgsrc::kSourceResolutionThreshold2D;
+  }
+  // superconducting sheets and thin magnetic layers: each edge of the curve, at points along it
+  std::map<int, const spec::Curve*> stress_curve;
+  for (const auto& c : d.curves)
+    if (c.thin_layer() || d.materials.at(c.material).kind == spec::MaterialKind::Superconductor)
+      stress_curve[attr_of_curve.at(c.name)] = &c;
+  if (!stress_curve.empty()) {
+    auto diameter = [&](int e) {
+      double h = 0;
+      sp.mesh.GetElementVertices(e, vv);
+      for (int i = 0; i < vv.Size(); ++i)
+        for (int j = i + 1; j < vv.Size(); ++j) {
+          const double *a = sp.mesh.GetVertex(vv[i]), *b = sp.mesh.GetVertex(vv[j]);
+          h = std::max(h, std::hypot(a[0] - b[0], a[1] - b[1]));
+        }
+      return h;
+    };
+    constexpr int kEdgePoints = 8;  // intervals along an edge (its ends included)
+    mfem::IntegrationPoint ip;
+    mfem::Vector xv(2);
+    for (int f = 0; f < sp.mesh.GetNumFaces(); ++f) {
+      auto it = stress_curve.find(sp.face_bdr_attr[f]);
+      if (it == stress_curve.end()) continue;
+      const spec::Curve& c = *it->second;
+      int e1 = -1, e2 = -1;
+      sp.mesh.GetFaceElements(f, &e1, &e2);
+      const double h = std::max(e1 >= 0 ? diameter(e1) : 0.0, e2 >= 0 ? diameter(e2) : 0.0);
+      mfem::ElementTransformation* T = sp.mesh.GetFaceTransformation(f);
+      std::array<std::array<double, 2>, kEdgePoints + 1> pts;
+      double dmin = std::numeric_limits<double>::infinity();
+      int term = -1;
+      for (int k = 0; k <= kEdgePoints; ++k) {
+        ip.x = double(k) / kEdgePoints;
+        T->Transform(ip, xv);
+        pts[k] = {xv(0), xv(1)};
+        const double p[3] = {xv(0), 0.0, xv(1)};
+        for (int j = 0; j < bg.n_terms(); ++j) {
+          const double dk = bg.term_source_distance(j, p);
+          if (dk < dmin) dmin = dk, term = j;
+        }
+      }
+      const std::string what = c.thin_layer() ? "the thin magnetic layer" : "the superconducting sheet";
+      if (dmin < 2 * h)
+        throw Error(strcat("the background's ", bg.kind(term), " (", bg.term_path(term), ") passes ", dmin, " m from ",
+                           what, " '", c.name, "' (the elements next to it ", h,
+                           " m across): within two element diameters of the curve, where its field is singular or not "
+                           "resolved"),
+                    bg.term_path(term),
+                    "Move the loop or dipole away from the curve, refine the elements next to it (the curve's "
+                    "surface_size), or give that source as a meshed winding.",
+                    model::codes::background_source_in_material,
+                    json{{"curve", c.name}, {"distance_m", dmin}, {"element_size_m", h}, {"term", term}}.dump());
+      double gmax = 0, bmax = 0;
+      for (const auto& q : pts) {
+        double br, bz, a1, a2, a3, a4;
+        bg.B(q[0], q[1], br, bz);
+        bg.dB(q[0], q[1], a1, a2, a3, a4);
+        const double bor = q[0] > 0 ? br / q[0] : a1;
+        gmax = std::max(gmax, std::sqrt(a1 * a1 + a2 * a2 + a3 * a3 + a4 * a4 + bor * bor));
+        bmax = std::max(bmax, std::hypot(br, bz));
+      }
+      if (bmax > 0) value[c.name] = std::max(value[c.name], h * gmax / bmax);
+      threshold[c.name] = c.thin_layer() ? bgsrc::kSourceResolutionThreshold2D
+                                         : bgsrc::kSourceResolutionThresholdSuperconductor;
+    }
+  }
+  json all = json::array(), regs = json::array();
+  std::vector<std::string> names;
+  std::string list;
+  bool curve_named = false;
+  for (const auto& [reg, v] : value) {
+    const double t = threshold.at(reg);
+    all.push_back({{"region", reg}, {"value", v}, {"threshold", t}});
+    if (!(v > t)) continue;
+    regs.push_back({{"region", reg}, {"value", v}, {"threshold", t}});
+    names.push_back(reg);
+    list += strcat(list.empty() ? "" : ", ", "'", reg, "' ", v, " above ", t);
+    curve_named = curve_named || attr_of_curve.count(reg);
+  }
+  if (!names.empty())
+    spec::append_finding(
+        d, {spec::EmFinding::Kind::warning,
+            Error(strcat("an analytic background source is close enough to the ",
+                         curve_named ? "regions or curves " : names.size() > 1 ? "regions " : "region ",
+                         quoted_list(names), " that the elements there may not resolve its field (h |grad B| / |B|: ",
+                         list, ")"),
+                  "/background",
+                  bgsrc::kSourceNearMaterialHint,
+                  model::codes::background_source_near_material, json{{"regions", regs}}.dump())});
+  return {{"regions", all}};
+}
+
+GridEdgeCheck grid_edge_check(const Space& sp, const std::vector<ElemInfo>& info, const std::vector<ARole>& roles,
+                              const BackgroundField& bg, const spec::Design& d) {
+  GridEdgeCheck out;
+  double r_lo = 0, r_hi = 0, z_lo = 0, z_hi = 0;
+  if (!bg.grid_box(r_lo, r_hi, z_lo, z_hi)) return out;
+  const int ne = sp.mesh.GetNE();
+  const RefTable& tab = sp.table(sp.quad_rule());
+  std::vector<double> dmin(ne, std::numeric_limits<double>::infinity()), dmax(ne, -std::numeric_limits<double>::infinity());
+  PointEval pe;
+  for (int e = 0; e < ne; ++e) {
+    if (!responds_to_background(roles[e])) continue;
+    for (int q = 0; q < tab.nq; ++q) {
+      sp.eval(e, tab, q, pe);
+      const double dist = bg.edge_distance(pe.r, pe.z);
+      dmin[e] = std::min(dmin[e], dist);
+      dmax[e] = std::max(dmax[e], dist);
+    }
+  }
+  std::vector<char> on_cut(ne, 0);
+  for (int e = 0; e < ne; ++e)
+    if (responds_to_background(roles[e]) && dmin[e] < 0 && dmax[e] > 0) on_cut[e] = 1;  // straddles the edge
+  for (int f = 0; f < sp.mesh.GetNumFaces(); ++f) {
+    int e1 = -1, e2 = -1;
+    sp.mesh.GetFaceElements(f, &e1, &e2);
+    if (e1 < 0 || e2 < 0 || !responds_to_background(roles[e1]) || !responds_to_background(roles[e2])) continue;
+    auto across = [&](int a, int b) { return (dmax[a] <= 0 && dmin[b] > 0) || (dmax[a] < 0 && dmin[b] >= 0); };
+    if (across(e1, e2) || across(e2, e1)) on_cut[e1] = on_cut[e2] = 1;
+  }
+  struct Acc {
+    bool cut = false, outside = false, some_inside = false, law = false;
+    double B_t = 0;
+  };
+  std::map<std::string, Acc> acc;
+  for (int e = 0; e < ne; ++e) {
+    if (!responds_to_background(roles[e])) continue;
+    Acc& a = acc[info[e].region];
+    if (dmin[e] > 0 && !on_cut[e]) a.outside = true;
+    if (!(dmin[e] > 0)) a.some_inside = true;
+    if (!on_cut[e]) continue;
+    a.cut = true;
+    a.law = a.law || roles[e].bh != nullptr;
+    for (int q = 0; q < tab.nq; ++q) {
+      sp.eval(e, tab, q, pe);
+      // off the default path the grid term's own jump at its cut (a sum's other terms are continuous there)
+      const double xq[3] = {pe.r, 0.0, pe.z};
+      a.B_t = std::max(a.B_t, bg.legacy() ? tangential_at_edge(bg, r_lo, r_hi, z_lo, z_hi, pe.r, pe.z)
+                                          : bg.tangential_at_edge(xq));
+    }
+  }
+  for (const auto& g : d.regions) {
+    auto it = acc.find(g.name);
+    if (it == acc.end()) continue;
+    if (it->second.cut) out.cut.push_back({g.name, it->second.law, it->second.B_t});
+    else if (it->second.outside) {
+      out.outside.push_back(g.name);
+      out.outside_all.push_back(!it->second.some_inside);
+    }
+    acc.erase(it);
+  }
+  return out;
+}
+
+nlohmann::json cut_details(const std::vector<RegionCut>& cuts) {
+  json regions = json::array();
+  for (const RegionCut& c : cuts)
+    regions.push_back({{"region", c.region}, {"tangential_B_T", c.B_t}, {"sheet_current_A_per_m", c.B_t / mu0}});
+  return {{"regions", regions}};
+}
+
+// The checks of the background in a design with a nonlinear law (docs/design_format.md, "Nonlinear iron in a background
+// field"): their findings, and their values, which static.poloidal.background_checks always holds.
+//
+// background.not_curl_free: for each magnetic region R, the background's load f_i = int nu_vac B_bg . curl(N_i e_phi)
+// tested with the shape functions i supported inside R (every adjacent element in R; not on the axis), against
+// m_i = int N_i, over R's quadrature points (per radian, r dr dz): J_R = |f| / |m| is the equivalent azimuthal current
+// density (|curl B_bg| / mu0 for a uniform curl, f = J m), K_R = J_R t_R the sheet over R's thickness t_R = 2 A_R / P_R
+// (meridional area and perimeter, the part on the axis left out), and mu0 K_R the scale of the field it changes. A
+// region without such shape functions (one element across) is not evaluated, and says so. Reported when mu0 K_R exceeds
+// 1 % of the reference field: the smallest RMS |B_tot| over the named regions that are neither magnetic nor
+// superconducting (the quiet volumes the user can name), or, without one, over the magnetic regions.
+//
+// background.cancellation: where the reaction cancels the background (a shielded volume), the computed field is a
+// small difference of the two, and the background's shape enters its error through the reaction's approximation:
+// writing u = -c A_bg + u_s with the cancelled fraction c = clip(-<curl u, B_bg> / <B_bg, B_bg>, 0, 1), that part of the
+// error is c |B_bg - curl(I_h A_bg)|, with I_h A_bg the nodal interpolant of A_bg = psi_bg / r (0 on the axis) in the
+// static problem's space. The indicator is c |B_bg - curl(I_h A_bg)| / |B_tot| over the patch of each element and its
+// face neighbours (r-weighted L2 sums, so that a pointwise field null does not fire it), over every solved element that
+// is not superconducting, the unnamed air included, of the patches that lie wholly inside the grid (a grid's edge,
+// where A_bg jumps to zero, is no shielding error) and are shielded (RMS |B_tot| below half the RMS |B_bg| on the
+// patch: elsewhere, inside a winding whose field is the background for example, the reaction does not carry -A_bg and
+// the background's interpolation error is not amplified); the largest patch value is reported with its place. It is a
+// lower estimate of the error of the shielded field, not a bound (the reaction's own multipoles are not in it).
+// Reported above 1 %.
+struct BackgroundChecks {
+  std::vector<spec::EmFinding> findings;
+  json values;
+};
+
+BackgroundChecks background_checks(const Space& sp, const std::vector<ElemInfo>& info, const std::vector<ARole>& roles,
+                                   const BackgroundField& bg, const spec::Design& d,
+                                   const std::function<void(int, const PointEval&, double&, double&)>& total) {
+  const double kThreshold = 1e-2;
+  const int ne = sp.mesh.GetNE(), nd = sp.ndof();
+  std::map<std::string, int> rid;
+  std::vector<std::string> names;
+  for (const auto& g : d.regions)
+    if (rid.emplace(g.name, static_cast<int>(names.size())).second) names.push_back(g.name);
+  const int nr = static_cast<int>(names.size());
+  std::vector<int> reg(ne, -1);
+  std::vector<char> magnetic(nr, 0), solved(nr, 0);
+  for (int e = 0; e < ne; ++e) {
+    auto it = rid.find(info[e].region);
+    if (it == rid.end()) continue;
+    const int R = reg[e] = it->second;
+    if (roles[e].master) continue;
+    solved[R] = 1;
+    if (responds_to_background(roles[e])) magnetic[R] = 1;
+  }
+  // the region whose every element around DOF i is magnetic and in it (-1: none, or several)
+  std::vector<int> dof_reg(nd, -2);
+  for (int e = 0; e < ne; ++e) {
+    const int R = (reg[e] >= 0 && magnetic[reg[e]] && !roles[e].master) ? reg[e] : -1;
+    for (int i : sp.edofs(e)) dof_reg[i] = (dof_reg[i] == -2 || dof_reg[i] == R) ? R : -1;
+  }
+  std::vector<double> a_bg(nd, 0.0);  // I_h A_bg
+  for (int i = 0; i < nd; ++i)
+    if (sp.r[i] > sp.rtol) a_bg[i] = bg.psi(sp.r[i], sp.z[i]) / sp.r[i];
+  // per element: <B_bg, B_bg>, <curl u, B_bg>, |B_bg - curl(I_h A_bg)|^2, |B_tot|^2 (r-weighted)
+  std::vector<double> s_bb(ne, 0.0), s_ub(ne, 0.0), s_err(ne, 0.0), s_tt(ne, 0.0);
+  // elements wholly inside a grid's box (every quadrature point and node; always, for a uniform background): only
+  // there does the interpolant represent the background (A_bg jumps to zero at the edge)
+  std::vector<char> in_grid(ne, 1);
+  std::vector<double> f(nd, 0.0), m(nd, 0.0), tot2(nr, 0.0), wsum(nr, 0.0), area(nr, 0.0), perim(nr, 0.0);
+  const double nu0 = 1.0 / mu0;
+  const RefTable& tab = sp.table(sp.quad_rule());
+  PointEval pe;
+  for (int e = 0; e < ne; ++e) {
+    if (roles[e].master) continue;
+    const int R = reg[e];
+    if (R >= 0) area[R] += element_area(sp, e);
+    const auto& dofs = sp.edofs(e);
+    for (int q = 0; q < tab.nq; ++q) {
+      sp.eval(e, tab, q, pe);
+      const double wr = pe.w * pe.r;
+      double br0 = 0, bz0 = 0, Br = 0, Bz = 0, hr = 0, hz = 0;
+      bg.B(pe.r, pe.z, br0, bz0);
+      total(e, pe, Br, Bz);
+      const double tt = Br * Br + Bz * Bz;
+      if (R >= 0) {
+        tot2[R] += wr * tt;
+        wsum[R] += wr;
+      }
+      for (size_t k = 0; k < dofs.size(); ++k) {
+        const int i = dofs[k];
+        const double bri = -pe.dN[2 * k + 1], bzi = pe.dN[2 * k] + pe.N[k] / pe.r;
+        hr += a_bg[i] * bri;
+        hz += a_bg[i] * bzi;
+        if (R >= 0 && dof_reg[i] == R && sp.r[i] > sp.rtol) {
+          f[i] += wr * nu0 * (br0 * bri + bz0 * bzi);
+          m[i] += wr * pe.N[k];
+        }
+      }
+      if (bg.edge_distance(pe.r, pe.z) >= 0) in_grid[e] = 0;
+      s_bb[e] += wr * (br0 * br0 + bz0 * bz0);
+      s_ub[e] += wr * ((Br - br0) * br0 + (Bz - bz0) * bz0);  // curl u = B_tot - B_bg
+      s_err[e] += wr * ((br0 - hr) * (br0 - hr) + (bz0 - hz) * (bz0 - hz));
+      s_tt[e] += wr * tt;
+    }
+  }
+  // perimeters of the named regions (without the axis)
+  mfem::Array<int> fv;
+  for (int fc = 0; fc < sp.mesh.GetNumFaces(); ++fc) {
+    int e1 = -1, e2 = -1;
+    sp.mesh.GetFaceElements(fc, &e1, &e2);
+    const int r1 = e1 >= 0 ? reg[e1] : -1, r2 = e2 >= 0 ? reg[e2] : -1;
+    if (r1 == r2) continue;
+    sp.mesh.GetFaceVertices(fc, fv);
+    const double* a = sp.mesh.GetVertex(fv[0]);
+    const double* b = sp.mesh.GetVertex(fv[1]);
+    if (a[0] <= sp.rtol && b[0] <= sp.rtol) continue;  // on the axis
+    const double len = std::hypot(a[0] - b[0], a[1] - b[1]);
+    if (r1 >= 0) perim[r1] += len;
+    if (r2 >= 0) perim[r2] += len;
+  }
+  BackgroundChecks out;
+  auto rms = [&](int R) { return wsum[R] > 0 ? std::sqrt(tot2[R] / wsum[R]) : 0.0; };
+  // ---- not curl-free
+  double B_ref = std::numeric_limits<double>::infinity();
+  int ref_region = -1;  // the region that sets the reference
+  for (int R = 0; R < nr; ++R)
+    if (solved[R] && !magnetic[R] && rms(R) < B_ref) B_ref = rms(R), ref_region = R;
+  const bool quiet_named = std::isfinite(B_ref);
+  if (!quiet_named)
+    for (int R = 0; R < nr; ++R)
+      if (solved[R] && magnetic[R] && rms(R) < B_ref) B_ref = rms(R), ref_region = R;
+  const json ref_name = ref_region >= 0 ? json(names[ref_region]) : json(nullptr);
+  std::vector<double> fn2(nr, 0.0), mn2(nr, 0.0);
+  for (int i = 0; i < nd; ++i)
+    if (dof_reg[i] >= 0) {
+      fn2[dof_reg[i]] += f[i] * f[i];
+      mn2[dof_reg[i]] += m[i] * m[i];
+    }
+  json curl_values = json::array(), curl_regions = json::array();
+  std::vector<std::string> curl_names;
+  for (int R = 0; R < nr; ++R) {
+    if (!magnetic[R]) continue;
+    if (!(mn2[R] > 0)) {
+      curl_values.push_back({{"region", names[R]}, {"evaluated", false},
+                             {"why", "no shape function lies wholly inside the region (one element across)"}});
+      continue;
+    }
+    const double J = std::sqrt(fn2[R] / mn2[R]);
+    const double t = perim[R] > 0 ? 2.0 * area[R] / perim[R] : 0.0;
+    const double K = J * t, field = mu0 * K;
+    json v = {{"region", names[R]}, {"evaluated", true}, {"current_density_A_per_m2", J},
+              {"sheet_current_A_per_m", K}, {"field_T", field}, {"reference_field_T", B_ref},
+              {"reference_region", ref_name}};
+    curl_values.push_back(v);
+    if (!(field > kThreshold * B_ref)) continue;
+    curl_names.push_back(names[R]);
+    v.erase("evaluated");
+    curl_regions.push_back(v);
+  }
+  if (!curl_names.empty())
+    out.findings.push_back(
+        {spec::EmFinding::Kind::warning,
+         Error(strcat("the background field is not curl-free inside the magnetic region", curl_names.size() > 1 ? "s " : " ",
+                      quoted_list(curl_names),
+                      ": inside magnetic material its curl acts as a current, whose field over the region's thickness "
+                      "(a scale, in the details) exceeds 1 % of the reference field ",
+                      B_ref, " T, the RMS field of the region '", ref_region >= 0 ? names[ref_region] : std::string(),
+                      quiet_named ? "', the quietest named non-magnetic region"
+                                  : "', a magnetic region: no non-magnetic region is named",
+                      ")"),
+               "/background",
+               std::string("A background must be a vacuum field (curl-free) wherever there is magnetic material: check the "
+                           "grid's data, its units and its spacing (the curl of the bicubic flux function is its "
+                           "interpolation error, which falls with the spacing).") +
+                   (quiet_named ? "" : " Name the volume whose field matters (for example a shielded bore) as a region, "
+                                       "so that the check compares with its field."),
+               model::codes::background_not_curl_free, json{{"regions", curl_regions}}.dump())});
+  // ---- cancellation, per patch (an element and its face neighbours), over the shielded patches wholly inside the
+  // grid: at a grid's edge the interpolant's jump is a feature of the truncation, not an error of the shielded field
+  // (and in magnetic material the edge is the grid-edge check's)
+  for (int e = 0; e < ne; ++e)
+    if (!roles[e].master && in_grid[e])
+      for (int i : sp.edofs(e))
+        if (bg.edge_distance(sp.r[i], sp.z[i]) >= 0) {
+          in_grid[e] = 0;
+          break;
+        }
+  double worst = 0;
+  int worst_e = -1;
+  std::map<int, double> by_region;  // region index (-1: the unnamed air) -> largest patch value
+  for (int e = 0; e < ne; ++e) {
+    if (roles[e].master || !in_grid[e]) continue;
+    double bb = s_bb[e], ub = s_ub[e], er = s_err[e], tt = s_tt[e];
+    bool inside = true;
+    for (auto [n, fc] : sp.nbr[e]) {
+      (void)fc;
+      if (roles[n].master) continue;
+      inside = inside && in_grid[n];
+      bb += s_bb[n];
+      ub += s_ub[n];
+      er += s_err[n];
+      tt += s_tt[n];
+    }
+    if (!inside || !(bb > 0) || !(tt > 0)) continue;
+    if (!(tt < 0.25 * bb)) continue;  // shielded patches only: RMS |B_tot| below half the RMS |B_bg|
+    const double c = std::clamp(-ub / bb, 0.0, 1.0);
+    const double v = c * std::sqrt(er / tt);
+    double& rv = by_region[reg[e]];
+    rv = std::max(rv, v);
+    if (v > worst) worst = v, worst_e = e;
+  }
+  auto region_label = [&](int R) { return R >= 0 ? json(names[R]) : json(nullptr); };
+  json canc = {{"max", worst}};
+  double wr_c = 0, wz_c = 0;
+  if (worst_e >= 0) {
+    element_center(sp, worst_e, wr_c, wz_c);
+    canc["r_m"] = wr_c;
+    canc["z_m"] = wz_c;
+    canc["region"] = region_label(reg[worst_e]);
+  }
+  json canc_values = json::array(), canc_regions = json::array();
+  for (const auto& [R, v] : by_region) {
+    canc_values.push_back({{"region", region_label(R)}, {"max", v}});
+    if (v > kThreshold) canc_regions.push_back({{"region", region_label(R)}, {"relative_error", v}});
+  }
+  canc["regions"] = canc_values;
+  if (worst > kThreshold) {
+    const std::string where_text =
+        reg[worst_e] >= 0 ? "region '" + names[reg[worst_e]] + "'" : std::string("the unnamed vacuum");
+    json details = {{"max", worst}, {"r_m", wr_c}, {"z_m", wz_c}, {"region", region_label(reg[worst_e])},
+                    {"regions", canc_regions}};
+    out.findings.push_back(
+        {spec::EmFinding::Kind::warning,
+         Error(strcat("where the reaction cancels the background (a shielded volume), the background's interpolation "
+                      "error in the finite-element space, weighted by the cancelled fraction, reaches ",
+                      worst, " of the total field (near r = ", wr_c, " m, z = ", wz_c, " m, in ", where_text,
+                      "): the computed field there is a small difference of the background and the reaction, and this "
+                      "is a lower estimate of its relative error, not a bound"),
+               "/background",
+               "Refine the mesh in and around the shielded volume, or raise mesh.order; "
+               "static.poloidal.background_checks holds the values per region.",
+               model::codes::background_cancellation, details.dump())});
+  }
+  out.values = {{"threshold", kThreshold},
+                {"not_curl_free", {{"reference_field_T", B_ref},
+                                   {"reference_region", ref_name},
+                                   {"reference", quiet_named ? "the smallest RMS |B| of a named non-magnetic region"
+                                                             : "the smallest RMS |B| of a magnetic region (no "
+                                                               "non-magnetic region is named)"},
+                                   {"regions", curl_values}}},
+                {"cancellation", canc}};
+  return out;
+}
+
 }  // namespace
 
 AxiModel::AxiModel(spec::Design d) : d_(std::move(d)) {
@@ -425,12 +1012,39 @@ int axi_max_newton() {
 }  // namespace
 
 void AxiModel::run(const SolveOptions& o) {
+  // the design's magnetic-law plug-ins: refused, or loaded and checked, before anything is meshed
+  if (!o.mesh_only) plugin_laws::prepare(d_, o.allow_plugins);
+  run_solves(o);
+  const json plugins = plugin_laws::results(d_);
+  if (!plugins.is_null()) results_["plugins"] = plugins;
+}
+
+void AxiModel::run_solves(const SolveOptions& o) {
   const auto& ad = d_.mesh.adapt;
+  // a static nonlinear solve that did not converge: results written and marked (newton_marks.hpp)
+  auto mark = [this]() {
+    if (newton_reason_.empty()) return;
+    const bool law_out = newton_reason_ == "law_out_of_range";
+    newton::mark_not_converged(results_, newton_reason_, law_out ? "law_out_of_range" : "not_converged", law_out ? law_lead_ : "");
+  };
   if (ad.cycles <= 0) {
     mesh(o);
     solve(o);
+    mark();
     return;
   }
+  // The stored energy of a design with a background field and a nonlinear law is not defined: a watch list that
+  // names W_mag is refused before anything is solved, and the default list watches the reaction's secant form in its
+  // place (with a finding).
+  if (ad.watch_given && std::find(ad.watch.begin(), ad.watch.end(), "W_mag") != ad.watch.end() &&
+      background_with_law(d_))
+    throw Error(std::string("mesh.adapt.watch names W_mag, but ") + kEnergyUndefined, "/mesh/adapt/watch",
+                "Watch Psi, L_p or Gamma (the pickup's surface-loss factors) instead, or leave the watch list out "
+                "(it then watches Psi, L_p and the reaction's secant form, static.poloidal.reaction_secant_form_J).",
+                model::codes::static_energy_undefined);
+  std::vector<std::string> watch = ad.watch;
+  bool replaced = false;
+  std::string nothing;  // why the watched quantities cannot converge (none is nonzero), when that is so
   // adaptive refinement: re-mesh with target sizes from the error indicators until Psi, L_p and W_mag settle
   SolveOptions oc = o;
   json hist = json::array();
@@ -442,9 +1056,15 @@ void AxiModel::run(const SolveOptions& o) {
     const std::vector<double> eta2 = error_indicators();
     double tot = 0;
     for (double x : eta2) tot += x;
+    if (energy_undefined_ && !ad.watch_given && !replaced) {
+      std::replace(watch.begin(), watch.end(), std::string("W_mag"), std::string("reaction_secant_form"));
+      replaced = true;
+    }
     json row = adapt_row(cyc, sp_->mesh.GetNE(), static_cast<long>(sp_->ndof()), results_, std::sqrt(tot));
     if (!hist.empty()) {
-      const double change = adapt_change(hist.back(), row, ad.watch);
+      // a design whose stored energy is not defined learns when nothing it watches can converge; every other design
+      // keeps the stopping test it had
+      const double change = adapt_change(hist.back(), row, watch, energy_undefined_ ? &nothing : nullptr);
       row["max_relative_change"] = change;
       if (change < ad.tol) converged = true;
     }
@@ -453,6 +1073,10 @@ void AxiModel::run(const SolveOptions& o) {
                   std::sqrt(tot), row.contains("max_relative_change")
                                       ? strcat(", change ", row["max_relative_change"].get<double>()) : std::string()));
     if (converged) break;
+    if (!nothing.empty()) {  // refining further cannot settle quantities that are all zero
+      why = "adaptive refinement stopped: " + nothing;
+      break;
+    }
     if (cyc >= ad.cycles) {
       why = "adaptive refinement stopped after " + std::to_string(ad.cycles) + " cycles before the quantities settled";
       break;
@@ -504,8 +1128,23 @@ void AxiModel::run(const SolveOptions& o) {
     }
     oc.size_field_file = path;
   }
-  results_["adapt"] = {{"converged", converged}, {"tolerance", ad.tol}, {"watch", ad.watch}, {"history", hist}};
+  results_["adapt"] = {{"converged", converged}, {"tolerance", ad.tol}, {"watch", watch}, {"history", hist}};
+  if (!nothing.empty()) results_["adapt"]["reason"] = nothing;
   if (!converged && !why.empty()) results_["warnings"].push_back(why);
+  if (replaced) {
+    spec::EmFinding f{spec::EmFinding::Kind::warning,
+                      Error(std::string("adaptive refinement watches the reaction's secant form "
+                                        "(static.poloidal.reaction_secant_form_J) in place of W_mag: ") +
+                                kEnergyUndefined,
+                            "/mesh/adapt/watch",
+                            "List the quantities to watch in mesh.adapt.watch (Psi, L_p, Gamma) to choose them; W_mag "
+                            "cannot be watched for this design.",
+                            model::codes::static_energy_undefined)};
+    results_["warnings"].push_back(coded_warning(f));
+    spec::append_finding(d_, std::move(f));
+    spec::write_findings(results_, d_.findings);
+  }
+  mark();
 }
 
 std::vector<double> AxiModel::error_indicators() const {
@@ -570,6 +1209,7 @@ std::vector<double> AxiModel::error_indicators() const {
 
 void AxiModel::mesh(const SolveOptions& o) {
   (void)axi_max_newton();  // a bad value is reported before meshing
+  (void)newton::test_fault();
   MeshOptions mo;
   mo.workdir = o.workdir;
   mo.mesher = o.mesher;
@@ -599,6 +1239,14 @@ void AxiModel::freeze_poloidal(std::vector<double> y_lab, std::vector<double> ic
 // A breakdown deep in an engine (SolverFailure) is rethrown with the mesh check, which names the region.
 void AxiModel::solve(const SolveOptions& o) try {
   AXMP_REQUIRE(sp_ != nullptr, "call mesh() before solve()");
+  // One finding list per solve: the design's own findings, then this solve's (a re-solve replaces them).
+  if (findings_base_ < 0) findings_base_ = static_cast<long>(d_.findings.size());
+  d_.findings.erase(d_.findings.begin() + findings_base_, d_.findings.end());
+  energy_undefined_ = false;
+  poloidal_law_finite_ = true;
+  newton_reason_.clear();
+  law_lead_.clear();
+  static_state_factor_ = 1.0;
   mb_.info.erase("worst_elements");  // a check from an earlier solve, or copied with the mesh bundle
   Timer timer;
   const Space& sp = *sp_;
@@ -611,12 +1259,17 @@ void AxiModel::solve(const SolveOptions& o) try {
   std::map<std::string, double> area;
   for (int e = 0; e < ne; ++e) area[info[e].region] += element_area(sp, e);
 
-  bh_.clear();
+  // the law of each iron material, and its isotropic view (every law the engines take is isotropic)
+  laws_.clear();
+  bh_of_material_.clear();
+  std::map<std::string, const MagneticLaw*> law_of_material;
   std::map<std::string, const BHLaw*> bh_of;
   for (auto& [name, m] : d_.materials) {
     if (m.kind == spec::MaterialKind::Iron) {
-      bh_.push_back(make_bh(m.bh));
-      bh_of[name] = bh_.back().get();
+      laws_.push_back(make_law(m.bh));
+      law_of_material[name] = laws_.back().get();
+      bh_of[name] = laws_.back()->isotropic();
+      bh_of_material_[name] = bh_of[name];
     }
   }
   auto mat_name = [&](int e) -> std::string {
@@ -656,6 +1309,11 @@ void AxiModel::solve(const SolveOptions& o) try {
     return out;
   };
   bg_ = BackgroundField(d_.background);
+  // magnetic material in a region (iron, or linear with mu_r != 1): the static problems then report a co-energy
+  const bool magnetic_regions = std::any_of(d_.regions.begin(), d_.regions.end(), [&](const spec::Region& g) {
+    const spec::Material& mt = d_.materials.at(g.material);
+    return mt.kind == spec::MaterialKind::Iron || (mt.kind == spec::MaterialKind::Linear && mt.mu_r != 1.0);
+  });
   const bool has_az = bg_.active() || std::any_of(d_.windings.begin(), d_.windings.end(), [&](auto& w) {
     return w.type == spec::WindingType::Azimuthal && winding_J(w) != 0;
   }) || std::any_of(d_.circuits.begin(), d_.circuits.end(), [](auto& c) {
@@ -667,6 +1325,21 @@ void AxiModel::solve(const SolveOptions& o) try {
   const bool has_pol = std::any_of(d_.windings.begin(), d_.windings.end(),
                                    [](auto& w) { return w.type == spec::WindingType::Poloidal && w.ampere_turns != 0; });
   json warnings = json::array();
+  // The continuation of an object-form B-H law at the converged state of one problem: its findings (also as coded
+  // warnings), and, for a law declared out_of_range "error", the mark of the results (a solve that did not converge
+  // keeps its own reason). `record` is the problem's record, which gains the reason.
+  auto report_law_use = [&](const char* problem, const std::vector<law_report::RegionCount>& counts, json* record) {
+    law_report::Outcome o = law_report::converged_state(d_, problem, counts);
+    for (spec::EmFinding& f : o.findings) {
+      warnings.push_back(coded_warning(f));
+      spec::append_finding(d_, std::move(f));
+    }
+    if (!o.lead.empty() && newton_reason_.empty()) {
+      newton_reason_ = "law_out_of_range";
+      law_lead_ = o.lead;
+      if (record) (*record)["reason"] = "law_out_of_range";
+    }
+  };
   {
     // The toroidal-field (G = r H_phi) problems do not model zero-thickness sheets yet.
     const bool g_pickup = d_.pickup && d_.pickup->kind == spec::Pickup::Kind::Poloidal;
@@ -751,6 +1424,7 @@ void AxiModel::solve(const SolveOptions& o) try {
 
   // ------------------------------------------------------------ static poloidal field
   json static_json;
+  json bg_source_resolution;  // h |grad B| / |B| per region near an analytic background source
   if (has_az || has_sc_flux) {
     std::vector<int> body_of_elem;
     std::map<int, int> body_of_curve;
@@ -783,7 +1457,11 @@ void AxiModel::solve(const SolveOptions& o) try {
         continue;
       }
       switch (x.mat->kind) {
-        case spec::MaterialKind::Iron: ro.bh = bh_of.at(mat_name(e)); ro.nu = 1.0 / (mu0 * x.mat->mu_r); break;
+        case spec::MaterialKind::Iron:
+          ro.law = law_of_material.at(mat_name(e));
+          ro.bh = ro.law->isotropic();
+          ro.nu = 1.0 / (mu0 * x.mat->mu_r);
+          break;
         case spec::MaterialKind::Linear: ro.nu = 1.0 / (mu0 * x.mat->mu_r); break;
         default: ro.nu = 1.0 / mu0; break;
       }
@@ -794,10 +1472,113 @@ void AxiModel::solve(const SolveOptions& o) try {
     a_lab_ = std::make_unique<PoloidalProblem>(sp, roles, masters, body_of_curve);
     if (!layers.empty()) a_lab_->set_thin_layers(layers, region_of_elem);
     if (bg_.active()) {
-      // magnetic regions and thin layers respond to the background (scattered-field form)
+      // magnetic regions and thin layers respond to the background (scattered-field form); a nonlinear law is
+      // evaluated at the total field
       a_lab_->set_background_field([this](double r, double z, double& br, double& bz) { bg_.B(r, z, br, bz); });
-      AXMP_REQUIRE(!std::any_of(roles.begin(), roles.end(), [](const ARole& r) { return r.bh != nullptr; }),
-                  "background fields cannot be combined with nonlinear iron yet", "/background");
+      a_lab_->set_background_flux([this](double r, double z) { return bg_.psi(r, z); });
+      if (!bg_.legacy()) {
+        const double c0[3] = {0.0, 0.0, mb_.domain_center_z};
+        check_dipoles_outside(bg_, c0, mb_.domain_radius);
+        bg_source_resolution = background_source_clearance(sp, info, bg_, d_, mb_.attr_of_curve);
+      }
+      const bool bg_law =
+          std::any_of(roles.begin(), roles.end(), [](const ARole& r) { return !r.master && r.bh != nullptr; });
+      // The critical-state analysis linearizes iron at mu_r and does not drive magnetic regions by a background, so
+      // with a nonlinear law in a background it would disagree with the static solve (the parser refuses the linear
+      // case for the same reason).
+      if (bg_law && d_.hts.enabled) {
+        std::vector<std::string> law_regions;
+        for (int e = 0; e < ne; ++e)
+          if (!roles[e].master && roles[e].bh &&
+              std::find(law_regions.begin(), law_regions.end(), info[e].region) == law_regions.end())
+            law_regions.push_back(info[e].region);
+        throw Error(strcat("the critical-state ('hts') analysis is not available with a background field and a "
+                           "nonlinear magnetic law (region", law_regions.size() > 1 ? "s " : " ",
+                           quoted_list(law_regions), "): it linearizes iron at its mu_r and does not include a "
+                           "background field's drive of magnetic regions, so it would disagree with the static solve, "
+                           "which evaluates the law at the total field"),
+                    "/hts",
+                    "Give the background's magnet as windings instead of a 'background', or drop the 'hts' section "
+                    "(the static solve then takes the background with the nonlinear law).",
+                    model::codes::route_not_implemented);
+      }
+      // The edge of a grid inside magnetic material is a current sheet there (decided on the material, per element and
+      // per face): refused when a region on the cut has a nonlinear law, a finding when they are all linear (which
+      // solve as they did).
+      const GridEdgeCheck edge = grid_edge_check(sp, info, roles, bg_, d_);
+      {
+        const std::vector<RegionCut>& cuts = edge.cut;
+        std::vector<std::string> names, law_names;
+        double b = 0;
+        for (const RegionCut& c : cuts) {
+          names.push_back(c.region);
+          if (c.law) law_names.push_back(c.region);
+          b = std::max(b, c.B_t);
+        }
+        const std::string sheet = strcat(" (largest ", b / mu0, " A/m: the tangential background ", b,
+                                         " T at the cut over mu0; details per region)");
+        const char* hint =
+            "Extend the grid's r and z ranges to cover the magnetic material with a margin, or move it wholly inside "
+            "or outside the grid (outside it the grid's field is zero).";
+        if (!law_names.empty())
+          throw Error(strcat("the edge of the background grid passes through magnetic material of the region",
+                             names.size() > 1 ? "s " : " ", quoted_list(names), ", where ", quoted_list(law_names),
+                             law_names.size() > 1 ? " have" : " has",
+                             " a nonlinear magnetic law: the background jumps to zero at the edge, which inside "
+                             "magnetic material acts as a current sheet", sheet),
+                      "/background", hint, model::codes::background_grid_edge, cut_details(cuts).dump());
+        if (!cuts.empty())
+          spec::append_finding(
+              d_, {spec::EmFinding::Kind::warning,
+                   Error(strcat("the edge of the background grid passes through magnetic material of the region",
+                                names.size() > 1 ? "s " : " ", quoted_list(names),
+                                ": the background jumps to zero at the edge, which inside magnetic material acts as a "
+                                "current sheet", sheet, ", and the field of the material includes it"),
+                         "/background", hint, model::codes::background_grid_edge, cut_details(cuts).dump())});
+        // magnetic material wholly outside the grid sees no background at all
+        if (!edge.outside.empty()) {
+          std::string which;
+          for (size_t i = 0; i < edge.outside.size(); ++i)
+            which += strcat(i == 0 ? "" : (i + 1 == edge.outside.size() ? " and " : ", "), "'", edge.outside[i], "' (",
+                            edge.outside_all[i] ? "all of it" : "a part of it; the rest lies inside the grid", ")");
+          spec::append_finding(
+              d_, {spec::EmFinding::Kind::warning,
+                   Error(strcat("magnetic material of the region", edge.outside.size() > 1 ? "s " : " ", which,
+                                " lies wholly outside the background grid, where the grid's field is zero: that "
+                                "material sees no background"),
+                         "/background",
+                         "Extend the grid's r and z ranges to cover the magnetic material if the background reaches "
+                         "it.",
+                         model::codes::background_magnetic_region_outside_grid,
+                         json{{"regions", edge.outside}}.dump())});
+        }
+      }
+      // A bilinear grid has kinks along its lines, so it is not curl-free: refused with a nonlinear law, a finding
+      // with linear magnetic regions.
+      if (d_.background.type == "grid" && d_.background.interpolation == "bilinear") {
+        std::vector<std::string> mag;
+        for (int e = 0; e < ne; ++e)
+          if (responds_to_background(roles[e]) &&
+              std::find(mag.begin(), mag.end(), info[e].region) == mag.end())
+            mag.push_back(info[e].region);
+        const std::string what =
+            "a bilinear background grid (interpolation \"bilinear\") with magnetic material (" + quoted_list(mag) +
+            "): the bilinear interpolant of B has kinks along the grid lines, so it is not curl-free, and inside "
+            "magnetic material its curl acts as currents";
+        const std::string hint =
+            "Use \"interpolation\": \"hermite\" (the default: a bicubic flux function, whose B is divergence-free, "
+            "consistent with the flux and without kinks; its curl is the interpolation error, which falls with the grid "
+            "spacing).";
+        const std::string details = json{{"regions", mag}}.dump();
+        if (bg_law)
+          throw Error(what + "; a nonlinear magnetic law needs a curl-free background", "/background/interpolation",
+                      hint, model::codes::background_bilinear_grid, details);
+        if (!mag.empty())
+          spec::append_finding(d_, {spec::EmFinding::Kind::warning,
+                                    Error(what + ", which the field of those regions includes",
+                                          "/background/interpolation", hint, model::codes::background_bilinear_grid,
+                                          details)});
+      }
       std::vector<double> off(sp.ndof());
       bool outside = false;
       for (int i = 0; i < sp.ndof(); ++i) {
@@ -809,7 +1590,9 @@ void AxiModel::solve(const SolveOptions& o) try {
       }
       if (outside) warnings.push_back("parts of superconductors, cavities or windings lie outside the background field grid (taken as zero there)");
       a_lab_->set_tie_offset(off);
-      if (d_.pickup || !d_.windings.empty())  // a design with neither (an eigenmode design) has no W_mag or cost
+      // a design with neither a pickup nor windings (an eigenmode design) has no W_mag or cost; with a nonlinear law
+      // there is no stored energy to exclude anything from (the finding static.energy_undefined says so)
+      if ((d_.pickup || !d_.windings.empty()) && !bg_law)
         warnings.push_back("a background field is present: W_mag and cost exclude the background magnet");
     }
     std::vector<double> bg_link;  // background linkage of each persistent circuit
@@ -835,8 +1618,40 @@ void AxiModel::solve(const SolveOptions& o) try {
       a_lab_sol_ = a_lab_->evaluate(frozen_y_lab_, frozen_ic_lab_);
     } else {
       log(1, "solving static poloidal field");
-      const int max_newton = axi_max_newton();
-      a_lab_sol_ = a_lab_->solve(o.verbose, 1e-10, max_newton);
+      const spec::StaticSolverSpec& ss = d_.solver.statics;
+      const bool law = std::any_of(roles.begin(), roles.end(), [](const ARole& r) { return !r.master && r.bh; });
+      PoloidalNewtonOptions no;
+      no.newton_tol = 1e-10;
+      no.max_newton = ss.max_iterations > 0 ? ss.max_iterations : axi_max_newton();
+      no.rtol = ss.newton_rtol;
+      no.initial_guess = ss.initial_guess.empty() ? "zero" : ss.initial_guess;
+      no.automatic = ss.continuation_auto;
+      no.factors = ss.factors;
+      no.continuation_given = ss.continuation_given;
+      // the Newton record (static.nonlinear) of every solve with a law; a line search that finds no step keeps the
+      // iterate (line_search_collapsed)
+      no.record = law;
+      no.keep_no_step = true;
+      no.region_of = [&info](int e) { return info[e].region; };
+      a_lab_sol_ = a_lab_->solve(no, o.verbose);
+      json& sd = a_lab_sol_.diagnostics;
+      if (sd.contains("newton")) {
+        json nl = sd["newton"];
+        sd.erase("newton");
+        for (const char* k : {"converged", "newton_iterations", "relative_residual"}) nl[k] = sd[k];
+        if (nl.contains("reason")) newton_reason_ = nl["reason"].get<std::string>();
+        if (const std::string fw = newton::fault_warning(); !fw.empty()) warnings.push_back(fw);
+        static_state_factor_ = nl.value("state_factor", 1.0);
+        if (nl.contains("continuation") && !nl["continuation"]["started_after"].is_null() && nl["converged"].get<bool>())
+          warnings.push_back(strcat("nonlinear static solve: converged through continuation (",
+                                    nl["continuation"]["steps"].size(),
+                                    " Newton stages: the full drive hit the iteration cap, so the drive was raised in "
+                                    "steps; static.nonlinear.continuation)"));
+        static_json["nonlinear"] = std::move(nl);
+        // the continuation of an object-form B-H law at the converged state (law_findings.hpp)
+        report_law_use("poloidal", law_report::counts_from_record(static_json["nonlinear"].value("regions", json::object())),
+                       &static_json["nonlinear"]);
+      }
     }
     if (a_lab_sol_.diagnostics.contains("circuits")) {
       // report total linkages (the reduced problem carries the reaction field only)
@@ -887,21 +1702,88 @@ void AxiModel::solve(const SolveOptions& o) try {
                                {"energy_quadratic_J", a_lab_sol_.energy_quadratic},
                                {"bodies", bj},
                                {"solver", a_lab_sol_.diagnostics}};
+    // the force potential with a background (whatever the laws); the co-energy without one, when magnetic material
+    // takes part (docs/design_format.md, "Energies and forces with magnetic materials")
+    if (!bg_source_resolution.is_null()) static_json["poloidal"]["background_source_resolution"] = bg_source_resolution;
+    if (a_lab_sol_.has_interaction_potential) {
+      static_json["poloidal"]["interaction_potential_J"] = a_lab_sol_.interaction_potential;
+      static_json["poloidal"]["interaction_potential_parts"] = {
+          {"exterior_J", a_lab_sol_.ip_exterior},
+          {"exterior_radius_m", mb_.domain_radius},
+          {"superconductors_J", a_lab_sol_.ip_superconductors},
+          {"windings_background_J", a_lab_sol_.ip_windings_background}};
+    }
+    if (!bg_.active() && magnetic_regions) static_json["poloidal"]["coenergy_J"] = a_lab_sol_.coenergy;
+    if (!a_lab_sol_.energy_defined) {
+      // A background field with a nonlinear law: the stored energy is not defined (null, present). The reaction
+      // field's secant quadratic form 0.5 int nu(|B_tot|) |B[u]|^2 is reported under its own name; it is no energy.
+      energy_undefined_ = true;
+      static_json["poloidal"]["energy_J"] = nullptr;
+      static_json["poloidal"]["reaction_secant_form_J"] = a_lab_sol_.energy_quadratic;
+      spec::append_finding(
+          d_, {spec::EmFinding::Kind::warning,
+               Error(std::string(kEnergyUndefined) +
+                         ": static.poloidal.energy_J, coupling.W_mag_J, coupling.g_factor and the benchmarks' "
+                         "W_mag_at_req_J and cost are null",
+                     "/background",
+                     "static.poloidal.reaction_secant_form_J reports the reaction field's secant quadratic form, "
+                     "(1/2) int nu(|B_bg + B|) |B|^2 dV with B the reaction field, which is not an energy; the "
+                     "potential of the interaction with the background, whose derivatives are the forces, is "
+                     "static.poloidal.interaction_potential_J. Psi, L_p, the fields and the amplitude scaling are "
+                     "reported as for any design with nonlinear iron.",
+                     model::codes::static_energy_undefined)});
+      BackgroundChecks checks = background_checks(sp, info, a_lab_->roles(), bg_, d_,
+                                                  [this](int e, const PointEval& pe, double& Br, double& Bz) {
+                                                    double A = 0;
+                                                    static_poloidal(e, pe, Br, Bz, A);
+                                                  });
+      static_json["poloidal"]["background_checks"] = checks.values;
+      for (spec::EmFinding& f : checks.findings) spec::append_finding(d_, std::move(f));
+    }
     if (!layers.empty()) static_json["poloidal"]["thin_layers"] = layer_report(*a_lab_, a_lab_sol_, "static field");
+  }
+
+  // A poloidal solve that ended with law_not_finite may have written a state where a law is not finite (the drive's
+  // first iterate already beyond the law's finite range). The problems linearized about that state (the pickup's RF
+  // problems and their small-signal models, the windings' incremental inductances, the toroidal problems' permeability)
+  // then take the iron's initial permeability, as the toroidal path and the 3D engine do. The test is
+  // PoloidalProblem::law_finite_at's (H, dH/dB and w at every quadrature point of the law elements), at the total field
+  // of the written state, where those problems evaluate the law.
+  if (a_lab_ && newton_reason_ == "law_not_finite") {
+    const RefTable& tq = sp.table(sp.quad_rule());
+    PointEval pq;
+    for (int e = 0; e < ne && poloidal_law_finite_; ++e) {
+      const ARole& ro = a_lab_->roles()[e];
+      if (ro.master || !ro.bh) continue;
+      for (int q = 0; q < tq.nq && poloidal_law_finite_; ++q) {
+        sp.eval(e, tq, q, pq);
+        double Br, Bz, A;
+        static_poloidal(e, pq, Br, Bz, A);
+        const double b = std::sqrt(Br * Br + Bz * Bz);
+        if (!std::isfinite(ro.bh->H(b)) || !std::isfinite(ro.bh->dHdB(b)) || !std::isfinite(ro.bh->energy(b)))
+          poloidal_law_finite_ = false;
+      }
+    }
+    if (!poloidal_law_finite_)
+      log(2, "  the law is not finite at the written state: the problems about that state take the initial permeability");
   }
 
   // ------------------------------------------------------------ static toroidal field
   // secant permeability of iron at the static field (for linearized problems)
+  // (at the total field: with a background, the reduced solution plus the background; without one, the solution)
   auto mu_secant = [this](int e, const PointEval& pe) -> double {
     const ARole& ro = a_lab_->roles()[e];
     if (!ro.bh) return 1.0 / ro.nu;
-    double Br, Bz;
-    a_lab_->field(a_lab_sol_, e, pe, Br, Bz);
+    double Br, Bz, A;
+    static_poloidal(e, pe, Br, Bz, A);
     return 1.0 / ro.bh->nu(std::sqrt(Br * Br + Bz * Bz));
   };
   auto mu_static = [&](int e) -> double { return mu_static_of(info[e]); };  // constant per element fallback
   const bool iron_nonlinear_static = a_lab_ && std::any_of(a_lab_->roles().begin(), a_lab_->roles().end(),
                                                           [](const ARole& r) { return r.bh != nullptr; });
+  // the problems about the static state follow the poloidal field's law only where it is finite there
+  const bool pol_state = iron_nonlinear_static && poloidal_law_finite_;
+  bool iron_both_fields = false;  // nonlinear iron in both the poloidal and the toroidal static field (approximated)
 
   if (has_pol) {
     std::vector<HRole> roles(ne);
@@ -920,7 +1802,7 @@ void AxiModel::solve(const SolveOptions& o) try {
       HRole& ro = roles[e];
       const ElemInfo& x = info[e];
       ro.mu = mu_static(e);
-      if (iron_nonlinear_static && x.mat->kind == spec::MaterialKind::Iron) ro.mu_at = mu_secant;
+      if (pol_state && x.mat->kind == spec::MaterialKind::Iron) ro.mu_at = mu_secant;
       if (is_sc(x)) ro.kind = HKind::Excluded;
       else if (x.winding && prof_of.count(x.region)) {
         ro.kind = HKind::Profile;
@@ -938,18 +1820,42 @@ void AxiModel::solve(const SolveOptions& o) try {
     // by the linked currents; B = B_BH(H) pointwise. Only flux-constrained holes couple G to mu, which a
     // secant fixed point resolves (one confirming pass otherwise).
     std::vector<int> iron_el;
+    double dWc = 0;  // the co-energy's correction relative to the energy (iron in the toroidal field)
     for (int e = 0; e < ne; ++e)
       if (roles[e].kind == HKind::Level && info[e].mat->kind == spec::MaterialKind::Iron) iron_el.push_back(e);
     double gmax = 0;
     for (int e : iron_el) gmax = std::max(gmax, std::fabs(h_lab_sol_.G_elem[e]));
     if (gmax > 0) {
       if (iron_nonlinear_static) {
+        iron_both_fields = true;
         warnings.push_back("iron carries both poloidal and toroidal static fields: its permeability follows the "
                            "poloidal field only (approximation)");
       } else {
         int it = 0;
         double change = 1;
-        for (; it < 30 && change > 1e-12; ++it) {
+        const int max_passes = d_.solver.statics.max_iterations > 0 ? d_.solver.statics.max_iterations : 30;
+        const RefTable& tq = sp.table(sp.quad_rule());
+        // The law at the iron's quadrature points of a toroidal solution: B = B_of_H(H) and H(B) finite at every point
+        // (B_of_H gives NaN where no finite B has H(B) = H). Checked before each pass, so that the iteration never
+        // assembles a problem from a law that is not finite there; the count of the points that fail.
+        auto points_not_finite = [&](const std::vector<double>& G) {
+          long bad = 0;
+          PointEval pq;
+          for (int e : iron_el) {
+            const BHLaw* law = bh_of.at(mat_name(e));
+            for (int q = 0; q < tq.nq; ++q) {
+              sp.eval(e, tq, q, pq);
+              if (pq.r <= 0) continue;
+              const double B = law->B_of_H(std::fabs(G[e]) / pq.r);
+              if (!std::isfinite(B) || !std::isfinite(law->H(B))) ++bad;
+            }
+          }
+          return bad;
+        };
+        long not_finite = 0;  // quadrature points where the law is not finite at the last pass's field
+        for (; it < max_passes && change > 1e-12; ++it) {
+          not_finite = points_not_finite(h_lab_sol_.G_elem);
+          if (not_finite > 0) break;
           // One shared copy of the element G values for all iron elements. Capturing the vector by value in
           // each element's closure cost (iron elements) x (all elements) x 8 bytes: 287 GB for a toroid whose
           // field box is filled with iron (117k of 306k elements), and every copy of `roles` duplicated it again.
@@ -962,33 +1868,94 @@ void AxiModel::solve(const SolveOptions& o) try {
               return H > 0 ? law->B_of_H(H) / H : 1.0 / law->nu0();
             };
           }
+          std::unique_ptr<ToroidalProblem> last_problem = std::move(h_lab_);
+          HSolution last = std::move(h_lab_sol_);
           h_lab_ = std::make_unique<ToroidalProblem>(sp, mb_, roles, profiles, cons);
           h_lab_sol_ = h_lab_->solve(o.verbose);
+          // the largest change of G; a change that is not a number makes it not a number (std::max would drop it)
           change = 0;
-          for (int e : iron_el) change = std::max(change, std::fabs(h_lab_sol_.G_elem[e] - G[e]) / gmax);
+          bool nan_change = false;
+          for (int e : iron_el) {
+            const double c = std::fabs(h_lab_sol_.G_elem[e] - G[e]) / gmax;
+            if (std::isnan(c)) nan_change = true;
+            else change = std::max(change, c);
+          }
+          if (nan_change) {  // the results stay those of the last finite pass
+            h_lab_ = std::move(last_problem);
+            h_lab_sol_ = std::move(last);
+            change = std::numeric_limits<double>::quiet_NaN();
+            break;
+          }
         }
-        if (change > 1e-12)
+        const bool law_failed = not_finite > 0 || std::isnan(change);
+        if (!law_failed && change > 1e-12)
           warnings.push_back(strcat("static toroidal field: the iron secant iteration did not converge (change ", change,
                                     ").", mesh_note()));
-        // stored energy int H.dB in iron (the linear solve counts 1/2 B H)
-        const RefTable& tq = sp.table(sp.quad_rule());
+        // stored energy int H.dB in iron (the linear solve counts 1/2 B H); every value it uses must be finite
         double dW = 0;
+        bool energy_finite = true;
         PointEval pe;
+        std::map<std::string, law_report::RegionCount> beyond;  // object laws only: quadrature points past the data end
         for (int e : iron_el) {
+          if (law_failed) break;
           const BHLaw* law = bh_of.at(mat_name(e));
+          const bool object_law = d_.materials.at(mat_name(e)).bh.object;
           for (int q = 0; q < tq.nq; ++q) {
             sp.eval(e, tq, q, pe);
             if (pe.r <= 0) continue;
             const double H = std::fabs(h_lab_sol_.G_elem[e]) / pe.r, B = law->B_of_H(H);
-            dW += pe.w * pe.r * (law->energy(B) - 0.5 * B * H);
+            if (object_law && B > law->range().B_max_T) {
+              law_report::RegionCount& c = beyond[info[e].region];
+              c.region = info[e].region;
+              ++c.points;
+              c.B_max_T = std::max(c.B_max_T, B);
+            }
+            const double w = law->energy(B);
+            if (!std::isfinite(B) || !std::isfinite(w)) energy_finite = false;
+            dW += pe.w * pe.r * (w - 0.5 * B * H);
+            dWc += pe.w * pe.r * (0.5 * B * H - w);  // co-energy B H - w in place of B H / 2
           }
         }
-        h_lab_sol_.energy += 2 * pi * dW;
+        const bool not_finite_law = law_failed || !energy_finite;
+        if (!not_finite_law) h_lab_sol_.energy += 2 * pi * dW;
+        // relative to the corrected energy; at a pass where the law is not finite the results are the last finite
+        // pass's, whose energy is the secant problem's quadratic form, and so is its co-energy
+        dWc = not_finite_law ? 0.0 : dWc - dW;
         h_lab_sol_.diagnostics["iron_secant_iterations"] = it;
-        iron_toroidal_ = true;
+        // a nonlinear static solve: its outcome is recorded
+        h_lab_sol_.diagnostics["converged"] = !not_finite_law && !(change > 1e-12);
+        if (not_finite_law) {
+          h_lab_sol_.diagnostics["reason"] = "law_not_finite";
+          if (not_finite > 0) h_lab_sol_.diagnostics["law_not_finite_points"] = not_finite;
+          warnings.push_back(strcat(
+              "static toroidal field: the B-H law of the iron is not finite at the iron's field (no finite B with H(B) = H, "
+              "or a value of H or of the energy that is not finite",
+              not_finite > 0 ? strcat(", at ", not_finite, " quadrature points") : std::string(),
+              "): the secant iteration stopped after ", it, " passes and the results are those of the last pass at which "
+              "the law was finite; the RF problems use the initial permeability."));
+          // a law that is not finite decides the status, whatever the poloidal solve found at its end
+          if (newton_reason_.empty() || newton_reason_ == "law_out_of_range" || newton_reason_ == "iteration_cap") {
+            newton_reason_ = "law_not_finite";
+            law_lead_.clear();
+          }
+        } else if (change > 1e-12) {
+          h_lab_sol_.diagnostics["reason"] = "iteration_cap";
+          // a toroidal pass that did not converge decides the status, whatever the poloidal solve found at its end
+          if (newton_reason_.empty() || newton_reason_ == "law_out_of_range") {
+            newton_reason_ = "iteration_cap";
+            law_lead_.clear();
+          }
+        }
+        if (!beyond.empty()) {
+          std::vector<law_report::RegionCount> counts;
+          for (auto& kv : beyond) counts.push_back(kv.second);
+          report_law_use("toroidal", counts, &h_lab_sol_.diagnostics);
+        }
+        iron_toroidal_ = !not_finite_law;  // the RF closures evaluate the law at a state where it is finite
       }
     }
     static_json["toroidal"] = {{"energy_J", h_lab_sol_.energy}, {"solver", h_lab_sol_.diagnostics}};
+    if (!bg_.active() && magnetic_regions) static_json["toroidal"]["coenergy_J"] = h_lab_sol_.energy + 2 * pi * dWc;
   }
   // (electrostatics-only designs need no magnet: electrostatics_analysis, cpp/src/axi_electro.cpp)
   AXMP_REQUIRE(a_lab_ || h_lab_ || d_.electrostatics.enabled,
@@ -999,7 +1966,7 @@ void AxiModel::solve(const SolveOptions& o) try {
   // differential permeability.
   std::function<double(int, const PointEval&)>& mu_rf_iron = mu_rf_iron_;
   mu_rf_iron = nullptr;
-  if (iron_nonlinear_static) {
+  if (pol_state) {
     mu_rf_iron = mu_secant;
   } else if (iron_toroidal_) {
     // Shared, not captured by value: this closure is copied into the role of every iron element of the
@@ -1016,6 +1983,67 @@ void AxiModel::solve(const SolveOptions& o) try {
       return H > 0 ? law->B_of_H(H) / H : 1.0 / law->nu0();
     };
   }
+  // Small-signal models of object-form laws in the pickup problems (bh.small_signal; small_signal.hpp). Legacy string
+  // laws keep mu_rf_iron (the secant) in every pickup problem. An object law follows its model through the orientation
+  // of its static field: over a poloidal static field the azimuthal pickup's (poloidal) signal sees the full 2x2
+  // tensor and the port pickup's (toroidal) signal, transverse to it, the secant; over a toroidal static field the port
+  // pickup's signal, parallel to it, sees dB/dH and the azimuthal pickup's, transverse, the secant; iron without a static
+  // field has its initial permeability (reversible data: their value at B = 0). "secant" is the legacy expression.
+  const bool object_laws = std::any_of(info.begin(), info.end(), [](const ElemInfo& x) {
+    return x.mat && small_signal::object_law(*x.mat);
+  });
+  auto object_model = [&](int e) -> const spec::Material* {  // the element's object law with a model other than secant
+    const spec::Material* m = info[e].mat;
+    return small_signal::object_law(*m) && small_signal::model_of(*m) != small_signal::Model::secant ? m : nullptr;
+  };
+  // the static |B| of iron in the static toroidal field, where H = |G|/r and B = B(H) of the law
+  std::shared_ptr<const std::vector<double>> G_toroidal;
+  if (iron_toroidal_ && object_laws) G_toroidal = std::make_shared<const std::vector<double>>(h_lab_sol_.G_elem);
+  auto B_toroidal = [G_toroidal](const BHLaw* law, int e, const PointEval& pe) {
+    const double H = pe.r > 0 ? std::fabs((*G_toroidal)[e]) / pe.r : 0.0;
+    return H > 0 ? law->B_of_H(H) : 0.0;
+  };
+  // azimuthal pickup: the role of an object-law element (its legacy role is set already)
+  auto azimuthal_small_signal = [&](int e, ARole& ro) {
+    const spec::Material* m = object_model(e);
+    if (!m) return;
+    const BHLaw* law = bh_of.at(mat_name(e));
+    const bool reversible = small_signal::model_of(*m) == small_signal::Model::reversible;
+    if (pol_state && a_lab_->roles()[e].bh) {  // poloidal static field: the tensor
+      ro.K_at = [this, m, law](int ee, const PointEval& pp, double* K) {
+        double Br, Bz, A;
+        static_poloidal(ee, pp, Br, Bz, A);
+        small_signal::tensor_2d(*m, *law, Br, Bz, K);
+      };
+    } else if (reversible && iron_toroidal_) {  // toroidal static field: the data across it
+      ro.nu_at = [m, law, B_toroidal](int ee, const PointEval& pp) {
+        return 1.0 / small_signal::mu_scalar(*m, *law, B_toroidal(law, ee, pp), false);
+      };
+    } else if (reversible && !pol_state && !iron_toroidal_) {  // no static field (or a law not finite at it)
+      ro.nu = 1.0 / small_signal::mu_scalar(*m, *law, 0.0, false);
+    }
+  };
+  // port pickup: the role of an object-law element
+  auto port_small_signal = [&](int e, HRole& ro) {
+    const spec::Material* m = object_model(e);
+    if (!m) return;
+    const BHLaw* law = bh_of.at(mat_name(e));
+    const bool reversible = small_signal::model_of(*m) == small_signal::Model::reversible;
+    if (pol_state) {  // poloidal static field, transverse to the signal: the secant, or the data across it
+      if (reversible && a_lab_->roles()[e].bh)
+        ro.mu_at = [this, m, law](int ee, const PointEval& pp) {
+          double Br, Bz, A;
+          static_poloidal(ee, pp, Br, Bz, A);
+          return small_signal::mu_scalar(*m, *law, std::sqrt(Br * Br + Bz * Bz), false);
+        };
+    } else if (iron_toroidal_) {  // toroidal static field, parallel to the signal: dB/dH, or the data along it
+      ro.mu_at = [m, law, B_toroidal](int ee, const PointEval& pp) {
+        return small_signal::mu_scalar(*m, *law, B_toroidal(law, ee, pp), true);
+      };
+    } else if (reversible) {  // no static field
+      ro.mu = small_signal::mu_scalar(*m, *law, 0.0, true);
+    }
+  };
 
   // ------------------------------------------------------------ pickup mode
   json pick_json;
@@ -1075,6 +2103,7 @@ void AxiModel::solve(const SolveOptions& o) try {
         if (m->kind == spec::MaterialKind::Iron && mu_rf_iron) {
           ro.nu_at = [mu_rf_iron](int ee, const PointEval& pp) { return 1.0 / mu_rf_iron(ee, pp); };
         }
+        if (object_laws) azimuthal_small_signal(e, ro);
       }
       tie_enclosed_cavities(sp, roles, body_of_curve);
       a_pick_ = std::make_unique<PoloidalProblem>(sp, roles, masters, body_of_curve);
@@ -1118,6 +2147,7 @@ void AxiModel::solve(const SolveOptions& o) try {
         const ElemInfo& x = info[e];
         ro.mu = mu_static(e);
         if (mu_rf_iron && x.mat->kind == spec::MaterialKind::Iron) ro.mu_at = mu_rf_iron;
+        if (object_laws) port_small_signal(e, ro);
         if (is_sc(x) || is_cond(x)) ro.kind = HKind::Excluded;
         else if (x.port) {
           ro.kind = HKind::Profile;
@@ -1141,6 +2171,308 @@ void AxiModel::solve(const SolveOptions& o) try {
                    {"solver", h_pick_sol_.diagnostics}};
     }
   }
+  // the object-law materials of the mesh and their regions (sorted)
+  std::map<std::string, std::set<std::string>> object_regions;
+  if (object_laws)
+    for (int e = 0; e < ne; ++e)
+      if (small_signal::object_law(*info[e].mat)) object_regions[mat_name(e)].insert(info[e].region);
+  // the largest static |B| of each object-law material over the quadrature points of its elements (the total field of
+  // the poloidal static problem, or B(H) of the toroidal one; 0 without a static field in the iron)
+  std::map<std::string, double> object_bias;
+  if (object_laws) {
+    const RefTable& tb = sp.table(sp.quad_rule());
+    PointEval pe;
+    for (int e = 0; e < ne; ++e) {
+      if (!small_signal::object_law(*info[e].mat)) continue;
+      double& bmax = object_bias[mat_name(e)];
+      const bool pol = iron_nonlinear_static && a_lab_->roles()[e].bh;
+      if (!pol && !(iron_toroidal_ && G_toroidal)) continue;
+      const BHLaw* law = bh_of.at(mat_name(e));
+      for (int q = 0; q < tb.nq; ++q) {
+        sp.eval(e, tb, q, pe);
+        double b;
+        if (pol) {
+          double Br, Bz, A;
+          static_poloidal(e, pe, Br, Bz, A);
+          b = std::sqrt(Br * Br + Bz * Bz);
+        } else {
+          b = B_toroidal(law, e, pe);
+        }
+        bmax = std::max(bmax, b);
+      }
+    }
+  }
+  // ------------------------------------------------------------ small-signal model of each object law: report, findings
+  if (d_.pickup && object_laws) {
+    json ss = json::object();
+    for (const auto& [name, regs] : object_regions) {
+      const spec::Material& m = d_.materials.at(name);
+      const double bias = object_bias[name];
+      const std::vector<std::string> rv(regs.begin(), regs.end());
+      ss[name] = {{"model", m.bh.small_signal_model}, {"source", m.bh.small_signal_given ? "given" : "default"},
+                  {"max_bias_T", bias}};
+      for (const spec::EmFinding& f : small_signal::findings(m, name, rv, bias, ss[name])) {
+        warnings.push_back(coded_warning(f));
+        spec::append_finding(d_, spec::EmFinding(f));
+      }
+    }
+    pick_json["small_signal"] = ss;
+  }
+  // ------------------------------------------------------------ inductances of a design with an object-form law
+  // Per turn squared, for the current-driven windings in design order (a winding of a persistent circuit is not one:
+  // its current follows its linkage). incremental[i][j] = d(flux per turn of i) / d(ampere-turns of j) about the static
+  // state: the static model linearized (whatever the pickup's small-signal model) with the static constraints held
+  // (fixed fluxes and net currents of superconductors, persistent linkages; the background fixed), one solve per
+  // winding with a unit ampere-turn. Azimuthal and poloidal windings drive the poloidal and the toroidal problem, which
+  // the static model decouples, and each incremental problem follows its own: the tangent of a law in the poloidal
+  // static field (iron in a toroidal static field only has its initial permeability there, as in the static poloidal
+  // solve), dB/dH in the toroidal one (or the poloidal field's secant where iron follows that). Their mutual terms are
+  // zero, null where iron carries both static fields. apparent[i] = flux per turn of i over its ampere-turns where it
+  // is the only source of its linkage (null otherwise, with the reason). The flux per turn of an azimuthal winding is the mean of 2 pi r A_phi over its section (as
+  // windings.<name>.flux_per_turn_Wb); of a poloidal winding 2 pi int B_phi G_turns dr dz, with G_turns the toroidal
+  // problem's G of its unit current when every superconductor carries no net poloidal current (the fraction of its
+  // turns that encircle a point, over 2 pi).
+  if (object_laws && !frozen_ && !o.minimal_post) {
+    std::vector<const spec::Winding*> ws;
+    std::vector<double> at;  // ampere-turns
+    for (const spec::Winding& w : d_.windings) {
+      const spec::Circuit* c = w.circuit.empty() ? nullptr : circuit_of(w.circuit);
+      if (c && c->kind == spec::Circuit::Kind::Persistent) continue;
+      if (w.type != spec::WindingType::Azimuthal && w.type != spec::WindingType::Poloidal) continue;
+      ws.push_back(&w);
+      at.push_back(c ? w.turns * c->current : w.ampere_turns);
+    }
+    const int nw = static_cast<int>(ws.size());
+    if (nw > 0) {
+      log(1, strcat("inductances of the windings (", nw, " incremental solves)"));
+      std::vector<std::vector<double>> Linc(nw, std::vector<double>(nw, 0.0));
+      std::vector<double> phi(nw, 0.0);  // static flux per turn
+      auto index_of = [&](const spec::Winding* w) {
+        for (int k = 0; k < nw; ++k)
+          if (ws[k] == w) return k;
+        return -1;
+      };
+      const RefTable& tq = sp.table(sp.quad_rule());
+      // azimuthal windings: the mean of 2 pi r A over the section, A from `A_at` (the windings output's quadrature)
+      auto az_flux = [&](const std::function<double(int, const PointEval&)>& A_at, std::vector<double>& out) {
+        std::vector<double> num(nw, 0.0), den(nw, 0.0);
+        PointEval pe;
+        for (int e = 0; e < ne; ++e) {
+          const spec::Winding* w = info[e].winding;
+          const int k = w && w->type == spec::WindingType::Azimuthal ? index_of(w) : -1;
+          if (k < 0) continue;
+          for (int q = 0; q < tq.nq; ++q) {
+            sp.eval(e, tq, q, pe);
+            num[k] += 2 * pi * pe.r * A_at(e, pe) * pe.w;
+            den[k] += pe.w;
+          }
+        }
+        for (int k = 0; k < nw; ++k)
+          if (den[k] > 0) out[k] = num[k] / den[k];
+      };
+      bool any_az = false, any_pol = false;
+      for (const spec::Winding* w : ws) (w->type == spec::WindingType::Azimuthal ? any_az : any_pol) = true;
+      if (any_az) {
+        if (a_lab_)
+          az_flux([this](int e, const PointEval& pe) {
+                    double Br, Bz, A;
+                    static_poloidal(e, pe, Br, Bz, A);
+                    return A;
+                  },
+                  phi);
+        std::vector<int> body_of_elem;
+        std::map<int, int> body_of_curve;
+        auto bodies = find_bodies(sp, mb_, info, d_, false, body_of_elem, body_of_curve);
+        std::vector<Master> masters;
+        for (auto& b : bodies) {  // the static constraints, held: fixed fluxes stay, prescribed currents stay
+          Master m;
+          m.name = b.names.empty() ? "body" : b.names.front();
+          const spec::Superconductor* st = sc_state(d_, b.names);
+          const spec::Constraint c = st ? st->azimuthal : spec::Constraint{};
+          m.fixed = b.on_axis || c.kind == spec::Constraint::Kind::Flux;
+          masters.push_back(m);
+        }
+        for (int j = 0; j < nw; ++j) {
+          if (ws[j]->type != spec::WindingType::Azimuthal) continue;
+          std::vector<ARole> roles(ne);
+          for (int e = 0; e < ne; ++e) {
+            ARole& ro = roles[e];
+            const ElemInfo& x = info[e];
+            if (body_of_elem[e] >= 0) {
+              ro.master = true;
+              ro.master_id = body_of_elem[e];
+              continue;
+            }
+            ro.nu = x.mat->kind == spec::MaterialKind::Iron || x.mat->kind == spec::MaterialKind::Linear
+                        ? 1.0 / (mu0 * x.mat->mu_r)
+                        : 1.0 / mu0;
+            // the static Newton tangent nu I + 2 dnu/dB^2 B B^T at B_tot (where the law is finite there)
+            if (a_lab_ && poloidal_law_finite_ && a_lab_->roles()[e].bh) {
+              const BHLaw* law = a_lab_->roles()[e].bh;
+              ro.nu_at = [this, law](int ee, const PointEval& pp) {  // marks the element field-dependent
+                double Br, Bz, A;
+                static_poloidal(ee, pp, Br, Bz, A);
+                return law->nu(std::sqrt(Br * Br + Bz * Bz));
+              };
+              ro.K_at = [this, law](int ee, const PointEval& pp, double* K) {
+                double Br, Bz, A;
+                static_poloidal(ee, pp, Br, Bz, A);
+                const double b = std::sqrt(Br * Br + Bz * Bz), nu = law->nu(b), d2 = 2.0 * law->dnu_dB2(b);
+                K[0] = nu + d2 * Br * Br;
+                K[1] = d2 * Br * Bz;
+                K[2] = nu + d2 * Bz * Bz;
+              };
+            }
+            if (x.winding == ws[j]) ro.J = 1.0 / area[x.region];
+            if (x.winding && !x.winding->circuit.empty()) ro.nu = 1.0 / mu0;  // coil regions explicit, as the static
+          }
+          tie_enclosed_cavities(sp, roles, body_of_curve);
+          PoloidalProblem P(sp, roles, masters, body_of_curve);
+          if (!layers.empty()) P.set_thin_layers(layers, region_of_elem);
+          for (auto& cc : circuit_coils(true)) P.add_circuit_coil(cc);  // persistent linkages held
+          P.set_open_boundary(kOuterAttr, mb_.domain_radius, 80, mb_.domain_center_z);
+          const ASolution s = P.solve(o.verbose);
+          std::vector<double> col(nw, 0.0);
+          az_flux(
+              [&P, &s](int e, const PointEval& pe) {
+                double Br, Bz, A = 0;
+                P.field(s, e, pe, Br, Bz, &A);
+                return A;
+              },
+              col);
+          for (int i = 0; i < nw; ++i)
+            if (ws[i]->type == spec::WindingType::Azimuthal) Linc[i][j] = col[i];
+        }
+      }
+      if (any_pol) {
+        std::vector<HRole> roles(ne);
+        std::vector<Profile> profiles;
+        std::map<std::string, int> prof_of;
+        for (const spec::Winding& w : d_.windings) {
+          if (w.type != spec::WindingType::Poloidal) continue;
+          Profile p;
+          p.name = w.name;
+          p.kind = Profile::Kind::Winding;
+          prof_of[w.region] = static_cast<int>(profiles.size());
+          profiles.push_back(p);
+        }
+        std::shared_ptr<const std::vector<double>> Gs;
+        if (iron_toroidal_) Gs = std::make_shared<const std::vector<double>>(h_lab_sol_.G_elem);
+        for (int e = 0; e < ne; ++e) {
+          HRole& ro = roles[e];
+          const ElemInfo& x = info[e];
+          ro.mu = mu_static(e);
+          if (x.mat->kind == spec::MaterialKind::Iron) {
+            if (iron_toroidal_) {  // along the toroidal static field: dB/dH at H = |G|/r
+              const BHLaw* law = bh_of.at(mat_name(e));
+              ro.mu_at = [Gs, law](int ee, const PointEval& pp) {
+                const double H = pp.r > 0 ? std::fabs((*Gs)[ee]) / pp.r : 0.0;
+                return 1.0 / law->dHdB(H > 0 ? law->B_of_H(H) : 0.0);
+              };
+            } else if (pol_state) {  // the static model's toroidal permeability: the poloidal field's secant
+              ro.mu_at = mu_secant;
+            }
+          }
+          if (is_sc(x)) ro.kind = HKind::Excluded;
+          else if (x.winding && prof_of.count(x.region)) {
+            ro.kind = HKind::Profile;
+            ro.profile = prof_of[x.region];
+          }
+        }
+        auto held = [this](const std::vector<std::string>& names) {  // the static constraint, its value held
+          const spec::Superconductor* st = sc_state(d_, names);
+          spec::Constraint c = st ? st->poloidal : spec::Constraint{};
+          c.value = 0;
+          return c;
+        };
+        auto no_current = [](const std::vector<std::string>&) { return spec::Constraint{}; };
+        std::vector<std::unique_ptr<ToroidalProblem>> inc(nw), turns(nw);
+        std::vector<HSolution> inc_s(nw), turns_s(nw);
+        for (int j = 0; j < nw; ++j) {
+          if (ws[j]->type != spec::WindingType::Poloidal) continue;
+          std::vector<Profile> pj = profiles;
+          for (Profile& p : pj) p.current = p.name == ws[j]->name ? 1.0 : 0.0;
+          inc[j] = std::make_unique<ToroidalProblem>(sp, mb_, roles, pj, held);
+          inc_s[j] = inc[j]->solve(o.verbose);
+          turns[j] = std::make_unique<ToroidalProblem>(sp, mb_, roles, pj, no_current);
+          turns_s[j] = turns[j]->solve(o.verbose);
+        }
+        PointEval pe;
+        for (int e = 0; e < ne; ++e)
+          for (int q = 0; q < tq.nq; ++q) {
+            sp.eval(e, tq, q, pe);
+            double H, mu, Bs = 0;
+            if (h_lab_) {
+              h_lab_->field(h_lab_sol_, e, pe, H, mu);
+              Bs = mu * H;
+            }
+            for (int i = 0; i < nw; ++i) {
+              if (!turns[i]) continue;
+              turns[i]->field(turns_s[i], e, pe, H, mu);
+              const double G = H * pe.r;  // the turn fraction over 2 pi
+              if (G == 0.0) continue;
+              phi[i] += 2 * pi * Bs * G * pe.w;
+              for (int j = 0; j < nw; ++j) {
+                if (!inc[j]) continue;
+                inc[j]->field(inc_s[j], e, pe, H, mu);
+                Linc[i][j] += 2 * pi * mu * H * G * pe.w;
+              }
+            }
+          }
+      }
+      // nonlinear iron in both static fields: the static model follows the poloidal field only, so the toroidal flux
+      // depends on the azimuthal currents through the secant, which the decoupled incremental problems leave out
+      json incremental = Linc;
+      if (iron_both_fields)
+        for (int i = 0; i < nw; ++i)
+          for (int j = 0; j < nw; ++j)
+            if (ws[i]->type != ws[j]->type) incremental[i][j] = nullptr;
+      // the apparent inductance: flux per turn over ampere-turns where the winding is the only source of its linkage
+      std::string none_reason;  // a reason that nulls every entry
+      if (bg_.active()) none_reason = "a background field: the linkage is not zero at zero winding current";
+      for (const spec::Superconductor& sc : d_.superconductors)
+        if (none_reason.empty() && (sc.azimuthal.value != 0.0 || sc.poloidal.value != 0.0))
+          none_reason = "the superconductor '" + sc.body + "' has trapped flux or a net current: the linkage is not zero "
+                        "at zero winding current";
+      for (const spec::Circuit& c : d_.circuits)
+        if (none_reason.empty() && c.kind == spec::Circuit::Kind::Persistent && c.flux_linkage != 0.0)
+          none_reason = "the persistent circuit '" + c.name + "' holds a linkage: the linkage is not zero at zero winding "
+                        "current";
+      if (none_reason.empty() && !newton_reason_.empty() && newton_reason_ != "law_out_of_range")
+        none_reason = "the static solve did not converge (" + newton_reason_ + "): its state is not the design's";
+      json apparent = nullptr, reasons = json::array();
+      bool any_null = false;
+      if (none_reason.empty()) {
+        apparent = json::array();
+        for (int k = 0; k < nw; ++k) {
+          std::string why;
+          if (at[k] == 0.0) why = "the winding carries no current";
+          for (int j = 0; j < nw && why.empty(); ++j)
+            if (j != k && at[j] != 0.0)
+              why = "the winding '" + ws[j]->name + "' carries current too: the flux per turn holds the mutual terms";
+          apparent.push_back(why.empty() ? json(phi[k] / at[k]) : json(nullptr));
+          reasons.push_back(why.empty() ? json(nullptr) : json(why));
+          any_null = any_null || !why.empty();
+        }
+      }
+      std::vector<std::string> names;
+      for (const spec::Winding* w : ws) names.push_back(w->name);
+      json ind = {
+          {"windings", names},
+          {"incremental_H_per_turn2", incremental},
+          {"apparent_H_per_turn2", apparent},
+          {"note", "per turn squared, L_ij / (N_i N_j): incremental = d(flux per turn of i) / d(ampere-turns of j) about "
+                   "the static state, from the tangent of the static model; apparent = flux per turn over ampere-turns, "
+                   "where the winding is the only source of its linkage"}};
+      if (!none_reason.empty()) ind["apparent_null_reason"] = none_reason;
+      if (any_null) ind["apparent_null_reasons"] = reasons;
+      if (iron_both_fields)
+        ind["incremental_null_reason"] = "iron carries both poloidal and toroidal static fields: the static model follows "
+                                         "the poloidal field only, so the mutual terms between azimuthal and poloidal "
+                                         "windings are not defined";
+      static_json["inductance"] = ind;
+    }
+  }
   results_ = json::object();
   results_["static"] = static_json;
   results_["pickup"] = pick_json;
@@ -1158,6 +2490,15 @@ void AxiModel::solve(const SolveOptions& o) try {
     drop_mechanics();  // this solve has none: an earlier one is not this solve's
   }
   results_["timing"]["solve_s"] = timer.seconds();
+  // A design that uses the background with a nonlinear law carries each finding in `warnings` too, as
+  // "<code>: <message>"; for every other design the findings are in `findings` only.
+  if (energy_undefined_)
+    for (const spec::EmFinding& f : d_.findings) {
+      const json line = coded_warning(f);  // a finding already written as a warning (the law's) is not written twice
+      const json& w = results_["warnings"];
+      if (std::find(w.begin(), w.end(), line) == w.end()) results_["warnings"].push_back(line);
+    }
+  spec::write_findings(results_, d_.findings);  // the design's findings (none: no key)
 } catch (const SolverFailure& failure) {
   if (!mb_.mesh) throw;
   std::string note;
@@ -1178,12 +2519,31 @@ AxiModel::Sample AxiModel::eval(int e, const mfem::IntegrationPoint& ip) const {
 void AxiModel::static_poloidal(int e, const PointEval& pe, double& Br, double& Bz, double& A) const {
   a_lab_->field(a_lab_sol_, e, pe, Br, Bz, &A);
   if (bg_.active() && !a_lab_->roles()[e].master) {  // master elements already hold the total flux
+    // the background at the written state's drive factor (1 unless a static nonlinear solve did not converge)
+    const double f = static_state_factor_;
     double br, bz;
     bg_.B(pe.r, pe.z, br, bz);
-    Br += br;
-    Bz += bz;
-    if (pe.r > 0) A += bg_.psi(pe.r, pe.z) / pe.r;
+    Br += f * br;
+    Bz += f * bz;
+    if (pe.r > 0) A += f * bg_.psi(pe.r, pe.z) / pe.r;
   }
+}
+
+int AxiModel::fw_bias(int e, const PointEval& pe, double& Br, double& Bz, double& Bphi) const {
+  Br = Bz = Bphi = 0.0;
+  // at a poloidal state where the law is not finite (law_not_finite), no bias: the data at B = 0, as the pickup's
+  if (a_lab_ && poloidal_law_finite_ && a_lab_->roles()[e].bh) {
+    double A = 0.0;
+    static_poloidal(e, pe, Br, Bz, A);
+    return 1;
+  }
+  if (iron_toroidal_ && h_lab_) {
+    double H = 0.0, mu = 0.0;
+    h_lab_->field(h_lab_sol_, e, pe, H, mu);  // iron's mu here is the law's secant B(H)/H
+    Bphi = std::fabs(mu * H);
+    return 2;
+  }
+  return 0;
 }
 
 AxiModel::Sample AxiModel::eval_pe(int e, const PointEval& pe) const {
@@ -1211,6 +2571,60 @@ AxiModel::Sample AxiModel::eval_pe(int e, const PointEval& pe) const {
     s.pBphi = mu * H / I_pick_;
   }
   return s;
+}
+
+bool AxiModel::magnetic_element(int e) const {
+  const spec::Region* g = d_.find_region(region_name(sp_->mesh.GetAttribute(e)));
+  if (!g) return false;
+  const spec::Material& mt = d_.materials.at(g->material);
+  return mt.kind == spec::MaterialKind::Iron || (mt.kind == spec::MaterialKind::Linear && mt.mu_r != 1.0);
+}
+
+const BHLaw* AxiModel::magnetic_law(int e) const {
+  const spec::Region* g = d_.find_region(region_name(sp_->mesh.GetAttribute(e)));
+  if (!g || d_.materials.at(g->material).kind != spec::MaterialKind::Iron) return nullptr;
+  auto it = bh_of_material_.find(g->material);
+  return it == bh_of_material_.end() ? nullptr : it->second;
+}
+
+// The law's secant for iron whichever static problem carries its field (the poloidal one evaluates the law at B; the
+// toroidal one through H = G/r and B(H), so B_phi of a sample is the law's B and nu(|B|) its H), 1/(mu0 mu_r) for a
+// linear material.
+double AxiModel::secant_nu(int e, double B) const {
+  const spec::Region* g = d_.find_region(region_name(sp_->mesh.GetAttribute(e)));
+  if (!g) return 1.0 / mu0;
+  const spec::Material& mt = d_.materials.at(g->material);
+  if (const BHLaw* law = magnetic_law(e)) return law->nu(B);
+  if (mt.kind == spec::MaterialKind::Iron || mt.kind == spec::MaterialKind::Linear) return 1.0 / (mu0 * mt.mu_r);
+  return 1.0 / mu0;
+}
+
+AxiModel::MagneticTraction AxiModel::magnetic_face_traction(int body_elem, int other_elem,
+                                                            mfem::FaceElementTransformations& FT, double nr,
+                                                            double nz) const {
+  MagneticTraction t;
+  const mfem::IntegrationPoint& ipo = FT.Elem1No == other_elem ? FT.GetElement1IntPoint() : FT.GetElement2IntPoint();
+  const Sample so = eval(other_elem, ipo);
+  const spec::Region* go = d_.find_region(region_name(sp_->mesh.GetAttribute(other_elem)));
+  const bool sc = go && d_.materials.at(go->material).kind == spec::MaterialKind::Superconductor;
+  t.kind = magnetic_element(other_elem) ? 1 : sc ? 2 : 0;
+  // (r, z, phi): the azimuthal component is tangential
+  const double n[3] = {nr, nz, 0.0}, Bo[3] = {so.Br, so.Bz, so.Bphi};
+  double Bb[3] = {0.0, 0.0, 0.0}, nub = 0, nuo = 0;
+  if (t.kind != 0) {
+    const mfem::IntegrationPoint& ipb = FT.Elem1No == body_elem ? FT.GetElement1IntPoint() : FT.GetElement2IntPoint();
+    const Sample sb = eval(body_elem, ipb);
+    Bb[0] = sb.Br, Bb[1] = sb.Bz, Bb[2] = sb.Bphi;
+    nub = secant_nu(body_elem, magnetic::norm3(Bb));
+    if (t.kind == 1) nuo = secant_nu(other_elem, magnetic::norm3(Bo));
+  }
+  const magnetic::FaceTraction f = magnetic::face_traction(t.kind, Bb, Bo, nub, nuo, n);
+  t.tr = f.t[0];
+  t.tz = f.t[1];
+  t.tr_b = f.t_b[0], t.tz_b = f.t_b[1], t.tr_o = f.t_o[0], t.tz_o = f.t_o[1];
+  t.Ht_jump2 = f.Ht_jump2;
+  t.Hg2 = f.Hg2;
+  return t;
 }
 
 std::vector<AxiModel::Sample> AxiModel::sample(const std::vector<double>& r, const std::vector<double>& z) const {
@@ -1251,6 +2665,8 @@ void AxiModel::post(const SolveOptions& o) {
   // ------------------------------------------------------------ coupling Psi
   double Psi = 0;
   const RefTable& tab = sp.table(sp.quad_rule());
+  bool psi_excluded = false;  // background terms with "psi": false stay out of Psi
+  for (int k = 0; k < bg_.n_terms(); ++k) psi_excluded = psi_excluded || !bg_.psi_enabled(k);
   if (a_pick_ || h_pick_) {
 #pragma omp parallel reduction(+ : Psi)
     {
@@ -1263,6 +2679,8 @@ void AxiModel::post(const SolveOptions& o) {
           if (a_lab_ && h_pick_) {
             double Br, Bz, A, H, mu;
             static_poloidal(e, pe, Br, Bz, A);
+            if (psi_excluded && !a_lab_->roles()[e].master && pe.r > 0)
+              A -= static_state_factor_ * (bg_.psi(pe.r, pe.z) - bg_.psi_in_flux(pe.r, pe.z)) / pe.r;
             h_pick_->field(h_pick_sol_, e, pe, H, mu);
             val += A * mu * H;
           }
@@ -1283,6 +2701,9 @@ void AxiModel::post(const SolveOptions& o) {
   double W = 0;
   if (a_lab_) W += a_lab_sol_.energy;
   if (h_lab_) W += h_lab_sol_.energy;
+  // with a background and a nonlinear law the stored energy is not defined: W, g, the energy and cost at the
+  // requirement are null (present), never 0
+  const bool energy_undefined = energy_undefined_;
   // note: R["pickup"] on a non-const json would INSERT a null member for a design with no
   // pickup, which later breaks the scene summary; look it up without creating it
   const json* pickup_json = R.contains("pickup") && R["pickup"].is_object() ? &R["pickup"] : nullptr;
@@ -1361,6 +2782,12 @@ void AxiModel::post(const SolveOptions& o) {
                    {"device_height_m", zmax - zmin},
                    {"g_factor", (Lp > 0 && W > 0) ? Psi * Psi / (Lp * W * rmax * rmax) / (mu0 * mu0) : 0.0},
                    {"note", "g = Psi^2/(L_p W R^2) in natural units, R = device outer radius"}};
+  // the stored energy not defined (a background with a law), or not finite (a law not finite at a law_not_finite state):
+  // so is g
+  if (energy_undefined || !std::isfinite(W)) {
+    coupling["W_mag_J"] = nullptr;
+    coupling["g_factor"] = nullptr;
+  }
   R["coupling"] = coupling;
   R["geometry"] = {{"A_cold_m2", A_cold},
                    {"cold_envelope", {{"r_max_m", crmax}, {"z_min_m", czmin}, {"z_max_m", czmax}}},
@@ -1511,6 +2938,7 @@ void AxiModel::post(const SolveOptions& o) {
       bj["amplitude_scale"] = s;
       bj["F_over_F_req"] = F / req.F_SI;
       bj["W_mag_at_req_J"] = Wr;
+      if (energy_undefined) bj["W_mag_at_req_J"] = nullptr;
       bj["B_max_at_req_T"] = s * peak_all;
       json scp = json::object(), scr = json::object();
       for (auto& [k, v] : sc_peak) scp[k] = s * v;
@@ -1519,9 +2947,17 @@ void AxiModel::post(const SolveOptions& o) {
       bj["superconductor_surface_regular_at_req_T"] = scr;
       if (sc_cap > 0 || b_cap > 0 || (has_conductors && ll_cap > 0)) bj["caps_at_req"] = caps_json(s, s);
       if (has_conductors) bj["conductor_margins"] = conductor_margins(s, s);
-      auto c = cost::evaluate(d_.cost, Wr, A_cold, iron_kg);
-      bj["cost"] = c.to_json();
-      if (iron_kg == 0) {
+      if (energy_undefined) {
+        // the cost model is a function of the stored energy at the requirement
+        bj["cost"] = nullptr;
+        bj["cost_note"] = strcat("not defined (", model::codes::static_energy_undefined,
+                                 "): the cost model needs the stored magnetic energy at the requirement, which a design "
+                                 "with a background field and a nonlinear magnetic law does not have");
+      } else {
+        auto c = cost::evaluate(d_.cost, Wr, A_cold, iron_kg);
+        bj["cost"] = c.to_json();
+      }
+      if (iron_kg == 0 && !energy_undefined) {
         double l = cost::optimal_scale(d_.cost, Wr, A_cold);
         auto copt = cost::evaluate(d_.cost, Wr / (l * l), A_cold * l * l, 0);
         const double fs = s * std::pow(l, -2.5);  // field scale at the cost-optimal size
@@ -1537,7 +2973,10 @@ void AxiModel::post(const SolveOptions& o) {
           bj["cost_optimal_size"]["caps"] = caps_json(fs, fs / l);
         if (has_conductors) bj["cost_optimal_size"]["conductor_margins"] = conductor_margins(fs, fs / l, l);
       }
-      if (!linear) {
+      if (!linear && energy_undefined) {
+        bj["note"] = "iron is nonlinear and a background field does not scale with the winding currents: amplitude "
+                     "scaling is a first estimate; rescale the sources and re-solve";
+      } else if (!linear) {
         bj["note"] = "iron is nonlinear: amplitude scaling is a first estimate; rescale the sources and re-solve";
       } else if (fixed_sources) {
         bj["note"] = "fixed fluxes, prescribed superconductor currents, persistent-circuit linkages or a background "
@@ -1621,7 +3060,10 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
   }
   // superconductor surfaces: fields on the non-superconducting side
   std::map<std::string, std::array<double, 2>> sc_peak_at;
-  std::map<std::string, double> sc_force_z;
+  std::map<std::string, double> sc_force_z;          // reported: the volume form, or the surface form as fallback
+  std::map<std::string, double> sc_force_surface_z;  // the surface integral of the magnetic pressure
+  std::map<std::string, std::string> sc_body_of;                // superconducting region -> its body (merged regions)
+  std::map<std::string, std::vector<std::string>> sc_body_regions;  // body -> its regions
   // Convex sharp corners of superconductors (and sheet ends): the vacuum field is singular there, so
   // the surface peak near them grows under refinement. Detected from the curved boundary tangents.
   struct Corner {
@@ -1727,6 +3169,49 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
     for (auto& c : d_.curves) {
       if (d_.materials.at(c.material).kind == spec::MaterialKind::Superconductor) sc_sheet_attrs.insert(mb_.attr_of_curve.at(c.name));
     }
+    // Superconducting regions that share a face are one body for the force, as in the 3D engine (named after its
+    // alphabetically first region): a force on one of them alone is not defined without the contact stress between
+    // them.
+    {
+      std::map<std::string, std::string> parent;
+      std::function<std::string(const std::string&)> root = [&](const std::string& a) {
+        return parent[a] == a ? a : parent[a] = root(parent[a]);
+      };
+      for (int e = 0; e < ne; ++e)
+        if (is_sc_elem(e)) parent.emplace(region_name(m.GetAttribute(e)), region_name(m.GetAttribute(e)));
+      for (int f = 0; f < m.GetNumFaces(); ++f) {
+        int e1, e2;
+        m.GetFaceElements(f, &e1, &e2);
+        if (e1 < 0 || e2 < 0 || !is_sc_elem(e1) || !is_sc_elem(e2)) continue;
+        const std::string a = root(region_name(m.GetAttribute(e1))), b = root(region_name(m.GetAttribute(e2)));
+        if (a != b) parent[std::max(a, b)] = std::min(a, b);
+      }
+      for (auto& [reg, p] : parent) {
+        (void)p;
+        sc_body_of[reg] = root(reg);
+        sc_body_regions[root(reg)].push_back(reg);
+      }
+    }
+    auto force_body = [&](const std::string& name) {
+      auto it = sc_body_of.find(name);
+      return it == sc_body_of.end() ? name : it->second;
+    };
+    // On a face shared with magnetic material B.n = 0 and H_t is continuous, so the stress on the superconductor is
+    // that of a vanishing vacuum gap between them, mu0 |H_t|^2/2 = mu0 (nu |B|)^2/2 with nu the material's (secant)
+    // reluctivity there, not |B|^2/(2 mu0) of the material's own field.
+    auto magnetic_elem = [&](int e) {
+      const spec::Region* g = d_.find_region(region_name(m.GetAttribute(e)));
+      if (!g) return false;
+      const spec::Material& mt = d_.materials.at(g->material);
+      return mt.kind == spec::MaterialKind::Iron || (mt.kind == spec::MaterialKind::Linear && mt.mu_r != 1.0);
+    };
+    // (B: the field of element e at the point, n: the face's normal, any length and sign)
+    auto contact_pressure = [&](int e, const Sample& sm, double nr, double nz) {
+      const double B2 = sm.Br * sm.Br + sm.Bz * sm.Bz + sm.Bphi * sm.Bphi;
+      if (!magnetic_elem(e)) return B2 / (2 * mu0);
+      const double B[3] = {sm.Br, sm.Bz, sm.Bphi}, n[3] = {nr, nz, 0.0};
+      return magnetic::gap_pressure(B, secant_nu(e, std::sqrt(B2)), n);
+    };
     for (int f = 0; f < m.GetNumFaces(); ++f) {
       int e1, e2;
       m.GetFaceElements(f, &e1, &e2);
@@ -1764,15 +3249,381 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
           FT->SetAllIntPoints(&ir1.IntPoint(q));
           const mfem::IntegrationPoint& eip = which == 1 ? FT->GetElement1IntPoint() : FT->GetElement2IntPoint();
           Sample s = eval(ev, eip);
-          double B2 = s.Br * s.Br + s.Bz * s.Bz + s.Bphi * s.Bphi;
           mfem::Vector nor(2), x(2);
           mfem::CalcOrtho(FT->Jacobian(), nor);  // points from element 1 to element 2, |nor| = dl/dxi
           FT->Transform(ir1.IntPoint(q), x);
           double nz_v = (which == 1 ? -nor(1) : nor(1));  // normal pointing from SC side into vacuum element
           // pressure pushes on the body towards the SC: force on body = -p * n_into_vacuum
-          sc_force_z[body] += -(B2 / (2 * mu0)) * nz_v * 2 * pi * x(0) * ir1.IntPoint(q).weight;
+          sc_force_surface_z[force_body(body)] +=
+              -contact_pressure(ev, s, nor(0), nor(1)) * nz_v * 2 * pi * x(0) * ir1.IntPoint(q).weight;
         }
       }
+    }
+  }
+  // Volume ("eggshell") form of the force on each superconducting body (body_layer.hpp, docs/physics/forces.md):
+  //   F_z = -int (T_zr dg/dr + T_zz dg/dz) 2 pi r dr dz,   T = (B B^T - |B|^2/2 I)/mu0,
+  // with g the layer cutoff interpolated in the field's H1 space: 1 on the body's DOFs, 0 on the DOFs of every other
+  // source of stress (windings, magnetic material, the other superconductors, thin magnetic layers, the outer
+  // boundary, the edge of a grid background). It holds for the exact field whatever g is, so only the field's error
+  // enters, through a smooth functional that converges at the energy rate. The surface integral above samples the
+  // field's trace on the body and need not converge; it is reported only when the body touches another source of
+  // stress, where no vacuum layer separates them (it is also the integral of the body's `distributions`, but for the
+  // contact traction on faces shared with magnetic material).
+  struct ScLayer {
+    double Fz = 0, delta = 0;
+    std::string touches;                // the first thing the body touches (the volume form does not apply)
+    std::vector<std::string> touched;   // everything it touches
+    double min_elements = 0;            // the thinnest local layer at the body's surface, in element heights
+    double min_squeezed_elements = 0;   // the same where an obstacle thins the layer (0: nowhere)
+    bool body_sc = false;               // input: the body (or a body of the cluster) is a superconductor
+    double min_squeezed_sc = 0;         // the thinnest squeezed layer next to a superconductor (the body's own when it
+                                        // is one, else where the nearest obstacle is one; 0: nowhere)
+  };
+  std::map<std::string, ScLayer> sc_layer, mag_layer;
+  // Clusters of touching bodies (superconducting bodies and magnetic regions that share a face): the total force on a
+  // cluster is the volume form around it (it is isolated from everything else), whatever splits it among its bodies.
+  struct Cluster {
+    std::vector<std::string> bodies;  // keys of `forces`, sorted
+    std::vector<std::string> regions;
+    ScLayer layer;
+  };
+  std::vector<Cluster> clusters;
+  {
+    const mfem::FiniteElementSpace& fes = *sp.fes;
+    const int nd = sp.ndof(), nf = m.GetNumFaces();
+    const int nsub = m.GetNodes() ? 4 : 1;  // straight pieces per curved face, for the distances
+    std::set<std::string> winding_regions;
+    for (auto& w : d_.windings) winding_regions.insert(w.region);
+    std::vector<const spec::Region*> reg_of(ne);
+    for (int e = 0; e < ne; ++e) reg_of[e] = d_.find_region(region_name(m.GetAttribute(e)));
+    // elements whose stress is not that of the vacuum field: windings, superconductors, magnetic material
+    std::vector<char> source(ne, 0);
+    for (int e = 0; e < ne; ++e) {
+      const spec::Region* g = reg_of[e];
+      if (!g) continue;
+      const spec::Material& mt = d_.materials.at(g->material);
+      source[e] = winding_regions.count(g->name) || mt.kind == spec::MaterialKind::Superconductor ||
+                  mt.kind == spec::MaterialKind::Iron || (mt.kind == spec::MaterialKind::Linear && mt.mu_r != 1.0);
+    }
+    // The edge of a grid background: the tabulated field is cut there (zero outside the grid), a current sheet and a
+    // sheet of div B where the identity needs div T = 0, so the elements it crosses are obstacles: g is 0 on them and
+    // the layer thins towards them. (A uniform background has no edge.)
+    std::vector<char> grid_edge(ne, 0);
+    if (bg_.active())
+      for (int e = 0; e < ne; ++e) {
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (int i : sp.edofs(e)) {
+          const double ed = bg_.edge_distance(sp.r[i], sp.z[i]);
+          lo = std::min(lo, ed);
+          hi = std::max(hi, ed);
+        }
+        if (lo <= 0 && hi >= 0) grid_edge[e] = 1;
+      }
+    // A background loop's wire is a current where the identity needs div T = 0: the elements within one diameter of
+    // it are obstacles too (a wire inside the layer otherwise puts the force on the wire into the body's: measured,
+    // the force of a superconducting sphere off by 4 % with a wire just outside its layer and by order 1 inside it).
+    // A point dipole lies outside the domain (background.dipole_in_domain), but its field changes by orders of
+    // magnitude across an element that reaches near it, which the layer's quadrature does not integrate: an element
+    // with a node nearer to a dipole than a fraction of its own diameter is an obstacle as well (as in the 3D engine).
+    std::vector<char> wire_near(ne, 0), dipole_near(ne, 0);
+    if (bg_.active() && !bg_.legacy()) {
+      std::vector<int> loops, dipoles;
+      for (int k = 0; k < bg_.n_terms(); ++k) {
+        if (bg_.kind(k) == "loop") loops.push_back(k);
+        if (bg_.kind(k) == "dipole") dipoles.push_back(k);
+      }
+      mfem::Array<int> vv;
+      for (int e = 0; e < ne && !(loops.empty() && dipoles.empty()); ++e) {
+        m.GetElementVertices(e, vv);
+        double h = 0, dmin = std::numeric_limits<double>::infinity(), ddip = dmin;
+        for (int i = 0; i < vv.Size(); ++i) {
+          const double* a = m.GetVertex(vv[i]);
+          for (int j = i + 1; j < vv.Size(); ++j) {
+            const double* b = m.GetVertex(vv[j]);
+            h = std::max(h, std::hypot(a[0] - b[0], a[1] - b[1]));
+          }
+        }
+        for (int i : sp.edofs(e)) {
+          const double x[3] = {sp.r[i], 0.0, sp.z[i]};
+          for (int k : loops) dmin = std::min(dmin, bg_.term_source_distance(k, x));
+          for (int k : dipoles) ddip = std::min(ddip, bg_.term_source_distance(k, x));
+        }
+        if (dmin < h) wire_near[e] = 1;
+        else if (ddip < bgsrc::kDipoleObstacleRatio * h) dipole_near[e] = 1;
+      }
+    }
+    const std::vector<char> region_source = source;
+    auto obstacle_name = [&](int e) {
+      return region_source[e] ? "region '" + reg_of[e]->name + "'"
+             : std::string(wire_near[e]     ? "the wire of a background loop"
+                           : dipole_near[e] ? "the neighbourhood of a background dipole"
+                                            : "the edge of the background grid");
+    };
+    for (int e = 0; e < ne; ++e) source[e] = source[e] || grid_edge[e] || wire_near[e] || dipole_near[e];
+    // curves that carry stress: superconducting sheets and thin magnetic layers (a normal-conductor sheet is
+    // transparent to the static field)
+    std::map<int, std::string> stress_curve;
+    for (auto& c : d_.curves)
+      if (c.thin_layer() || d_.materials.at(c.material).kind == spec::MaterialKind::Superconductor)
+        stress_curve[mb_.attr_of_curve.at(c.name)] = c.name;
+    std::vector<int> fe1(nf), fe2(nf);
+    std::vector<char> on_axis(nf, 0);
+    for (int f = 0; f < nf; ++f) {
+      m.GetFaceElements(f, &fe1[f], &fe2[f]);
+      if (fe2[f] >= 0) continue;
+      mfem::Array<int> fv;
+      m.GetFaceVertices(f, fv);
+      on_axis[f] = m.GetVertex(fv[0])[0] <= sp.rtol && m.GetVertex(fv[1])[0] <= sp.rtol;
+    }
+    auto pieces = [&](int f, SurfaceDistance& sd, const double* box) {  // box: lo r, lo z, hi r, hi z (or null)
+      mfem::ElementTransformation* T = const_cast<mfem::Mesh&>(m).GetFaceTransformation(f);
+      mfem::IntegrationPoint ip;
+      std::vector<std::array<double, 2>> pts(nsub + 1);
+      mfem::Vector x(2);
+      double lo[2] = {1e300, 1e300}, hi[2] = {-1e300, -1e300};
+      for (int k = 0; k <= nsub; ++k) {
+        ip.x = double(k) / nsub;
+        T->Transform(ip, x);
+        pts[k] = {x(0), x(1)};
+        for (int c = 0; c < 2; ++c) lo[c] = std::min(lo[c], x(c)), hi[c] = std::max(hi[c], x(c));
+      }
+      if (box && (hi[0] < box[0] || hi[1] < box[1] || lo[0] > box[2] || lo[1] > box[3])) return;
+      for (int k = 0; k < nsub; ++k) sd.add(pts[k].data(), pts[k + 1].data());
+    };
+    mfem::Array<int> fd;
+    // the layer of one body: g = 1 on the body's DOFs (on a sheet's curve: battr >= 0), 0 on every other source of
+    // stress; `out.touches` names an obstacle the body touches (no layer then)
+    auto compute_layer = [&](ScLayer& out, const std::function<bool(int)>& in_body, int battr) {
+      std::vector<char> cls(nd, 0);  // 1: on the body (g = 1), 2: on an obstacle (g = 0)
+      SurfaceDistance bsurf(2), osurf(2), osurf_sc(2);  // osurf_sc: the superconducting obstacles' faces only
+      for (int e = 0; e < ne; ++e)
+        if (in_body(e))
+          for (int i : sp.edofs(e)) cls[i] = 1;
+      for (int f = 0; f < nf; ++f) {
+        if (battr >= 0) {
+          if (sp.face_bdr_attr[f] != battr) continue;
+          fes.GetFaceDofs(f, fd);
+          for (int i : fd) cls[i] = 1;
+          pieces(f, bsurf, nullptr);
+        } else if (fe2[f] >= 0 && in_body(fe1[f]) != in_body(fe2[f])) {
+          pieces(f, bsurf, nullptr);
+        }
+      }
+      if (bsurf.size() == 0) return;
+      bsurf.build();
+      // the body of revolution's own size (its 3D bounding box: x and y from -r_max to r_max), so that the same body
+      // gets the same layer as in the 3D engine; the meridian section alone would give an off-axis ring a layer of a
+      // tenth of its cross-section, an element or so thick
+      const double rmax = bsurf.hi(0), zext = bsurf.hi(1) - bsurf.lo(1);
+      const double dmax = kLayerFraction * std::sqrt(8 * rmax * rmax + zext * zext), reach = dmax / kLayerObstacleRatio;
+      const double box[4] = {bsurf.lo(0) - 2 * reach, bsurf.lo(1) - 2 * reach, bsurf.hi(0) + 2 * reach,
+                             bsurf.hi(1) + 2 * reach};
+      auto mark = [&](const auto& dofs, const std::string& what) {
+        for (int i : dofs) {
+          if (cls[i] == 1) {
+            if (out.touches.empty()) out.touches = what;
+            if (std::find(out.touched.begin(), out.touched.end(), what) == out.touched.end()) out.touched.push_back(what);
+          } else {
+            cls[i] = 2;
+          }
+        }
+      };
+      for (int e = 0; e < ne; ++e)
+        if (source[e] && !in_body(e)) mark(sp.edofs(e), obstacle_name(e));
+      for (int f = 0; f < nf; ++f) {
+        const int e1 = fe1[f], e2 = fe2[f], a = sp.face_bdr_attr[f];
+        std::string what;
+        bool sc_obstacle = false;
+        if (e2 < 0) {
+          if (!on_axis[f]) what = "the outer boundary of the domain";
+        } else if (a > 0 && a != battr && stress_curve.count(a)) {
+          what = "curve '" + stress_curve.at(a) + "'";
+          sc_obstacle = d_.material_of_region(stress_curve.at(a)).kind == spec::MaterialKind::Superconductor;
+        } else if (source[e1] != source[e2]) {
+          const int es = source[e1] ? e1 : e2;
+          if (!in_body(es)) {
+            what = obstacle_name(es);
+            sc_obstacle = reg_of[es] && d_.materials.at(reg_of[es]->material).kind == spec::MaterialKind::Superconductor;
+          }
+        }
+        if (what.empty()) continue;
+        fes.GetFaceDofs(f, fd);
+        mark(fd, what);
+        pieces(f, osurf, box);
+        if (sc_obstacle) pieces(f, osurf_sc, box);
+      }
+      if (!out.touches.empty()) return;
+      osurf.build();
+      if (osurf_sc.size() > 0) osurf_sc.build();
+      // the local layer thickness min(delta_max, ratio d_obstacle) at the midpoint of each face of the body, in heights
+      // of the vacuum element there (2 area / face length): below about two the layer's g is under-resolved; it is
+      // tracked apart where a superconductor is involved (the body, or the nearest obstacle)
+      {
+        double mn = std::numeric_limits<double>::infinity(), mns = mn, mnsc = mn;
+        mfem::Array<int> fv;
+        for (int f = 0; f < nf; ++f) {
+          const int e1 = fe1[f], e2 = fe2[f];
+          int ev = -1;
+          if (battr >= 0) {
+            if (sp.face_bdr_attr[f] != battr) continue;
+            ev = e1;  // a sheet: one side is enough for the local thickness
+          } else if (e2 >= 0 && in_body(e1) != in_body(e2)) {
+            ev = in_body(e1) ? e2 : e1;
+          }
+          if (ev < 0) continue;
+          m.GetFaceVertices(f, fv);
+          const double* a = m.GetVertex(fv[0]);
+          const double* b = m.GetVertex(fv[1]);
+          const double len = std::hypot(b[0] - a[0], b[1] - a[1]);
+          if (!(len > 0)) continue;
+          const double x[2] = {0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])};
+          const double d_o = osurf(x, reach);
+          const double delta = std::min(dmax, kLayerObstacleRatio * d_o);
+          const double el = delta / (2.0 * element_area(sp, ev) / len);
+          mn = std::min(mn, el);
+          if (delta < dmax) {
+            mns = std::min(mns, el);
+            if (out.body_sc || (osurf_sc.size() > 0 && osurf_sc(x, reach) <= d_o * (1 + 1e-9))) mnsc = std::min(mnsc, el);
+          }
+        }
+        out.min_elements = std::isfinite(mn) ? mn : 0.0;
+        out.min_squeezed_elements = std::isfinite(mns) ? mns : 0.0;
+        out.min_squeezed_sc = std::isfinite(mnsc) ? mnsc : 0.0;
+      }
+      std::vector<double> g(nd, 0.0);
+#pragma omp parallel for schedule(static)
+      for (int i = 0; i < nd; ++i) {
+        if (cls[i] == 1) g[i] = 1.0;
+        if (cls[i] != 0) continue;
+        const double x[2] = {sp.r[i], sp.z[i]};
+        const double db = bsurf(x, dmax);
+        if (db >= dmax) continue;
+        g[i] = layer_cutoff(db, osurf(x, reach), dmax, kLayerObstacleRatio);
+      }
+      double Fz = 0;
+      // off the default path the background's own stress is left out (its integral over the layer is zero; near a
+      // source it is large and its quadrature error is not): T(B_r + B_bg) - T(B_bg), as in the 3D engine
+      const bool self_free = bg_.active() && !bg_.legacy();
+#pragma omp parallel
+      {
+        PointEval pe;
+#pragma omp for reduction(+ : Fz) schedule(dynamic, 64)
+        for (int e = 0; e < ne; ++e) {
+          if (source[e]) continue;
+          const std::vector<int>& dd = sp.edofs(e);
+          bool flat = true;
+          for (int i : dd) flat = flat && g[i] == g[dd[0]];
+          if (flat) continue;  // grad g = 0
+          for (int q = 0; q < tab.nq; ++q) {
+            sp.eval(e, tab, q, pe);
+            const Sample s = eval_pe(e, pe);
+            double gr = 0, gz = 0;
+            for (size_t i = 0; i < dd.size(); ++i) {
+              gr += g[dd[i]] * pe.dN[2 * i];
+              gz += g[dd[i]] * pe.dN[2 * i + 1];
+            }
+            if (self_free && a_lab_ && !a_lab_->roles()[e].master) {
+              double bbr, bbz;
+              bg_.B(pe.r, pe.z, bbr, bbz);
+              bbr *= static_state_factor_;
+              bbz *= static_state_factor_;
+              const double rr = s.Br - bbr, rz = s.Bz - bbz;  // the reaction
+              const double Tzr = rz * s.Br + bbz * rr;          // Bz Br - bbz bbr
+              const double Tzz = rz * (s.Bz + bbz) - 0.5 * (rr * (s.Br + bbr) + rz * (s.Bz + bbz) + s.Bphi * s.Bphi);
+              Fz -= 2 * pi * pe.r * pe.w * (Tzr * gr + Tzz * gz) / mu0;
+              continue;
+            }
+            const double B2 = s.Br * s.Br + s.Bz * s.Bz + s.Bphi * s.Bphi;
+            Fz -= 2 * pi * pe.r * pe.w * (s.Bz * s.Br * gr + (s.Bz * s.Bz - 0.5 * B2) * gz) / mu0;
+          }
+        }
+      }
+      out.Fz = Fz;
+      out.delta = dmax;
+    };
+    for (auto& [b, fsurf] : sc_force_surface_z) {
+      (void)fsurf;
+      const spec::Region* breg = d_.find_region(b);
+      const int battr = breg ? -1 : mb_.attr_of_curve.at(b);  // a sheet: its boundary attribute
+      sc_layer[b].body_sc = true;
+      compute_layer(sc_layer[b], [&](int e) {
+        if (!breg || !reg_of[e]) return false;
+        auto it = sc_body_of.find(reg_of[e]->name);
+        return it != sc_body_of.end() && it->second == b;
+      }, battr);
+    }
+    // Magnetic bodies (each region of iron or of a linear material with mu_r != 1 that is not a winding): the same
+    // volume form, with the total field's vacuum stress in the layer, where the region touches no other source of
+    // stress; a region that touches one keeps the surface form (with the virtual-gap traction on faces shared with
+    // other magnetic material: the distributed loads below).
+    for (const spec::Region& g : d_.regions) {
+      if (winding_regions.count(g.name)) continue;
+      const spec::Material& mt = d_.materials.at(g.material);
+      if (!(mt.kind == spec::MaterialKind::Iron || (mt.kind == spec::MaterialKind::Linear && mt.mu_r != 1.0))) continue;
+      compute_layer(mag_layer[g.name], [&](int e) { return reg_of[e] == &g; }, -1);
+    }
+    {
+      // the body of each element (a key of `forces`), joined across shared faces
+      std::vector<std::string> body_of(ne);
+      for (int e = 0; e < ne; ++e) {
+        const spec::Region* g = reg_of[e];
+        if (!g || winding_regions.count(g->name)) continue;
+        const spec::Material& mt = d_.materials.at(g->material);
+        if (mt.kind == spec::MaterialKind::Superconductor) {
+          auto it = sc_body_of.find(g->name);
+          body_of[e] = "superconductor:" + (it == sc_body_of.end() ? g->name : it->second);
+        } else if (mt.kind == spec::MaterialKind::Iron) {
+          body_of[e] = "iron:" + g->name;
+        } else if (mt.kind == spec::MaterialKind::Linear && mt.mu_r != 1.0) {
+          body_of[e] = "magnetic:" + g->name;
+        }
+      }
+      std::map<std::string, std::string> parent;
+      std::function<std::string(const std::string&)> root = [&](const std::string& a) {
+        return parent[a] == a ? a : parent[a] = root(parent[a]);
+      };
+      for (int e = 0; e < ne; ++e)
+        if (!body_of[e].empty()) parent.emplace(body_of[e], body_of[e]);
+      for (int f = 0; f < nf; ++f) {
+        const int e1 = fe1[f], e2 = fe2[f];
+        if (e2 < 0 || body_of[e1].empty() || body_of[e2].empty() || body_of[e1] == body_of[e2]) continue;
+        const std::string a = root(body_of[e1]), b = root(body_of[e2]);
+        if (a != b) parent[std::max(a, b)] = std::min(a, b);
+      }
+      std::map<std::string, std::vector<std::string>> members;
+      for (auto& [k, v] : parent) {
+        (void)v;
+        members[root(k)].push_back(k);
+      }
+      for (auto& [r, bs] : members) {
+        if (bs.size() < 2) continue;
+        Cluster c;
+        c.bodies = bs;
+        std::sort(c.bodies.begin(), c.bodies.end());
+        std::set<std::string> in(c.bodies.begin(), c.bodies.end());
+        std::set<std::string> regs;
+        for (int e = 0; e < ne; ++e)
+          if (!body_of[e].empty() && in.count(body_of[e])) regs.insert(reg_of[e]->name);
+        c.regions.assign(regs.begin(), regs.end());
+        c.layer.body_sc = std::any_of(c.bodies.begin(), c.bodies.end(),
+                                      [](const std::string& b) { return b.rfind("superconductor:", 0) == 0; });
+        compute_layer(c.layer, [&](int e) { return !body_of[e].empty() && in.count(body_of[e]) > 0; }, -1);
+        clusters.push_back(std::move(c));
+      }
+    }
+    for (auto& [b, fsurf] : sc_force_surface_z) {
+      const ScLayer& l = sc_layer[b];
+      const bool vol = l.delta > 0;
+      sc_force_z[b] = vol ? l.Fz : fsurf;
+      if (!vol && !l.touches.empty())
+        warnings.push_back(strcat(
+            "superconductor '", b, "' touches ", l.touches,
+            ": no vacuum layer separates them, so its force is the surface integral of the magnetic pressure, which "
+            "samples the field at the body's surface and its edges and need not converge under refinement (on faces "
+            "shared with magnetic material it takes mu0 |H_t|^2/2, the stress of a vanishing vacuum gap, but not the "
+            "stress that stays at the edge of the contact as such a gap closes, so it is not the force through a "
+            "closing gap either). The volume form needs a vacuum layer around the body (docs/physics/forces.md).",
+            bgsrc::touches_dipole(l.touches) ? bgsrc::kDipoleLayerRemedy : ""));
     }
   }
   json sc_loc = json::object(), jcorners = json::array();
@@ -1834,7 +3685,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
     for (int e = 0; e < ne; ++e) {
       if (region_name(m.GetAttribute(e)) != w.region) continue;
       op.area += element_area(sp, e);
-      const double Jaz = azim && a_lab_ ? a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]) : 0.0;
+      const double Jaz = azim && a_lab_ ? static_state_factor_ * a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]) : 0.0;
       const int prof = !azim ? h_lab_->roles()[e].profile : -1;
       // |J| at a point: uniform for an azimuthal winding; for a poloidal one the current function
       // gives J_r = -dG/dz / r, J_z = dG/dr / r with G = La + (Lb - La) r u_s.
@@ -1983,6 +3834,28 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
     }
   }
 
+  // A volume form whose layer an obstacle squeezes: a coded warning below one element next to a superconductor (the
+  // body, or the obstacle; there the force's error reached several percent below one element), otherwise a finding of
+  // kind info below two (the cutoff is under-resolved; next to iron or a winding it cost 1e-4 in the tests)
+  auto layer_squeezed = [&](const std::string& body, const ScLayer& l) {
+    const bool warn = l.min_squeezed_sc > 0 && l.min_squeezed_sc < 1.0;
+    if (!warn && !(l.min_squeezed_elements > 0 && l.min_squeezed_elements < 2.0)) return;
+    const double el = warn ? l.min_squeezed_sc : l.min_squeezed_elements;
+    spec::EmFinding f{warn ? spec::EmFinding::Kind::warning : spec::EmFinding::Kind::info,
+                      Error(warn ? strcat("the vacuum layer of the volume-form force on ", body, " is squeezed to ", el,
+                                          " element heights next to a superconductor (below 1: the layer's cutoff is "
+                                          "not resolved there, and the force's error reached several percent in the "
+                                          "tests)")
+                                 : strcat("the vacuum layer of the volume-form force on ", body, " is squeezed by an "
+                                          "obstacle to ", el, " element heights somewhere (below 2, the layer's cutoff "
+                                          "is under-resolved there; next to iron or a winding this cost about 1e-4 of the "
+                                          "force in the tests)"),
+                            "/mesh", "Refine the mesh between the body and the obstacle, or leave a wider gap.",
+                            model::codes::forces_layer_squeezed,
+                            json{{"body", body}, {"layer_min_elements", el}, {"superconductor", warn}}.dump())};
+    if (warn) warnings.push_back(coded_warning(f));
+    spec::append_finding(d_, std::move(f));
+  };
   // ------------------------------------------------------------ winding forces
   json forces = json::object();
   {
@@ -1998,7 +3871,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
         json& fw = forces[w->name];
         if (!fw.is_object()) fw = {{"Fz_N", 0.0}, {"radial_force_per_radian_N", 0.0}};
         if (w->type == spec::WindingType::Azimuthal && a_lab_) {
-          double J = a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]);
+          double J = static_state_factor_ * a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]);
           fw["Fz_N"] = fw["Fz_N"].get<double>() - 2 * pi * J * s.Br * pe.r * pe.w;
           fw["radial_force_per_radian_N"] = fw["radial_force_per_radian_N"].get<double>() + J * s.Bz * pe.r * pe.w;
         } else if (w->type == spec::WindingType::Poloidal && h_lab_) {
@@ -2020,7 +3893,19 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
         }
       }
     }
-    for (auto& [b, fz] : sc_force_z) forces["superconductor:" + b] = {{"Fz_N", fz}};
+    // the surface form stays in the results as the integral of the body's distributed load (`distributions`, per
+    // region)
+    for (auto& [b, fz] : sc_force_z) {
+      json& fs = forces["superconductor:" + b];
+      fs = {{"Fz_N", fz},
+            {"method", sc_layer[b].delta > 0 ? "volume (eggshell) Maxwell stress" : "surface Maxwell stress"}};
+      if (sc_layer[b].delta > 0) {
+        fs["layer_thickness_m"] = sc_layer[b].delta;
+        fs["layer_min_elements"] = sc_layer[b].min_elements;
+        layer_squeezed("superconductor:" + b, sc_layer[b]);
+      }
+      if (sc_body_regions.count(b) && sc_body_regions.at(b).size() > 1) fs["regions"] = sc_body_regions.at(b);
+    }
   }
 
   // ----------------------------------------------- winding self-force floor
@@ -2041,7 +3926,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
       double jmax = 0;
       for (int e = 0; e < ne; ++e) {
         if (region_name(m.GetAttribute(e)) != w.region) continue;
-        jmax = std::max(jmax, std::fabs(a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e])));
+        jmax = std::max(jmax, std::fabs(static_state_factor_ * a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e])));
       }
       if (jmax > 0) az.push_back(&w);
     }
@@ -2067,7 +3952,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
         std::vector<ARole> vr(v0);
         for (int e = 0; e < ne; ++e)
           if (region_name(m.GetAttribute(e)) == w->region)
-            vr[e].J = a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]);
+            vr[e].J = static_state_factor_ * a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]);
         PoloidalProblem vac(sp, vr, {});
         vac.set_open_boundary(kOuterAttr, mb_.domain_radius, 80, mb_.domain_center_z);
         std::vector<double> g, gc, y, yc, y0;
@@ -2114,6 +3999,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
   // azimuth integrated out: (f_r, f_z) = 2 pi r (t_r, t_z) [N/m], so sum(f_z dl) = F_z.
   json distributions = json::object();
   json closure = json::object();
+  json jclusters = json::array();
   double sc_Bn_rel = 0;
   {
     auto mat_of_elem = [&](int e) -> const spec::Material* {
@@ -2194,6 +4080,12 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
         side_of[f] = sides;
       }
       if (faces.empty()) continue;
+      // a magnetic body: its faces carry the traction of magnetic_face_traction (the virtual gap at contacts)
+      const bool magnetic_target = tg.kind == "iron" || tg.kind == "magnetic";
+      struct ContactPart {
+        double Fz = 0, Fz_b = 0, Fz_o = 0, len = 0, jump2 = 0, hg2 = 0;
+      };
+      std::map<std::string, ContactPart> contact;
       std::vector<LoadSample> raw;
       double Fr_tot = 0, Fz_tot = 0, len_tot = 0, len_nonvac = 0, Bn_max = 0, B_max = 0;
       double s_run = 0;
@@ -2211,11 +4103,12 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
             const double mu_ext = em ? (em->kind == spec::MaterialKind::Linear ||
                                         em->kind == spec::MaterialKind::Iron ? mu0 * em->mu_r : mu0)
                                      : mu0;
+            const int eb = which == 1 ? FT->Elem2No : FT->Elem1No;  // the body's element (region targets)
+            const std::string ereg = magnetic_target ? region_name(m.GetAttribute(ev)) : std::string();
             for (int q = 0; q < irf.GetNPoints(); ++q) {
               FT->SetAllIntPoints(&irf.IntPoint(q));
               const mfem::IntegrationPoint& eip =
                   which == 1 ? FT->GetElement1IntPoint() : FT->GetElement2IntPoint();
-              Sample sv = eval(ev, eip);
               mfem::CalcOrtho(FT->Jacobian(), nor);  // element 1 -> element 2, |nor| = dl/dxi
               FT->Transform(irf.IntPoint(q), x);
               const double sgn = which == 1 ? -1.0 : 1.0;  // outward normal of the body
@@ -2223,11 +4116,28 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
               const double nl = std::hypot(nx, ny);
               if (!(nl > 0)) continue;
               const double ur = nx / nl, uz = ny / nl;
-              const double Bn = sv.Br * ur + sv.Bz * uz;
-              const double B2 = sv.Br * sv.Br + sv.Bz * sv.Bz + sv.Bphi * sv.Bphi;
-              const double tr = (Bn * sv.Br - 0.5 * B2 * ur) / mu0;
-              const double tz = (Bn * sv.Bz - 0.5 * B2 * uz) / mu0;
               const double dl = nl * irf.IntPoint(q).weight;
+              double tr, tz, Bn = 0, B2 = 0;
+              if (magnetic_target) {
+                const MagneticTraction mt = magnetic_face_traction(eb, ev, *FT, ur, uz);
+                tr = mt.tr;
+                tz = mt.tz;
+                if (mt.kind == 1) {
+                  ContactPart& c = contact[ereg];
+                  c.Fz += 2 * pi * x(0) * tz * dl;
+                  c.Fz_b += 2 * pi * x(0) * mt.tz_b * dl;
+                  c.Fz_o += 2 * pi * x(0) * mt.tz_o * dl;
+                  if (first_side) c.len += dl;
+                  c.jump2 += 2 * pi * x(0) * mt.Ht_jump2 * dl;
+                  c.hg2 += 2 * pi * x(0) * mt.Hg2 * dl;
+                }
+              } else {
+                Sample sv = eval(ev, eip);
+                Bn = sv.Br * ur + sv.Bz * uz;
+                B2 = sv.Br * sv.Br + sv.Bz * sv.Bz + sv.Bphi * sv.Bphi;
+                tr = (Bn * sv.Br - 0.5 * B2 * ur) / mu0;
+                tz = (Bn * sv.Bz - 0.5 * B2 * uz) / mu0;
+              }
               tr_i += tr * dl;
               tz_i += tz * dl;
               smp.Fr += 2 * pi * x(0) * tr * dl;
@@ -2243,7 +4153,8 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
                 Bn_max = std::max(Bn_max, std::fabs(Bn));
                 B_max = std::max(B_max, std::sqrt(B2));
               }
-              if (mu_ext != mu0) nonvac_face = true;
+              // a contact face of a magnetic body carries the virtual-gap traction: it is not a face against matter
+              if (mu_ext != mu0 && !(magnetic_target && magnetic_element(ev))) nonvac_face = true;
             }
             first_side = false;
           }
@@ -2326,8 +4237,54 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
                                   "% of its boundary, where the neighbouring material is not magnetically vacuum "
                                   "or a thin magnetic layer lies on the surface (the Maxwell stress tensor used here "
                                   "assumes mu = mu0 on the surface; forces on layers are not computed)"));
-      if (tg.kind == "iron" || tg.kind == "magnetic")
-        forces[tg.kind + ":" + tg.name] = {{"Fz_N", Fz_tot}};
+      if (magnetic_target) {
+        // isolated: the volume form over a vacuum layer (the surface integral kept as Fz_surface_N); in contact with
+        // other magnetic material: the surface form with the virtual-gap traction on the contact faces; touching
+        // another source of stress: the surface form
+        json fj;
+        const ScLayer& l = mag_layer[tg.name];
+        if (contact.empty() && l.delta > 0) {
+          fj = {{"Fz_N", l.Fz}, {"Fz_surface_N", Fz_tot}, {"method", "volume (eggshell) Maxwell stress"},
+                {"layer_thickness_m", l.delta}, {"layer_min_elements", l.min_elements}};
+          layer_squeezed(tg.kind + ":" + tg.name, l);
+        } else {
+          fj = {{"Fz_N", Fz_tot},
+                {"method", contact.empty() ? "surface Maxwell stress"
+                                           : "surface Maxwell stress with the virtual gap at contacts"}};
+          if (!contact.empty()) {
+            json cj = json::object();
+            for (auto& [nb, c] : contact)
+              cj[nb] = {{"Fz_N", c.Fz}, {"Fz_Ht_body_N", c.Fz_b}, {"Fz_Ht_neighbour_N", c.Fz_o}, {"length_m", c.len},
+                        {"Ht_jump_relative", c.hg2 > 0 ? std::sqrt(c.jump2 / c.hg2) : 0.0}};
+            fj["contact"] = cj;
+          }
+          // what else keeps the body from the volume form (the neighbours of `contact` aside)
+          std::string other;
+          for (const std::string& t : l.touched) {
+            bool nb = false;
+            for (auto& [n, c] : contact) nb = nb || t == "region '" + n + "'";
+            if (!nb) other += (other.empty() ? "" : ", ") + t;
+          }
+          if (!other.empty()) {
+            fj["touches"] = other;
+            // next to a dipole the surface form is the mesh's limitation, not a contact: a warning that says how to cure it
+            if (bgsrc::touches_dipole(other))
+              warnings.push_back(strcat("magnetic body '", tg.name, "' touches ", other,
+                                        ": its force is the surface integral of the Maxwell stress, a percent-level "
+                                        "estimate, not the volume form.", bgsrc::kDipoleLayerRemedy));
+            spec::append_finding(
+                d_, {spec::EmFinding::Kind::info,
+                     Error(strcat("magnetic body '", tg.name, "' touches ", other,
+                                  ": no vacuum layer separates them, so its force is the surface integral of the Maxwell "
+                                  "stress", contact.empty() ? "" : " (with the virtual gap at its magnetic contacts)",
+                                  ", a percent-level estimate, not the volume form"),
+                           "/regions", "Leave a vacuum gap of a few elements around the body for the volume form "
+                                       "(docs/physics/forces.md).",
+                           model::codes::forces_surface_form, json{{"body", tg.name}, {"touches", other}}.dump())});
+          }
+        }
+        forces[tg.kind + ":" + tg.name] = fj;
+      }
     }
     // Volumetric Lorentz load of each winding: f = J x B per unit volume at the element centroids,
     // with the azimuth integrated out, so that sum(f_z dV) is exactly the reported Fz_N.
@@ -2344,7 +4301,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
           const double dV = 2 * pi * pe.r * pe.w;
           double fr = 0, fz = 0;  // Lorentz force density (N/m^3)
           if (w.type == spec::WindingType::Azimuthal && a_lab_) {
-            const double J = a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]);
+            const double J = static_state_factor_ * a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e]);
             fr = J * s.Bz;
             fz = -J * s.Br;
           } else if (w.type == spec::WindingType::Poloidal && h_lab_) {
@@ -2414,10 +4371,63 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
       checks.push_back({{"name", "superconductor surfaces: normal field B.n = 0"},
                         {"max_Bn_over_Bmax", sc_Bn_rel}});
 
+    // ------------------- clusters of touching bodies: the total by the volume form around the cluster, the sum of the
+    // bodies' forces (their surface forms with the contact tractions, which are opposite on the two sides of each
+    // contact) and the residual, the error of that split; a coded warning above 1 % of the cluster's largest force
+    for (const Cluster& c : clusters) {
+      double sum = 0, big = 0;
+      for (const std::string& b : c.bodies) {
+        const double fz = forces.contains(b) ? forces[b].value("Fz_N", 0.0) : 0.0;
+        sum += fz;
+        big = std::max(big, std::fabs(fz));
+      }
+      json jc = {{"bodies", c.bodies}, {"regions", c.regions}, {"bodies_Fz_sum_N", sum}};
+      const ScLayer& l = c.layer;
+      if (l.delta > 0) {
+        const double res = sum - l.Fz;
+        big = std::max(big, std::fabs(l.Fz));
+        jc.update({{"Fz_N", l.Fz}, {"method", "volume (eggshell) Maxwell stress"}, {"layer_thickness_m", l.delta},
+                   {"layer_min_elements", l.min_elements}, {"residual_Fz_N", res},
+                   {"residual_relative", big > 0 ? res / big : 0.0}});
+        layer_squeezed("the cluster " + quoted_list(c.bodies), l);
+        // a superconductor touching magnetic material: the split is not the closing-gap force whatever the residual
+        // (opposite errors of the two bodies cancel in their sum)
+        const bool with_sc = std::any_of(c.bodies.begin(), c.bodies.end(),
+                                         [](const std::string& b) { return b.rfind("superconductor:", 0) == 0; });
+        if (std::fabs(res) > 1e-2 * big || with_sc) {
+          spec::EmFinding f{spec::EmFinding::Kind::warning,
+                            Error(strcat("the touching bodies ", quoted_list(c.bodies), " feel together ", l.Fz,
+                                         " N axially (the volume form around them), where ",
+                                         std::isfinite(res)
+                                             ? strcat("their forces add up to ", sum, " N: the split among them, by "
+                                                      "surface tractions with the virtual gap at the contacts, is off "
+                                                      "by at least ", res, " N (", 100.0 * std::fabs(res) / big,
+                                                      " % of the largest force)")
+                                             : std::string("their forces are not finite (their surface tractions take "
+                                                           "a law that is not finite at the static field)"),
+                                         with_sc ? std::string("; the split between a superconductor and the magnetic "
+                                                               "material it touches is not the force through a "
+                                                               "closing gap, by more than the residual shows")
+                                                 : std::string(""),
+                                         "; a force concentrated at the contact's edges, which no face traction "
+                                         "carries, is the usual cause"),
+                                  "/regions", "Use the cluster's total (forces.clusters); for the forces between the "
+                                              "bodies resolve a small vacuum gap between them (docs/physics/forces.md).",
+                                  model::codes::forces_contact_split,
+                                  json{{"bodies", c.bodies}, {"Fz_N", l.Fz}, {"bodies_Fz_sum_N", sum}}.dump())};
+          warnings.push_back(coded_warning(f));
+          spec::append_finding(d_, std::move(f));
+        }
+      } else {
+        jc["touches"] = l.touches;
+      }
+      jclusters.push_back(jc);
+    }
+
     // ------------------- Newton's third law closure: sum of all forces = 0
     // The device is isolated and the field decays, so the axial forces on all its bodies must cancel.
-    // What is left measures the accuracy of the force post-processing: on CORE it is dominated by the
-    // slowly converging Maxwell pressure on the superconducting cavity.
+    // What is left measures the accuracy of the force post-processing (on the CORE template 4e-7 of the largest
+    // force, with the volume form on the cavity).
     // The scale is the largest force in the device, including the hoop load 2 pi dF/dphi, so that an
     // up/down symmetric design (every Fz exactly 0) is not judged against its own round-off.
     double sum = 0, scale = 0;
@@ -2439,7 +4449,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
     for (auto& [b, fz] : sc_force_z) add("superconductor:" + b, fz);
     for (auto it = distributions.begin(); it != distributions.end(); ++it) {
       const std::string bk = it.value()["kind"];
-      if (bk == "iron" || bk == "magnetic") add(bk + ":" + it.key(), it.value()["Fz_N"].get<double>());
+      if (bk == "iron" || bk == "magnetic") add(bk + ":" + it.key(), forces[bk + ":" + it.key()]["Fz_N"].get<double>());
     }
     std::vector<std::string> caveats;
     {  // windings whose self-force floor is still inside the Fz_N that went into the sum
@@ -2456,9 +4466,16 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
     const bool external = bg_.active();
     if (external) caveats.push_back("an external background field acts on the device: its source lies outside "
                                     "the model, so the forces inside need not sum to zero");
-    if (a_lab_ && !linear_static)  // a design without a poloidal static problem (a toroid) has no iron force
-      caveats.push_back("nonlinear iron: the iron force is the Maxwell stress of the vacuum field just outside, "
-                        "which converges slowly at corners");
+    {  // magnetic bodies whose force is the surface form (in contact, or touching another source of stress)
+      std::string surf;
+      for (auto& [k, v] : forces.items())
+        if ((k.rfind("iron:", 0) == 0 || k.rfind("magnetic:", 0) == 0) && v.is_object() &&
+            v.value("method", "").rfind("surface", 0) == 0)
+          surf += (surf.empty() ? "" : ", ") + k;
+      if (!surf.empty())
+        caveats.push_back("the force on " + surf + " is the surface form of the Maxwell stress (the body is in "
+                          "contact with, or touches, another source of stress), which converges slowly at corners");
+    }
     // A closed axisymmetric poloidal winding feels no net axial force from its own toroidal field:
     //   F_z = int J_r B_phi dV = -2 pi int (mu G / r^2) dG/dz r dr dz = -pi int (mu/r) [G^2] dr,
     // and G vanishes above and below the winding, so the bracket is zero at every radius whatever
@@ -2493,7 +4510,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
   }
   if (!distributions.empty()) {
     // "distributions"/"closure" are reserved keys of `forces`; a body of that name would collide
-    for (const char* k : {"distributions", "closure"}) {
+    for (const char* k : {"distributions", "closure", "clusters"}) {
       if (forces.contains(k)) {
         forces[std::string("body:") + k] = forces[k];
         forces.erase(k);
@@ -2503,8 +4520,69 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
     }
     forces["distributions"] = distributions;
     forces["closure"] = closure;
+    if (!jclusters.empty()) forces["clusters"] = jclusters;
   }
   R["forces"] = forces;
+
+  // ------------------------------------------------------------ data uncertainty of an object law's pickup operator
+  // The law report's spread s of the differential permeability (two interpolants of the table) bounds its relative
+  // uncertainty, so |delta nu_d| <= s nu_d along the static field (the secant across it is the curve's own, not
+  // perturbed). To first order, with the pickup field held: |delta L_p| <= (1/I^2) int (e . B_pick)^2 |delta nu_d| dV
+  // over the elements whose model is "differential" and whose signal has a component along the static field
+  // (pickup.L_p_data_uncertainty_H), and |delta Gamma| <= (2/I^2) int |H_t . delta H_t| dA on the walls
+  // (pickup.losses.surfaces.<b>.Gamma_data_uncertainty).
+  bool any_object_law = false;
+  for (const spec::Region& g : d_.regions)
+    if (small_signal::object_law(d_.materials.at(g.material))) any_object_law = true;
+  const bool pol_static = a_lab_ && std::any_of(a_lab_->roles().begin(), a_lab_->roles().end(),
+                                                [](const ARole& r) { return !r.master && r.bh; });
+  auto object_mat = [&](int e) -> const spec::Material* {
+    const spec::Region* g = d_.find_region(region_name(m.GetAttribute(e)));
+    if (!g) return nullptr;
+    const spec::Material* mt = &d_.materials.at(g->material);
+    return small_signal::object_law(*mt) ? mt : nullptr;
+  };
+  // the element's signal component along the static field (eB, per ampere), the uncertainty dnu of nu_d there and the
+  // field's direction (er, ez; the port pickup's signal is toroidal): false where no such component is modelled
+  auto pickup_along = [&](int e, const PointEval& pp, const Sample& smp, double& eB, double& dnu, double& er,
+                          double& ez) -> bool {
+    const spec::Material* mt = object_mat(e);
+    if (!mt || small_signal::model_of(*mt) != small_signal::Model::differential) return false;
+    const double spread = small_signal::differential_spread(*mt);
+    if (h_pick_) {  // the port pickup: along a toroidal static field only
+      if (pol_static || !iron_toroidal_) return false;
+      double Hp, mu_;
+      h_pick_->field(h_pick_sol_, e, pp, Hp, mu_);
+      eB = smp.pBphi;
+      dnu = spread / mu_;
+      return true;
+    }
+    if (!a_pick_ || !a_lab_ || !poloidal_law_finite_ || a_lab_->roles()[e].master || !a_lab_->roles()[e].bh)
+      return false;  // (the pickup took the initial permeability where the law is not finite at the static state)
+    double Br, Bz, A;
+    static_poloidal(e, pp, Br, Bz, A);
+    const double b = std::sqrt(Br * Br + Bz * Bz);
+    if (!(b > 0.0)) return false;
+    er = Br / b;
+    ez = Bz / b;
+    eB = er * smp.pBr + ez * smp.pBz;
+    dnu = spread * a_lab_->roles()[e].bh->dHdB(b);
+    return true;
+  };
+  if (any_object_law && (a_pick_ || h_pick_)) {
+    double u = 0.0;
+    PointEval pe;
+    for (int e = 0; e < ne; ++e) {
+      if (!object_mat(e)) continue;
+      for (int q = 0; q < tab.nq; ++q) {
+        sp.eval(e, tab, q, pe);
+        const Sample smp = eval_pe(e, pe);
+        double eB, dnu, er, ez;
+        if (pickup_along(e, pe, smp, eB, dnu, er, ez)) u += eB * eB * dnu * 2 * pi * pe.r * pe.w;
+      }
+    }
+    R["pickup"]["L_p_data_uncertainty_H"] = u;
+  }
 
   // ------------------------------------------------------------ RF surface losses of the pickup mode
   // Gamma_b = int |H_t|^2 dA / I^2 over the surfaces of conductor body b (vacuum side);
@@ -2523,6 +4601,38 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
       if (!c.thin_layer()) sheet_name[mb_.attr_of_curve.at(c.name)] = c.name;
     std::map<std::string, double> gamma, gamma_mr;  // gamma_mr: weighted by the magnetoresistance factor of R_s
     std::map<std::string, const spec::Material*> body_mat;
+    // H = (H_r, H_z, H_phi) per readout ampere at a point of element e, from the pickup problem's own operator: K B for
+    // the azimuthal pickup (the role's tensor, or its reluctivity), H of the port pickup's solution. dH: the first-order
+    // change of H for the law's differential-permeability uncertainty (small_signal::along_uncertainty), the pickup field
+    // held.
+    auto pickup_H = [&](int e, const PointEval& pp, const Sample& smp, double H[3], double dH[3]) {
+      H[0] = H[1] = H[2] = dH[0] = dH[1] = dH[2] = 0.0;
+      double eB = 0.0, dnu = 0.0, er = 0.0, ez = 0.0;
+      const bool along = pickup_along(e, pp, smp, eB, dnu, er, ez);
+      if (h_pick_) {
+        double Hp, mu_;
+        h_pick_->field(h_pick_sol_, e, pp, Hp, mu_);
+        H[2] = Hp / I_pick_;
+        if (along) dH[2] = dnu * eB;
+        return;
+      }
+      const ARole& ro = a_pick_->roles()[e];
+      if (ro.K_at) {
+        double K[3];
+        ro.K_at(e, pp, K);
+        H[0] = K[0] * smp.pBr + K[1] * smp.pBz;
+        H[1] = K[1] * smp.pBr + K[2] * smp.pBz;
+      } else {
+        const double nu = ro.nu_at ? ro.nu_at(e, pp) : ro.nu;
+        H[0] = nu * smp.pBr;
+        H[1] = nu * smp.pBz;
+      }
+      if (along) {
+        dH[0] = dnu * eB * er;
+        dH[1] = dnu * eB * ez;
+      }
+    };
+    std::map<std::string, double> gamma_unc;  // object laws: the first-order data uncertainty of Gamma
     const mfem::IntegrationRule& ir1 = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 2 * sp.order + 6);
     PointEval pe2;
     for (int f = 0; f < m.GetNumFaces(); ++f) {
@@ -2558,6 +4668,17 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
           double H2 =(smp.pBr * smp.pBr + smp.pBz * smp.pBz + smp.pBphi * smp.pBphi) / (mu * mu);
           mfem::Vector nor(2);
           mfem::CalcOrtho(FT->Jacobian(), nor);
+          // an object-form law: the tangential H of the pickup solve's own operator (its small-signal model; an
+          // anisotropic K gives H a normal component where the static field is oblique to the wall)
+          if (mt && small_signal::object_law(*mt)) {
+            double H[3], dH[3];
+            pickup_H(ev, pe2, smp, H, dH);
+            const double nn = nor.Norml2();
+            const double nr = nor(0) / nn, nz = nor(1) / nn, Hn = H[0] * nr + H[1] * nz, dHn = dH[0] * nr + dH[1] * nz;
+            H2 = H[0] * H[0] + H[1] * H[1] + H[2] * H[2] - Hn * Hn;
+            const double cross = H[0] * dH[0] + H[1] * dH[1] + H[2] * dH[2] - Hn * dHn;  // H_t . dH_t
+            gamma_unc[body] += 2.0 * std::fabs(cross) * 2 * pi * pe2.r * nn * ir1.IntPoint(q).weight;
+          }
           const double dG = H2 * 2 * pi * pe2.r * nor.Norml2() * ir1.IntPoint(q).weight;
           gamma[body] += dG;
           const spec::Material* bm = body_mat[body];
@@ -2574,6 +4695,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
     const double f_lo = d_.scan.f_min, f_hi = d_.scan.f_max;
     for (auto& [b, G0] : gamma) {
       json e = {{"Gamma", G0}, {"note", "R_eff = R_s(f) * Gamma; Q = 2 pi f L_p / R_eff"}};
+      if (any_object_law) e["Gamma_data_uncertainty"] = gamma_unc[b];
       const spec::Material* mt = body_mat[b];
       double G = G0;
       if (mt && !mt->rf.mr_model.empty()) {
@@ -2637,7 +4759,7 @@ void AxiModel::post_fields(const SolveOptions& o, double Lp, json& checks,
         static_poloidal(e, pe, br_, bz_, A);
         phi[w->name] += 2 * pi * pe.r * A * pe.w;
         area_w[w->name] += pe.w;
-        jsum[w->name] += (a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e])) * pe.w;
+        jsum[w->name] += (static_state_factor_ * a_lab_->roles()[e].J + (coil_J_.empty() ? 0.0 : coil_J_[e])) * pe.w;
       }
     }
     for (auto& [n, ph] : phi) {
@@ -2709,6 +4831,44 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
     if (info[e].mat->kind == spec::MaterialKind::Iron && mu_rf_iron_) return mu_rf_iron_;
     return nullptr;
   };
+  // Object magnetic laws: the full wave takes their reversible data at the sweep frequency (the parser requires data
+  // covering every swept frequency), along or across the static field that biases each point (fw_bias): the TE
+  // stiffness is the reluctivity tensor of the meridional plane (over a poloidal bias; transverse over a toroidal one),
+  // the TM mass the permeability of the azimuthal RF field (transverse to a poloidal bias, along a toroidal one); without
+  // a static field the data at B = 0. Legacy string laws keep the secant at the static field (iron_mu).
+  auto fw_object = [&](int e) -> const spec::Material* {
+    return small_signal::object_law(*info[e].mat) ? info[e].mat : nullptr;
+  };
+  auto te_nu_at = [this](const spec::Material* m) {
+    return [this, m](double w, int ee, const PointEval& pp, cplx K[3]) {
+      double Br, Bz, Bp;
+      const double f = w / (2 * pi);
+      if (fw_bias(ee, pp, Br, Bz, Bp) == 1) {
+        small_signal::fullwave_tensor_2d(m->bh, f, Br, Bz, K);
+        return;
+      }
+      K[0] = K[2] = 1.0 / small_signal::fullwave_mu(m->bh, f, Bp, false);  // across a toroidal bias, or B = 0
+      K[1] = 0.0;
+    };
+  };
+  auto tm_mu_at = [this](const spec::Material* m) {
+    return [this, m](double w, int ee, const PointEval& pp) -> cplx {
+      double Br, Bz, Bp;
+      const double f = w / (2 * pi);
+      if (fw_bias(ee, pp, Br, Bz, Bp) == 1) return small_signal::fullwave_mu(m->bh, f, std::hypot(Br, Bz), false);
+      return small_signal::fullwave_mu(m->bh, f, Bp, true);  // along a toroidal bias, or B = 0
+    };
+  };
+  // an object-law element whose data have a magnetic loss (Im mu_r > 0 somewhere): its loss is reported
+  auto fw_lossy = [&](int e) {
+    const spec::Material* m = fw_object(e);
+    return m && small_signal::reversible_lossy(m->bh);
+  };
+  // the permeability of the mesh checks (wavelength, skin depth) at frequency f: the largest |mu| of the data
+  auto mu_check = [&](int e, double f) {
+    if (const spec::Material* m = fw_object(e)) return mu0 * small_signal::fullwave_max_abs_mu_r(m->bh, f);
+    return mu_static_of(info[e]);
+  };
   json out = {{"boundary", fw.boundary},
               {"domain_radius_m", Rb},
               {"device_radius_m", Rdev},
@@ -2724,7 +4884,7 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
     for (int e = 0; e < ne; ++e) {
       if (is_sc(info[e]) || is_cond(info[e])) continue;
       const double h = std::sqrt(4.0 * earea[e] / std::sqrt(3.0));
-      const double kh = 2 * pi * fmax * std::sqrt(mu_static_of(info[e]) * eps[e]) * h;
+      const double kh = 2 * pi * fmax * std::sqrt(mu_check(e, fmax) * eps[e]) * h;
       if (kh > worst) { worst = kh; where = info[e].region; }
     }
     out["mesh_kh_max"] = worst;
@@ -2737,7 +4897,7 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
     for (int e = 0; e < ne; ++e) {
       const auto* m = info[e].mat;
       if (egroup[e] < 0 || m->sigma_S_m <= 0) continue;
-      const double delta = std::sqrt(2.0 / (2 * pi * fmax * mu_static_of(info[e]) * m->sigma_S_m));
+      const double delta = std::sqrt(2.0 / (2 * pi * fmax * mu_check(e, fmax) * m->sigma_S_m));
       const double h = std::sqrt(4.0 * earea[e] / std::sqrt(3.0));
       if (h / delta > hd_worst) { hd_worst = h / delta; hd_where = info[e].region; }
     }
@@ -2932,6 +5092,10 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
       }
       ro.alpha = 1.0 / mu_static_of(info[e]);
       if (auto mu = iron_mu(e)) ro.alpha_at = [mu](int ee, const PointEval& pp) { return 1.0 / mu(ee, pp); };
+      if (const spec::Material* m = fw_object(e)) {
+        ro.alpha_at = nullptr;
+        ro.stiff_at = te_nu_at(m);
+      }
       ro.beta = eps[e];
       ro.group = egroup[e];
     }
@@ -2996,6 +5160,16 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
   double bg_area = 0;          // int r dA over the elements of the TM problem (per radian)
   double bg_area_outside = 0;  // the part outside the background grid, where its field is taken as zero
   int n_cavities = 0;
+  // The quadrature points of object-law elements in the driven TM problem. The MQS sums above (m_src, a_vec, a_bg_vec,
+  // psi_mqs_bg) and L_p hold the pickup problem's permeability mu_MQS there; at each frequency the sweep adds
+  // (mu(omega) - mu_MQS) times the same integrands, so that the impedance -i omega (1/I^2) int mu H_MQS . H dV, its
+  // source and Psi take the full-wave permeability at leading order, not only in the correction H'.
+  struct TmObjPt {
+    int e;
+    PointEval pe;
+    double h, A, Ab, mu_pick;  // H_MQS per ampere, the static A_phi, the background's A_phi, the pickup's mu
+  };
+  std::vector<TmObjPt> tm_obj;
   if (need("TM")) {
     std::vector<WaveRole> roles(ne);
     for (int e = 0; e < ne; ++e) {
@@ -3004,6 +5178,10 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
       ro.alpha = 1.0 / eps[e];
       ro.beta = mu_static_of(info[e]);
       ro.beta_at = iron_mu(e);
+      if (const spec::Material* m = fw_object(e); m && !ro.excluded) {
+        ro.beta_at = nullptr;
+        ro.mass_at = tm_mu_at(m);
+      }
       ro.group = egroup[e];
     }
     fw_tm_ = std::make_unique<AxiWave>(sp, roles, std::vector<Master>{});
@@ -3057,22 +5235,51 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
       sp.mesh.GetFaceElements(sp.mesh.GetBdrElementFaceIndex(be), &e1, &e2);
       if (e1 >= 0 && comp[e1] >= 0) open[comp[e1]] = 1;
     }
+    // An object law's permeability depends on the frequency: its part of the constraint is set at each frequency, with
+    // the change of the MQS field's flux, so that the total RF flux stays that of the MQS field (sum over the points of
+    // (mu_MQS - mu(omega)) H_MQS on the right-hand side; mu_MQS is the pickup problem's permeability).
+    struct FluxPt {
+      int e;
+      PointEval pe;
+      double h, mu_pick;  // H_MQS per ampere, the pickup problem's permeability
+    };
     for (int k = 0; k < nc; ++k) {
       if (open[k]) continue;
       Eigen::VectorXd cv = Eigen::VectorXd::Zero(fw_tm_->ndof());
       PointEval pe;
       std::string name;
+      auto obj_pts = std::make_shared<std::vector<FluxPt>>();
       for (int e = 0; e < ne; ++e) {
         if (comp[e] != k) continue;
         if (name.empty()) name = info[e].region;
         const auto& dd = fw_tm_->edofs(e);
         for (int q = 0; q < tab.nq; ++q) {
           sp.eval(e, tab, q, pe);
+          if (roles[e].mass_at) {
+            double H = 0, mu = 0;
+            if (h_pick_) h_pick_->field(h_pick_sol_, e, pe, H, mu);
+            obj_pts->push_back({e, pe, h_pick_ ? H / I_pick_ : 0.0, mu});
+            obj_pts->back().pe.ip = nullptr;
+            continue;
+          }
           const double be = roles[e].beta_at ? roles[e].beta_at(e, pe) : roles[e].beta;
           for (size_t i = 0; i < dd.size(); ++i) cv(dd[i]) += be * pe.w * pe.N[i];
         }
       }
       fw_tm_->add_constraint("enclosed cavity (" + name + ")", cv);
+      if (!obj_pts->empty()) {
+        AxiWave* wave = fw_tm_.get();
+        fw_tm_->set_constraint_at(n_cavities, [wave, cv, obj_pts](double w, Eigen::VectorXcd& c, cplx& g) {
+          c = cv.cast<cplx>();
+          g = 0.0;
+          for (const FluxPt& p : *obj_pts) {
+            const cplx mu = wave->roles()[p.e].mass_at(w, p.e, p.pe);
+            const auto& dd = wave->edofs(p.e);
+            for (size_t i = 0; i < dd.size(); ++i) c(dd[i]) += mu * p.pe.w * p.pe.N[i];
+            g += (p.mu_pick - mu) * p.h * p.pe.w;
+          }
+        });
+      }
       ++n_cavities;
     }
     fw_tm_->set_outer(kOuterAttr, Rb, 1.0 / eps0, radiation, false, fw.dtn_modes, mb_.domain_center_z);
@@ -3091,12 +5298,17 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
           h_pick_->field(h_pick_sol_, e, pe, H, mu);
           double Br = 0, Bz = 0, A = 0;
           if (a_lab_) static_poloidal(e, pe, Br, Bz, A);
+          if (roles[e].mass_at) {
+            const double Ab = bg_.active() && pe.r > 0 ? static_state_factor_ * bg_.psi(pe.r, pe.z) / pe.r : 0.0;
+            tm_obj.push_back({e, pe, H / I_pick_, A, Ab, mu});
+            tm_obj.back().pe.ip = nullptr;
+          }
           for (size_t i = 0; i < dd.size(); ++i) {
             m_src[dd[i]] += mu * pe.r * (H / I_pick_) * pe.N[i] * pe.w;
             a_vec[dd[i]] += mu * pe.r * A * pe.N[i] * pe.w;
           }
-          if (bg_.active() && pe.r > 0) {
-            const double Ab = bg_.psi(pe.r, pe.z) / pe.r;
+          if (bg_.active() && pe.r > 0) {  // the background at the static state's drive factor
+            const double Ab = static_state_factor_ * bg_.psi(pe.r, pe.z) / pe.r;
             psi_mqs_bg += mu * pe.r * Ab * (H / I_pick_) * pe.w;
             for (size_t i = 0; i < dd.size(); ++i) a_bg_vec[dd[i]] += mu * pe.r * Ab * pe.N[i] * pe.w;
           }
@@ -3210,7 +5422,8 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
         if (bg_.active()) {
           // the reaction field only (the background has its own term); master elements hold the total flux
           a_lab_->field(a_lab_sol_, p.e, p.pe, Br, Bz, &A);
-          if (a_lab_->roles()[p.e].master && p.pe.r > 0) A -= bg_.psi(p.pe.r, p.pe.z) / p.pe.r;
+          if (a_lab_->roles()[p.e].master && p.pe.r > 0)
+            A -= static_state_factor_ * bg_.psi(p.pe.r, p.pe.z) / p.pe.r;
         } else {
           static_poloidal(p.e, p.pe, Br, Bz, A);
         }
@@ -3240,7 +5453,7 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
     std::vector<double> dy;
     for (const auto& p : opts) {
       if (!(p.pe.r > 0)) continue;
-      const double A = bg_.psi(p.pe.r, p.pe.z) / p.pe.r;
+      const double A = static_state_factor_ * bg_.psi(p.pe.r, p.pe.z) / p.pe.r;
       dtheta_y0(p.x, Next, dy);
       for (int n = 1; n <= Next; ++n) bg_sliver[n] += 2 * pi * p.c * (Rb - p.rho) * Rb * Rb * A * dy[n];
     }
@@ -3296,6 +5509,7 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
     double nr = 0, nz = 0;  // unit face normal pointing out of element e (into the conductor)
     int f = -1;             // mesh face
     std::string body;
+    bool object = false;    // an object-law field side: TE takes H from the full-wave operator (tangential part)
   };
   std::vector<SurfPt> spts;
   std::map<std::string, const spec::Material*> body_mat;
@@ -3353,7 +5567,11 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
               p.nz = -p.nz;
             }
           }
+          // iron: the RF secant at the static field, the permeability of the TE operator there (alpha_at); without
+          // a static field its mu_r
           p.mu = mu_static_of(info[ev]);
+          if (auto mu = iron_mu(ev)) p.mu = mu(ev, p.pe);
+          p.object = fw_object(ev) != nullptr;
           const spec::Material* bm = body_mat[body];
           if (bm && !bm->rf.mr_model.empty()) {
             Sample smp = eval_pe(ev, p.pe);
@@ -3368,13 +5586,102 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
   bool have_rf = false;
   for (auto& [b, mt] : body_mat) if (mt && !mt->rf.model.empty()) have_rf = true;
 
+  // ------------------------------------------------------------ object laws: the report
+  // fullwave.small_signal.<material>: the model, the static field that biases it, the largest static |B| over the
+  // quadrature points and how many lie beyond the tables' last column, whose values are held there
+  if (!fw.frequencies.empty()) {
+    json ss = json::object();
+    std::map<std::string, std::set<std::string>> regions, bias_kind;
+    std::map<std::string, double> max_bias;
+    std::map<std::string, long> beyond, points;
+    std::set<std::string> toroidal_ignored;  // iron in both static fields: the tensor follows the poloidal one
+    PointEval pe;
+    for (int e = 0; e < ne; ++e) {
+      const spec::Material* m = fw_object(e);
+      if (!m || !in_cav[e]) continue;
+      const std::string& name = m->name;
+      regions[name].insert(info[e].region);
+      if (a_lab_ && a_lab_->roles()[e].bh && h_lab_ && h_lab_sol_.G_elem[e] != 0.0) toroidal_ignored.insert(name);
+      const double last = std::min(m->bh.mu_r_parallel.B_T.back(), m->bh.mu_r_transverse.B_T.back());
+      for (int q = 0; q < tab.nq; ++q) {
+        sp.eval(e, tab, q, pe);
+        double Br, Bz, Bp;
+        const int k = fw_bias(e, pe, Br, Bz, Bp);
+        const double B = k == 1 ? std::hypot(Br, Bz) : Bp;
+        bias_kind[name].insert(k == 1 ? "poloidal" : k == 2 ? "toroidal" : "none");
+        max_bias[name] = std::max(max_bias[name], B);
+        ++points[name];
+        if (B > last) ++beyond[name];
+      }
+    }
+    for (const auto& [name, regs] : regions) {
+      const spec::Material& m = d_.materials.at(name);
+      const auto& p = m.bh.mu_r_parallel;
+      const auto& t = m.bh.mu_r_transverse;
+      ss[name] = {{"model", m.bh.small_signal_model},
+                  {"source", "given"},
+                  {"regions", regs},
+                  {"static_field", bias_kind[name]},
+                  {"max_bias_T", max_bias[name]},
+                  {"B_last_column_T", std::min(p.B_T.back(), t.B_T.back())},
+                  {"points_beyond_last_column", beyond[name]},
+                  {"points", points[name]},
+                  {"f_Hz_rows", {std::max(p.f_Hz.front(), t.f_Hz.front()), std::min(p.f_Hz.back(), t.f_Hz.back())}},
+                  {"magnetic_loss", small_signal::reversible_lossy(m.bh)},
+                  {"dispersive", small_signal::reversible_dispersive(p) || small_signal::reversible_dispersive(t)},
+                  {"interpolation", "PCHIP in ln f of the real and of the imaginary part, linear in the static |B| "
+                                    "between columns; held constant beyond the last column"},
+                  {"tensor", "reciprocal: mu_t (I - e e^T) + mu_p e e^T; no gyrotropic (Polder) term"}};
+      if (toroidal_ignored.count(name)) {
+        ss[name]["toroidal_bias_ignored"] = true;
+        warnings.push_back(strcat("full wave: the object law of '", name, "' carries both a poloidal and a toroidal "
+                                  "static field; its full-wave tensor follows the poloidal field only, as the static "
+                                  "solve does (the toroidal bias is ignored: an approximation)"));
+      }
+    }
+    if (!ss.empty()) out["small_signal"] = ss;
+  }
+
   // ------------------------------------------------------------ frequency sweep
   const double Psi_mqs = R["coupling"].value("Psi_SI_H_T_m2", 0.0), L_mqs = R["coupling"].value("L_p_H", 0.0);
+  // the TM sums of the MQS field at angular frequency w: m_src, a_vec and a_bg_vec with the object laws' full-wave
+  // permeability (TmObjPt), the changes of L_p (dL), of Psi_MQS (dPsi) and of the background's part (dPsi_bg), per
+  // radian, and the permeability at each object-law point
+  struct TmSums {
+    std::vector<cplx> src, av, abv, mu;
+    cplx dL = 0, dPsi = 0, dPsi_bg = 0;
+  };
+  auto tm_sums = [&](double w) {
+    TmSums t;
+    t.src.assign(m_src.begin(), m_src.end());
+    t.av.assign(a_vec.begin(), a_vec.end());
+    t.abv.assign(a_bg_vec.begin(), a_bg_vec.end());
+    t.mu.resize(tm_obj.size());
+    for (size_t k = 0; k < tm_obj.size(); ++k) {
+      const TmObjPt& p = tm_obj[k];
+      t.mu[k] = fw_tm_->roles()[p.e].mass_at(w, p.e, p.pe);
+      const cplx dm = (t.mu[k] - p.mu_pick) * p.pe.r * p.pe.w;
+      t.dL += dm * p.h * p.h;
+      t.dPsi += dm * p.A * p.h;
+      t.dPsi_bg += dm * p.Ab * p.h;
+      const auto& dd = sp.edofs(p.e);
+      for (size_t i = 0; i < dd.size(); ++i) {
+        t.src[dd[i]] += dm * p.h * p.pe.N[i];
+        t.av[dd[i]] += dm * p.A * p.pe.N[i];
+        if (!t.abv.empty()) t.abv[dd[i]] += dm * p.Ab * p.pe.N[i];
+      }
+    }
+    return t;
+  };
   if (!fw.frequencies.empty()) {
     out["family"] = driven == "TE" ? "TE0 (azimuthal E; azimuthal readout current)"
                                    : "TM0 (azimuthal H; poloidal readout current)";
     json sweep = json::array();
     bool capacitive = false;
+    // the flux constraint's work above this share of the input power is reported as a warning (it is a
+    // discretization residual: 3e-5 .. 7e-5 of the input in a sealed coax with one stub filled)
+    constexpr double kConstraintShareWarn = 1e-3;
+    double worst_share = 0.0, worst_share_f = 0.0;
     for (double f : fw.frequencies) {
       const double w = 2 * pi * f;
       cplx Z = 0, Psi = 0;
@@ -3384,18 +5691,37 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
       std::map<std::string, double> loss_g;  // dissipated power per lossy material (W per A^2 amplitude)
       json tail_row;                          // exterior reciprocity term (TM)
       json bg_row;                            // an imposed background's parts of Psi (TM)
+      // TM with an object law in a cavity enclosed by conductors: the work of the flux constraint's multipliers,
+      // -(pi/omega) Im(u^H C mu), a discretization residual (zero for real weights; complex weights hold mu(omega))
+      bool constraint_power = false;
+      double Pc = 0.0;
       if (driven == "TE") {
         auto s = fw_te_->solve(w);
         Z = -I1 * w * 2.0 * pi * s.psi[pb];
-        for (auto& p : spts) {
-          const auto& dd = sp.edofs(p.e);
+        // B = curl(u e_phi) of the TE solution at a point of element e (Br, Bz)
+        auto te_B = [&](int e, const PointEval& pe, cplx& Br, cplx& Bz) {
+          const auto& dd = sp.edofs(e);
           cplx a = 0, dr = 0, dz = 0;
           for (size_t i = 0; i < dd.size(); ++i) {
-            a += s.u[dd[i]] * p.pe.N[i];
-            dr += s.u[dd[i]] * p.pe.dN[2 * i];
-            dz += s.u[dd[i]] * p.pe.dN[2 * i + 1];
+            a += s.u[dd[i]] * pe.N[i];
+            dr += s.u[dd[i]] * pe.dN[2 * i];
+            dz += s.u[dd[i]] * pe.dN[2 * i + 1];
           }
-          const cplx Br = -dz, Bz = dr + (p.pe.r > 0 ? a / p.pe.r : dr);
+          Br = -dz;
+          Bz = dr + (pe.r > 0 ? a / pe.r : dr);
+        };
+        for (auto& p : spts) {
+          cplx Br, Bz;
+          te_B(p.e, p.pe, Br, Bz);
+          if (p.object) {  // H = nu B with the operator of the solve, its tangential part
+            cplx K[3];
+            fw_te_->roles()[p.e].stiff_at(w, p.e, p.pe, K);
+            const cplx Hr = K[0] * Br + K[1] * Bz, Hz = K[1] * Br + K[2] * Bz;
+            const double h2 = std::norm(Hr) + std::norm(Hz) - std::norm(Hr * p.nr + Hz * p.nz);
+            gamma[p.body] += p.w * h2;
+            gamma_mr[p.body] += p.mr * p.w * h2;
+            continue;
+          }
           gamma[p.body] += p.w * (std::norm(Br) + std::norm(Bz)) / (p.mu * p.mu);
           gamma_mr[p.body] += p.mr * p.w * (std::norm(Br) + std::norm(Bz)) / (p.mu * p.mu);
         }
@@ -3416,9 +5742,27 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
         diag = s.diagnostics;
         for (size_t gi = 0; gi < group_mat.size(); ++gi)  // P = 1/2 omega Im(eps_c) |E|^2, E = i omega A
           loss_g[group_mat[gi]->name] = pi * w * w * w * eps_factor(group_mat[gi], w).imag() * s.group_M[gi];
+        // the magnetic loss of object laws: (omega/2) int H^* Im(mu) H dV = -(omega/2) int Im(B^* . nu B) dV
+        for (int e = 0; e < ne; ++e) {
+          const WaveRole& ro = fw_te_->roles()[e];
+          if (!ro.stiff_at || !fw_lossy(e)) continue;
+          PointEval pe;
+          double P = 0;
+          for (int q = 0; q < tab.nq; ++q) {
+            sp.eval(e, tab, q, pe);
+            cplx Br, Bz, K[3];
+            te_B(e, pe, Br, Bz);
+            ro.stiff_at(w, e, pe, K);
+            P += pe.w * pe.r * (std::conj(Br) * (K[0] * Br + K[1] * Bz) + std::conj(Bz) * (K[1] * Br + K[2] * Bz)).imag();
+          }
+          loss_g[info[e].mat->name] += -pi * w * P;
+        }
       } else {
+        TmSums ts = tm_sums(w);
+        const std::vector<cplx>&src = ts.src, &av = ts.av, &abv = ts.abv, &mu_obj = ts.mu;
+        const cplx dL = ts.dL, dPsi = ts.dPsi, dPsi_bg = ts.dPsi_bg;
         std::vector<cplx> rhs(nd);
-        for (int i = 0; i < nd; ++i) rhs[i] = w * w * m_src[i];
+        for (int i = 0; i < nd; ++i) rhs[i] = w * w * src[i];
         auto s = fw_tm_->solve(w, rhs);
         for (auto& p : spts) {
           double H, mu;
@@ -3429,11 +5773,12 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
         }
         cplx dl = 0, dp = 0;
         for (int i = 0; i < nd; ++i) {
-          dl += m_src[i] * s.u[i];
-          dp += a_vec[i] * s.u[i];
+          dl += src[i] * s.u[i];
+          dp += av[i] * s.u[i];
         }
-        Z = -I1 * w * (L_mqs + 2 * pi * dl);  // Z = -i omega (1/I^2) int mu H_MQS . H dV
-        Psi = Psi_mqs + 2 * pi * dp;
+        Z = -I1 * w * (L_mqs + 2 * pi * (dL + dl));  // Z = -i omega (1/I^2) int mu H_MQS . H dV
+        Psi = Psi_mqs + 2 * pi * (dPsi + dp);
+
         if (ext_tail) {
           std::vector<cplx> b_ext(Next + 1, 0.0);
           std::vector<double> Pn;
@@ -3456,7 +5801,8 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
             cplx previous = 0;
             for (int n = 1; n <= Next; ++n) {
               previous = term;
-              term = -b_ext[n] * (G[n] + bg_sliver[n]) / std::sqrt((2.0 * n + 1.0) / (4 * pi));
+              term = -b_ext[n] * (static_state_factor_ * G[n] + bg_sliver[n]) /
+                     std::sqrt((2.0 * n + 1.0) / (4 * pi));
               bg_tail += term;
             }
             // the last two orders: a magnet symmetric about the domain centre has no even orders
@@ -3470,15 +5816,26 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
         if (!a_bg_vec.empty()) {
           // the background's part of the domain integral (included in Psi above): (1/I) int mu A_bg H dV
           cplx db = 0;
-          for (int i = 0; i < nd; ++i) db += a_bg_vec[i] * s.u[i];
-          const cplx vol = 2 * pi * (psi_mqs_bg + db);
+          for (int i = 0; i < nd; ++i) db += abv[i] * s.u[i];
+          const cplx vol = 2 * pi * (psi_mqs_bg + dPsi_bg + db);
           bg_row["volume"] = {{"re", vol.real()}, {"im", vol.imag()}};
           if (!bg_row.contains("exterior")) bg_row["exterior"] = nullptr;   // no exterior term computed
         }
         Prad = -pi / w * s.dtn_im;
+        if (fw_tm_->constraints_at()) {
+          constraint_power = true;
+          Pc = -pi / w * s.constraint_work.imag();
+        }
         diag = s.diagnostics;
         for (size_t gi = 0; gi < group_mat.size(); ++gi)  // P = -(1/2 omega) Im(1/eps_c) |curl H|^2 (curl H_MQS = 0 there)
           loss_g[group_mat[gi]->name] = -pi / w * (1.0 / eps_factor(group_mat[gi], w)).imag() * s.group_K[gi];
+        // the magnetic loss of object laws: (omega/2) int Im(mu) |H|^2 dV, H = H_MQS + H'
+        for (size_t k = 0; k < tm_obj.size(); ++k) {
+          const TmObjPt& p = tm_obj[k];
+          if (!fw_lossy(p.e)) continue;
+          const cplx Ht = p.h + fw_tm_->value(s, p.e, p.pe);
+          loss_g[info[p.e].mat->name] += pi * w * mu_obj[k].imag() * std::norm(Ht) * p.pe.r * p.pe.w;
+        }
       }
       double Ploss = 0;
       for (auto& [k, v] : loss_g) Ploss += v;
@@ -3514,8 +5871,22 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
         if (L > 0 && Prad > 0) row["Q_rad"] = w * L / (2 * Prad);
         if (L > 0 && Ploss > 0) row["Q_bulk"] = w * L / (2 * Ploss);
       }
+      if (constraint_power) {
+        row["constraint_power_W"] = Pc;
+        row["constraint_power_note"] = "the work of the multipliers of the enclosed cavities' flux constraints, whose "
+                                       "weights hold the object law's complex permeability: a discretization residual, "
+                                       "part of the power balance (input = radiated + bulk + this)";
+        if (radiation || !loss_g.empty()) {  // its share of the input power 0.5 Re Z, signed (as power_balance_rel)
+          const double share = Pc / std::max(0.5 * std::fabs(Z.real()), 1e-300);
+          row["constraint_power_share"] = share;
+          if (std::fabs(share) > std::max(kConstraintShareWarn, std::fabs(worst_share))) {
+            worst_share = share;
+            worst_share_f = f;
+          }
+        }
+      }
       {
-        const double Pin = 0.5 * Z.real(), Pout = Prad + Ploss;
+        const double Pin = 0.5 * Z.real(), Pout = constraint_power ? Prad + Ploss + Pc : Prad + Ploss;
         if (radiation || !loss_g.empty())
           row["power_balance_rel"] = std::fabs(Pin - Pout) / std::max({std::fabs(Pin), std::fabs(Pout), 1e-300});
       }
@@ -3546,6 +5917,12 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
     if (capacitive)
       warnings.push_back("full-wave: the readout is capacitive (L(omega) <= 0) at some frequencies, i.e. above its "
                          "first self-resonance; F and Q_rad are omitted there");
+    if (worst_share != 0.0)
+      warnings.push_back(strcat("full-wave: the work of the enclosed cavities' flux-constraint multipliers, a "
+                                "discretization residual, reaches ", worst_share, " of the input power (",
+                                worst_share_f, " Hz; constraint_power_share), above ", kConstraintShareWarn,
+                                ": Z_re_ohm holds it and R_bulk_ohm does not; check the result on a finer mesh of the "
+                                "cavity"));
     out["sweep"] = sweep;
     // RF field kept for scenes (per readout ampere)
     const double fs = fw.scene_frequency > 0 ? fw.scene_frequency : fw.frequencies.front();
@@ -3553,8 +5930,9 @@ void AxiModel::fullwave_analysis(const SolveOptions& o) {
     if (driven == "TE") {
       fw_sol_ = std::make_unique<AxiWave::Solution>(fw_te_->solve(ws));
     } else {
+      const TmSums ts = tm_sums(ws);
       std::vector<cplx> rhs(nd);
-      for (int i = 0; i < nd; ++i) rhs[i] = ws * ws * m_src[i];
+      for (int i = 0; i < nd; ++i) rhs[i] = ws * ws * ts.src[i];
       fw_sol_ = std::make_unique<AxiWave::Solution>(fw_tm_->solve(ws, rhs));
     }
     fw_sol_family_ = driven;
@@ -4718,7 +7096,9 @@ bool AxiModel::fw_fields(int e, const PointEval& pe, cplx B[3], cplx E[3]) const
     if (ro.excluded) return true;
     double H = 0, mu = mu0;
     h_pick_->field(h_pick_sol_, e, pe, H, mu);
-    B[1] = mu * (H / I_pick_ + a);
+    // an object law: its full-wave permeability at the scene frequency
+    const cplx mu_c = ro.mass_at ? ro.mass_at(w, e, pe) : cplx(mu);
+    B[1] = mu_c * (H / I_pick_ + a);
     const cplx f = I1 / (w * fw_eps_[e]);
     E[0] = f * curl_r;
     E[2] = f * curl_z;

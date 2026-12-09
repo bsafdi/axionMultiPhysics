@@ -19,8 +19,8 @@ wheel on PyPI must not require a system MPI, so the wheels are *sequential*. A
 
 ## Wheels for laptops
 
-The 0.2.0 wheels follow on PyPI after the release; until `pip index versions axionmultiphysics` lists 0.2.0,
-`pip install axionmultiphysics` installs 0.1.0, whose API lacks the 0.2.0 features, and we install 0.2.0 from the source
+The 0.3.0 wheels follow on PyPI after the release; until `pip index versions axionmultiphysics` lists 0.3.0,
+`pip install axionmultiphysics` installs 0.1.0, whose API lacks the 0.2.0 and 0.3.0 features, and we install 0.3.0 from the source
 build of the [installation guide](guides/install.md#build-and-installation). On other platforms the sequential source build of the
 [installation guide](guides/install.md#sequential-source-build) gives the same package.
 
@@ -30,7 +30,7 @@ pip install "axionmultiphysics[mesh,notebook]"   # also the Jupyter widget throu
 pip install "axionmultiphysics[draw]"        # circuit drawings: Readout/Circuit/Chain .draw() (schemdraw)
 ```
 
-Platforms the wheels workflow builds (release tags and on demand; 0.2.0 itself was built and tested on Linux x86_64 only): **manylinux_2_28 x86_64**,
+Platforms the wheels workflow builds (release tags and on demand; 0.2.0 and 0.3.0 were built and tested on Linux x86_64 only): **manylinux_2_28 x86_64**,
 **macOS x86_64** (11.0+ via `macos-15-intel`) and **macOS arm64** (11.0+ via `macos-15`), for CPython 3.10–3.14.
 musllinux, PyPy and Linux aarch64 are not built; use a source build. Windows is not supported.
 
@@ -39,7 +39,7 @@ Check what you got:
 ```python
 import axionmultiphysics as axmp
 axmp.build_info()
-# {'version': '0.2.0', 'mfem': '4.10', 'device': 'cpu', 'gpu_backend': '',
+# {'version': '0.3.0', 'mfem': '4.10', 'device': 'cpu', 'gpu_backend': '',
 #  'mpi': False, 'engine_3d': False, 'openmp': True, 'threads': 8}
 ```
 

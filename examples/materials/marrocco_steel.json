@@ -1,0 +1,8 @@
+{
+  "law": "marrocco",
+  "alpha": 6.0,
+  "tau": 1000.0,
+  "c": 1.0,
+  "epsilon": 0.0002,
+  "source": "Marrocco's reluctivity law (Marrocco, Ann. Sci. Math. Quebec 1, 1977, p. 271) with illustrative parameters; cut where the differential permeability reaches that of vacuum"
+}

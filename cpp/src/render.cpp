@@ -294,7 +294,8 @@ C3 hexcolor(const json& j, C3 fallback) {
 C3 role_color(const std::string& role) {
   if (role == "superconductor") return hexcolor("#7c8ea6", {});
   if (role == "winding") return hexcolor("#c46a2c", {});
-  if (role == "iron") return hexcolor("#5b5f66", {});
+  // a soft-magnetic region (the role is the kind as its design wrote it) or a thin magnetic layer ("iron")
+  if (role == "soft_magnetic" || role == "iron") return hexcolor("#5b5f66", {});
   if (role == "conductor") return hexcolor("#b8862b", {});
   if (role == "port") return hexcolor("#2f9e6f", {});
   return hexcolor("#9fb7d6", {});

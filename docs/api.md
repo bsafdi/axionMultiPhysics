@@ -24,7 +24,9 @@ The codes that the findings about a model document carry are listed in the
 (`axionmultiphysics._core.error_codes()` returns it as JSON text). `Design.validate(strict=False, all_errors=False)` of a
 model document (one with a top-level `physics` key) returns its validation report (`ok`, `name`, `parameters`,
 `errors`, `unavailable`, `deferred`, `warnings`), raising the first error (with `strict`, also the first unavailable
-finding) unless `all_errors`; `axmp.load` refuses a model document whose file repeats a key (`json.duplicate_key`).
+finding) unless `all_errors`; that of an electromagnetic design returns `ok`, `name` and `parameters`, and `findings`
+only when there is a finding about it that is not a refusal (see `findings` under "Results" in the
+[design format](design_format.md)), and raises on a refusal; `axmp.load` refuses a model document whose file repeats a key (`json.duplicate_key`).
 `Design.boundaries(mesh=False, all_errors=False)` returns the table of the named boundaries of a model document as `axmp
 boundaries --json` prints it (the validation report with `symmetry`, `boundaries` and `edges` added; `mesh=True` adds
 `faces`), raising the first error unless `all_errors`; `axmp.mesh(d, workdir=None, mesher=None)` meshes a model document
@@ -63,6 +65,17 @@ designs too.
 ## Designs and solves
 
 axionMultiPhysics provides functions and classes for creating designs from templates or files, solving them and accessing the results.
+
+**Non-converged solves.** A static nonlinear solve (iron) that ends without converging returns its results instead of
+raising: `Results.status` is `"not_converged"` (else `"converged"`), `Results.converged` is False and `Results.reason`
+names why (`static.nonlinear.reason`: `iteration_cap`, `line_search_collapsed`, `linear_solve_failed`,
+`law_not_finite`, `continuation_step_underflow`, `law_out_of_range`); every derived output is marked and
+`Results.summary()` says so on its first line. `Design.solve(mpi_ranks=N)` accepts the command line's exit status 3
+only together with a not-converged status from rank 0 (and exit status 0 only with a converged one); anything else
+raises. `global_opt` treats such a solve as a failed evaluation, the MCP server's solve and sweep results carry
+`status` and `reason`, and `convergence.h_study` keeps such a row out of its extrapolation, with a warning. The
+`solver` key of a design (`solver.static`: `initial_guess`, `continuation`, `newton_rtol`, `max_iterations`,
+`gauge_refresh`) is described in the design format ("Static nonlinear solves").
 
 ::: axionmultiphysics.design.template
     options:

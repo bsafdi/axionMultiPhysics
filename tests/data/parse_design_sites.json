@@ -6,6 +6,9 @@
     {"file": "cpp/apps/axmp.cpp", "function": "axmp resolve", "count": 1, "role": "served"},
     {"file": "cpp/apps/axmp.cpp", "function": "axmp solve", "count": 4, "role": "unserved"},
     {"file": "cpp/apps/axmp.cpp", "function": "axmp sensitivities", "count": 1, "role": "em_only"},
+    {"file": "cpp/apps/axmp.cpp", "function": "material_command", "count": 1, "role": "em_only"},
+    {"file": "cpp/apps/axmp.cpp", "function": "material_repair", "count": 1, "role": "em_only"},
+    {"file": "cpp/python/bindings.cpp", "function": "_core.material_report", "count": 1, "role": "em_only"},
     {"file": "cpp/src/model_explain.cpp", "function": "patch_document", "count": 1, "role": "served"},
     {"file": "cpp/python/bindings.cpp", "function": "_core.validate", "count": 1, "role": "served"},
     {"file": "cpp/python/bindings.cpp", "function": "_core.resolve", "count": 1, "role": "served"},
@@ -33,7 +36,12 @@
     {"file": "cpp/python/bindings.cpp", "function": "_core.run_3d", "role": "unserved", "calls": "run_any"}
   ],
   "tests": [
+    "cpp/tests/test_background_sources.cpp",
+    "cpp/tests/test_bh_inverse.cpp",
+    "cpp/tests/test_bh_law_families.cpp",
+    "cpp/tests/test_bh_object_table.cpp",
     "cpp/tests/test_breakdown_mesh_check.cpp",
+    "cpp/tests/test_em_findings.cpp",
     "cpp/tests/test_model_mech_accessors.cpp",
     "cpp/tests/test_model_switch.cpp",
     "cpp/tests/test_spec_model.cpp",

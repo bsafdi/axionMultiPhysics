@@ -339,3 +339,215 @@ a warning if a variant did not reach the solver.
 - **The 3D full-wave solver's preconditioner is untouched.** `model3d_fullwave.cpp` builds AMS on the SPD
   magnitude operator with hypre's defaults (θ = 0.25, one level of aggressive coarsening) and its own PML
   mass term; the same θ and coarsening settings may help there, but they have not been tested on it.
+
+## Nonlinear static solves
+
+A 3D design with a nonlinear magnetic law solves its static field by Newton's method, and every Newton step is a
+linear solve of the tangent system with AMS-preconditioned Krylov iterations. `solver.static.linear` (see
+`docs/design_format.md`) offers four options for those solves: inexact Newton (an Eisenstat-Walker tolerance),
+lagging (keeping the AMS hierarchy over several steps), AMS built on the isotropic secant operator instead of the
+tangent, and FGMRES instead of PCG. They change the cost, and the solution only within the accuracy of the Newton
+stopping test (below: the distance of each to a tightly converged solution). This section measures them.
+
+- Benchmark: `benchmarks/newton_cost_3d.py` (15 generic cases, 13 configurations, 150 cells).
+- Record: `benchmarks/records/newton_cost_3d.json`.
+- Designs: a spherical shell (radius 0.15 m, thickness 0.015 m) of a soft material in a uniform field, below, at and
+  far beyond its knee (the linear shell's largest wall field 0.3, 1.5 and 5 times the saturation), with a sharp knee
+  law (`bh: "knee"`) and a smooth one (a tabulated Fröhlich-Kennelly curve), initial μ_r 1e2 to 5e4, on an order-2
+  mesh of 330 502 DOFs (the sharp knee at μ_r 5e4 at and beyond its knee on an order-1 mesh of 61 737 DOFs, and its
+  first 10 Newton steps on the order-2 mesh); a soft core in a solenoid winding without a background (371 628 DOFs);
+  a superconducting ring with a prescribed net current next to saturating iron (one lift solve per Newton step).
+  Every cell starts from `initial_guess: "linear"`, the linear solve of the same design, with the gauge refresh off.
+- Configurations: `base` (the fixed tolerance, AMS on the tangent, PCG: the reference of the cost comparisons; its
+  cells were measured without the `linear` key, which solves the same iterates), the preconditioner options at the
+  fixed tolerance (`secant_pcg`, `tangent_fgmres`, `secant_fgmres`), the cost options with AMS on the tangent and PCG
+  (`ew`, `lag3`, `ew_lag3`), `tight` (the fixed tolerance to a relative residual of 1e-13: the reference of the
+  accuracy comparison), and `linear_twin`, the design with its law replaced by the initial permeability: one
+  linear solve, the unit of cost.
+- Machine: Lawrencium lr7 (Xeon Gold 6330), 8 MPI ranks unless stated, one thread each, two cells side by side in a
+  16-core job (times carry the noise of a shared node: up to 20 %, below). The cells measured again after the review
+  of these options (`tight`, every lagging cell with inexact Newton, the capped case's `ew`, every cell of the ring)
+  and the forcing sweep ran on lr8 (AMD EPYC), which the tables name: a time ratio is taken only between cells of one
+  machine, so those cells' cost is given in the run's own linear solves (in parentheses) and compared through it and
+  through the Krylov counts.
+
+### What the study shows
+
+- **Inexact Newton is the option that pays.** With `tolerance: "eisenstat_walker"` the Newton stages take a median
+  0.16 of the reference's Krylov iterations (0.04 to 0.90 over the 13 cases with Newton steps; 0.27 counting every
+  solve of the run, the initial guess and the background checks included) and the static phase about 0.59 of its time
+  (median; 0.16 to 0.99). The gain is largest where the steps are expensive: the sharp knee at μ_r 5e4 runs in 18.6
+  instead of 117 linear solves at its knee and 13.6 instead of 79 beyond it, the smooth law beyond its knee in 13.8
+  instead of 36. It is small for the superconducting ring next to iron (5.1 against 5.7 linear solves, on lr8), whose
+  three steps are cheap and whose lift solves stay at the fixed tolerance.
+- **Every option reaches the tightly converged solution within the stopping test's own accuracy.** Against `tight`
+  (the fixed tolerance to a relative residual of 1e-13: 4e-15 to 4e-14 on 13 cases; the ring's line search stops at the
+  merit's round-off floor, 2e-13), the inexact runs (`ew`) are within 6e-9 of the largest field at the sample points
+  (2e-8 of the local field: the smooth law at μ_r 5e4 at its knee) and the fixed-tolerance runs (`base`) within 1.3e-7
+  (3.6e-7 of the local field: the smooth law beyond its knee, in the unsaturated wall at the pole, where `base` stopped
+  at 9.3e-13). An earlier version of this page gave that 1.3e-7 as the difference made by inexact Newton; it is the
+  fixed-tolerance run's own convergence error (one more exact step moves the field there by 3.8e-7, the `tight` run's
+  `last_step_field_change`), and the inexact run of the same design is 80 times closer. The residual test bounds the
+  field in unsaturated high-permeability iron only to about μ_r times the relative residual (measured: 8 μ_r
+  for `base` there): neither iteration is guaranteed better than that, and on these designs the inexact one was the
+  closer (table "Distance to a tightly converged solution").
+- **The forcing term must be capped: 1e-2, on a plateau from 1e-3 to 3e-2.** With Eisenstat and Walker's η_max = 0.9
+  (first term 0.5) the step solves at a sharp knee stop after one PCG iteration, a preconditioned steepest-descent
+  step: the merit, not the residual, is what the line search decreases, so the residual rises or stalls there, choice 2
+  stays at η_max and its fast-fall safeguard holds 0.729; descent holds and the merit falls at every step, but the
+  rate collapses. The shell at μ_r 5e4 at its knee then does not converge within the sweep's 8 minutes with 0.9 or
+  0.1 (before the review: 641 Newton steps over 19 continuation stages with 0.9), while from 3e-2 down to 1e-3 it
+  converges in 30 to 48 steps, about the exact iteration's 57 (the step count at a sharp knee is erratic). Beyond its
+  knee the bound on the true linear residual (0.3, below) now rescues 0.9 and 0.1 (46 steps; a time-out with 0.9
+  before), and 3e-2 to 1e-3 take 27 to 33. Below 3e-2 the iterations grow (1e-3: twice the Krylov iterations of 1e-2)
+  while the steps do not fall, so 1e-2 sits a factor 3 inside the plateau. On the smooth laws and the core every value
+  converges at about the same cost (`benchmarks/newton_forcing_3d.py`, record
+  `benchmarks/records/newton_forcing_3d.json`; table below). Under the cap the forcing term is 1e-2 until a step
+  reduces the residual more than about tenfold, then 0.9 (r_k/r_{k-1})^2, raised by Kelley's floor near the target;
+  the fast-fall safeguard never acts. The cap was measured for μ_r up to 5e4, on these meshes.
+- **The true linear residual.** The forcing term bounds PCG's preconditioned residual; the true relative residual
+  \|K d + F\| / \|F\| of a step measured up to 17 times larger (36 at η_max 1e-3). A step whose true residual is above
+  0.3 is solved again tenfold tighter (`residual_retries`): at the cap 1e-2 none was needed in the study (the largest
+  true residual 0.09); at 0.9 it is what makes the forcing sweep converge beyond the knee.
+- **Lagging does not pay reliably; it stays experimental.** At the fixed tolerance (`lag3`) a hierarchy kept across a
+  step that moves the saturated set no longer fits the new tangent where the iron crosses its knee: the second step's
+  solve on the first step's AMS does not reach its tolerance within the rule's budget (core_knee_knee: 327 iterations
+  allowed, then 122 on a new hierarchy), is repeated on a new one, and the stage then builds one for every step. On
+  the smooth laws at low μ_r one hierarchy serves every step (1 setup for 6 or 7 steps) at more Krylov iterations.
+  Alone, lagging 3 costs a median 1.07 of the reference's time (0.71 at best, the smooth law at μ_r 1e3; 1.26 at worst).
+  With inexact Newton (`ew_lag3`, measured again after its reference was corrected: a stage's first step is solved to
+  1e-2 in 2 PCG iterations, CG's start-up, and a budget of 3 iterations per decade from it refused hierarchies that a
+  fresh one did not beat; the rule's counts are now at least 10 iterations) one hierarchy serves every step on seven
+  of the fourteen cases (the smooth laws at their knee up to μ_r 1e4 and below it, the cores' deep and smooth cases,
+  the ring), at 1.0 to 1.7 times the Krylov iterations of `ew`; their cost in the run's own linear solves falls by 0 to
+  30 % on six of them (smooth law at μ_r 1e2: 5.2 against 7.3) and rises by 11 % on the ring (both measured on lr8),
+  at the sharp knee it rises (43 against 35), and elsewhere every step builds. Break-even: keeping a hierarchy pays while a step's iterations stay below (1 + setup/Krylov) times a
+  fresh hierarchy's, about 1.2 at the fixed tolerance (setup a tenth of the Newton stages' time, Krylov a half: the
+  smooth law at its knee, 10.8 s and 48.9 s of 94 s) and about 2 under inexact Newton (setup a fifth, Krylov a sixth);
+  a factor 3 keeps hierarchies that already lose (`shell_smooth_10000_knee/lag3`: reuses at 83 to 160 iterations
+  against 71 fresh, 1002 iterations against 556, cost 7.0 against 5.93). Under inexact Newton the setup and the
+  tangent's assembly (a quarter) are what remains to save (`ams_setup_seconds`, `krylov_seconds`, `assembly_seconds`
+  in the record). Known gaps of the option: only the step's first solve on a kept hierarchy is capped at the budget and
+  repeated on a new hierarchy; its lift solves and retries run uncapped (the ring with lagging 100: lifts of 409 to 416
+  PCG iterations on the kept hierarchy against 33 fresh), and a failure there ends the stage. Not measured: the default
+  scope's FGMRES route through `AXMP_SOLVER_FGMRES` without the key (the key's route is tested).
+- **AMS on the secant operator fails at a sharp knee and costs more everywhere.** At a sharp knee the generalized
+  eigenvalues of the tangent against the secant span up to μ_r: the second Newton step's PCG does not converge in 800
+  iterations (the solve ends `linear_solve_failed`), as the design note expected. On the smooth laws it takes 1.1 to 9
+  times the tangent's iterations per step (μ_r 1e2 at its knee: 162 against 73; μ_r 5e4: 598 against 68), a median 1.7
+  times the time. It is not recommended.
+- **FGMRES changes nothing measurable** around AMS on the tangent (median time ratio 1.01; iterations within a few
+  percent), and does not rescue the secant. Under inexact Newton its directions carry no angle bound (a residual-
+  minimizing iterate need not be a descent direction, and a negative slope says nothing about how much): inexact
+  Newton with FGMRES is covered by these measurements only.
+- **Ranks**: the iteration counts per step change by a few percent between 4, 8 and 16 ranks (AMS's coarsening and
+  smoother depend on the partition), for every option.
+- **The target of 3 to 4 linear solves** is met only with inexact Newton on the smooth laws at their knee and
+  μ_r up to 1e4 (3.5 to 3.8 linear twins). Elsewhere a nonlinear solve costs 4.3 to 19 linear solves with inexact
+  Newton and 4.6 to 117 without. A design with a background costs about 3 linear solves even with no Newton step (the
+  sharp knee below its knee: the guess, the gauge-bias estimate's solve, the background checks), which this target
+  cannot absorb.
+- **Timing noise.** The cells ran two at a time on shared nodes; the same arithmetic measured twice differed by up to
+  20 % in time (the sharp knee beyond its knee: 147 s and 121 s for the same iterations). The Krylov counts, which
+  are exact, carry the comparisons where the times are close.
+- **What was not measured.** Initial permeabilities above 5e4 (mu-metal-class materials reach 1e5 to 1e6): the
+  numerics review ran the sharp-knee shell at its knee with μ_r 1e6 on the 62k-DOF mesh, where the fixed tolerance
+  ends `linear_solve_failed` after 38 s (a step solve at the 800-iteration cap) and inexact Newton, with 1e-2 or 1e-3,
+  had not converged after 200 s: beyond AMS on the tangent on that mesh, whatever the forcing term, and with inexact
+  steps a long non-convergence (now followed by the fallback's fixed-tolerance run) instead of a prompt failure. The
+  sharp knee at μ_r 5e4 on the order-2 mesh ran only its first 10 steps (the `_capped` case). Designs with several
+  free masters, circuits, and gauge-refresh stages under inexact steps beyond the tests are not in the study.
+
+<!-- newton_forcing_3d:begin -->
+
+Generated by `benchmarks/newton_forcing_3d.py collect --doc` from `benchmarks/records/newton_forcing_3d.json`: the `ew` cell of each case with `solver.static.linear.eta_max` (the largest and the first forcing term), 8 MPI ranks: Newton steps kept, stages, Krylov iterations of every solve of the run (a fallback's included), static time, and whether the inexact run fell back to fixed-tolerance steps, after how many inexact steps (a run is stopped after 8 minutes: timeout).
+
+| case | eta_max 0.9 | eta_max 0.1 | eta_max 0.03 | eta_max 0.01 | eta_max 0.001 |
+|---|---|---|---|---|---|
+| shell_knee_50000_deep_o1 | 46 steps, 2 stage(s), 1031 Krylov, 31 s | 46 steps, 2 stage(s), 1014 Krylov, 26 s | 33 steps, 1 stage(s), 869 Krylov, 19 s | 27 steps, 1 stage(s), 968 Krylov, 19 s | 29 steps, 1 stage(s), 2560 Krylov, 26 s |
+| shell_knee_50000_knee_o1 | timeout | timeout | 47 steps, 2 stage(s), 1315 Krylov, 31 s | 48 steps, 2 stage(s), 1266 Krylov, 28 s | 30 steps, 1 stage(s), 2233 Krylov, 26 s |
+| shell_smooth_50000_knee | 10 steps, 1 stage(s), 164 Krylov, 67 s | 10 steps, 1 stage(s), 155 Krylov, 54 s | 10 steps, 1 stage(s), 166 Krylov, 57 s | 9 steps, 1 stage(s), 156 Krylov, 51 s | 10 steps, 1 stage(s), 198 Krylov, 66 s |
+| shell_smooth_50000_deep | 14 steps, 1 stage(s), 166 Krylov, 82 s | 14 steps, 1 stage(s), 183 Krylov, 66 s | 17 steps, 1 stage(s), 207 Krylov, 81 s | 16 steps, 1 stage(s), 227 Krylov, 76 s | 17 steps, 1 stage(s), 328 Krylov, 98 s |
+| core_knee_knee | 26 steps, 1 stage(s), 188 Krylov, 137 s | 17 steps, 1 stage(s), 171 Krylov, 72 s | 17 steps, 1 stage(s), 198 Krylov, 77 s | 14 steps, 1 stage(s), 190 Krylov, 64 s | 17 steps, 1 stage(s), 315 Krylov, 88 s |
+
+Code revision of the runs: pre-0.3.0 study revision D, pre-0.3.0 study revision E; machine: lr8.
+
+<!-- newton_forcing_3d:end -->
+
+<!-- newton_cost_3d:begin -->
+
+Generated by `benchmarks/newton_cost_3d.py collect` from `benchmarks/records/newton_cost_3d.json` (150 cells). Cost: the static phase's time (`timing.static_s`) over that of the linear twin (the design with the law replaced by its initial permeability), and in parentheses over the initial guess's solves (the same linear problem inside the run); 8 MPI ranks unless stated. Machines: lr7 (105 cells); lr8 (45 cells); a time ratio is taken only between cells of one machine (else '-').
+
+**Preconditioner options** (fixed tolerance, hierarchy rebuilt every step): Newton iterations / Krylov iterations per step (mean / max) / cost in linear solves.
+
+| case | AMS(tangent) PCG | AMS(secant) PCG | AMS(tangent) FGMRES | AMS(secant) FGMRES |
+|---|---|---|---|---|
+| shell_knee_50000_below | 0 / - / 2.86 (3.13) | 0 / - / 2.84 (2.94) | 0 / - / 2.63 (2.98) | 0 / - / 2.81 (2.94) |
+| shell_knee_50000_knee_o1 | 57 / 531 / 788 / 117 (277) | not converged (linear_solve_failed) | 57 / 730 / 800 / 164 (447) | not converged (linear_solve_failed) |
+| shell_knee_50000_deep_o1 | 33 / 385 / 603 / 78.9 (134) | not converged (linear_solve_failed) | 33 / 685 / 800 / 102 (220) | not converged (linear_solve_failed) |
+| shell_knee_50000_knee_capped | not converged (iteration_cap) | not converged (linear_solve_failed) | not converged (iteration_cap) | not converged (linear_solve_failed) |
+| shell_smooth_50000_below | 2 / 76 / 80 / 4.59 (5.55) | 2 / 85 / 89 / 5.16 (5.76) | 2 / 84 / 87 / 4.79 (5.4) | 2 / 93 / 94 / 5.21 (6.37) |
+| shell_smooth_50000_knee | 9 / 68 / 74 / 14.5 (12.7) | 9 / 598 / 713 / 44.6 (59.1) | 9 / 72 / 74 / 11.2 (12.9) | timeout |
+| shell_smooth_50000_deep | 18 / 90 / 179 / 36.3 (26) | timeout | 18 / 104 / 191 / 31.9 (30) | timeout |
+| shell_smooth_100_knee | 6 / 73 / 74 / 6.15 (10.1) | 6 / 162 / 168 / 8.16 (16.3) | 6 / 75 / 76 / 5.45 (9.7) | 6 / 171 / 177 / 8.46 (16.9) |
+| shell_smooth_1000_knee | 6 / 71 / 73 / 7.31 (9.89) | 6 / 279 / 292 / 12.3 (22.5) | 6 / 73 / 75 / 5.91 (10.7) | 6 / 314 / 329 / 13.4 (25.3) |
+| shell_smooth_10000_knee | 7 / 69 / 72 / 5.93 (10.5) | 7 / 447 / 497 / 16.9 (36.1) | 7 / 72 / 74 / 5.97 (12.2) | 7 / 555 / 611 / 20.3 (42.9) |
+| shell_knee_1000_knee | 17 / 75 / 86 / 15.4 (23.9) | timeout | 17 / 74 / 85 / 13 (24.4) | timeout |
+| core_knee_knee | 14 / 77 / 122 / 14.4 (19.7) | timeout | 14 / 76 / 117 / 14.4 (19.5) | timeout |
+| core_knee_deep | 5 / 61 / 66 / 5.67 (7.1) | 5 / 112 / 127 / 8.79 (10.3) | 5 / 61 / 67 / 6.08 (7.31) | 5 / 112 / 130 / 10 (10.6) |
+| core_smooth_knee | 6 / 64 / 68 / 6.63 (8.39) | 6 / 233 / 247 / 17 (19.4) | 6 / 66 / 68 / 7.04 (8.51) | 6 / 256 / 272 / 16.2 (20.8) |
+| ring_iron | 3 / 63 / 67 / 5.71 (5.24) | 3 / 145 / 162 / 8.59 (8.04) | 3 / 64 / 69 / 5.15 (5.94) | 3 / 150 / 169 / 8.18 (8.3) |
+
+**Inexact Newton and lagging** (AMS on the tangent, PCG): Newton iterations / AMS setups / Krylov iterations (all solves) / cost in linear solves; the linear twin's static time.
+
+| case | reference | Eisenstat-Walker | lagging 3 | both | linear twin (s) |
+|---|---|---|---|---|---|
+| shell_knee_50000_below | 0 / 0 / 82 / 2.86 (3.13) | 0 / 0 / 82 / 2.7 (3.01) | 0 / 0 / 82 / 3.06 (2.91) | 0 / 0 / 82 / - (2.86) | 10 |
+| shell_knee_50000_knee_o1 | 57 / 57 / 30345 / 117 (277) | 48 / 48 / 1266 / 18.6 (34.9) | 57 / 41 / 31586 / 120 (253) | 47 / 42 / 1478 / - (43.3) | 2.36 |
+| shell_knee_50000_deep_o1 | 33 / 33 / 12800 / 78.9 (134) | 27 / 27 / 968 / 13.6 (23.9) | 33 / 33 / 13175 / 65.3 (106) | 27 / 27 / 1043 / - (28.6) | 1.86 |
+| shell_knee_50000_knee_capped | not converged (iteration_cap) | not converged (iteration_cap) | not converged (iteration_cap) | not converged (iteration_cap) | - |
+| shell_smooth_50000_below | 2 / 2 / 227 / 4.59 (5.55) | 3 / 3 / 141 / 4.32 (5.38) | 2 / 1 / 227 / 4.92 (5.35) | 3 / 1 / 139 / - (4.59) | 10.4 |
+| shell_smooth_50000_knee | 9 / 9 / 686 / 14.5 (12.7) | 9 / 9 / 156 / 8.52 (8.07) | 9 / 8 / 1034 / 15.6 (16.4) | 10 / 8 / 242 / - (8.85) | 10.5 |
+| shell_smooth_50000_deep | 18 / 18 / 1693 / 36.3 (26) | 16 / 16 / 227 / 13.8 (13.8) | 18 / 18 / 2023 / 32.1 (27.6) | 16 / 16 / 302 / - (11) | 8.67 |
+| shell_smooth_100_knee | 6 / 6 / 512 / 6.15 (10.1) | 6 / 6 / 155 / 3.54 (7.25) | 6 / 1 / 524 / 5.01 (9.67) | 6 / 1 / 157 / - (5.17) | 16.9 |
+| shell_smooth_1000_knee | 6 / 6 / 503 / 7.31 (9.89) | 6 / 6 / 150 / 3.84 (7.22) | 6 / 1 / 537 / 5.21 (9.32) | 6 / 1 / 162 / - (5.32) | 15.7 |
+| shell_smooth_10000_knee | 7 / 7 / 556 / 5.93 (10.5) | 7 / 7 / 151 / 3.78 (7.71) | 7 / 1 / 1002 / 7 (14.7) | 7 / 1 / 255 / - (7.69) | 17.5 |
+| shell_knee_1000_knee | 17 / 17 / 1356 / 15.4 (23.9) | 18 / 18 / 231 / 7.87 (14.8) | 17 / 17 / 1572 / 14.8 (26.2) | 18 / 18 / 291 / - (15) | 16.5 |
+| core_knee_knee | 14 / 14 / 1149 / 14.4 (19.7) | 14 / 14 / 190 / 8.52 (11) | 14 / 14 / 1476 / 18.2 (21.7) | 14 / 14 / 235 / - (10.1) | 12.3 |
+| core_knee_deep | 5 / 5 / 378 / 5.67 (7.1) | 5 / 5 / 144 / 4.59 (4.97) | 5 / 1 / 388 / 6.09 (6.35) | 5 / 1 / 148 / - (4.36) | 10.9 |
+| core_smooth_knee | 6 / 6 / 458 / 6.63 (8.39) | 6 / 6 / 136 / 4.38 (5.52) | 6 / 1 / 619 / 7.35 (9.15) | 6 / 1 / 180 / - (4.97) | 11.1 |
+| ring_iron | 3 / 3 / 527 / 5.71 (5.24) | 4 / 4 / 487 / 5.1 (4.6) | 3 / 1 / 529 / 4.9 (6.25) | 4 / 1 / 487 / 5.25 (5.11) | 7.77 |
+
+**Distance to a tightly converged solution** (exact steps to a relative residual of 1e-13, `tight`): the largest field difference over the sample points relative to the largest field there, and in parentheses relative to the field at that point; converged cells only.
+
+| case | tight's residual (last step) | base | ew | lag3 | ew_lag3 | tangent_fgmres | secant_pcg |
+|---|---|---|---|---|---|---|---|
+| shell_knee_50000_below | 3.4e-14 (1.2e-08) | 4.1e-10 (1.3e-08) | 4.1e-10 (1.3e-08) | 4.1e-10 (1.3e-08) | 4.1e-10 (1.3e-08) | 4.1e-10 (1.3e-08) | 4.1e-10 (1.3e-08) |
+| shell_knee_50000_knee_o1 | 8.6e-15 (9.9e-08) | 0 (0) | 4.4e-10 (2.2e-09) | 8.2e-13 (5.7e-12) | 6.1e-10 (4.3e-09) | 5.2e-13 (3.7e-12) | - |
+| shell_knee_50000_deep_o1 | 4.3e-15 (3.5e-07) | 0 (0) | 1.7e-11 (5.2e-11) | 0 (0) | 1.7e-11 (5.2e-11) | 1.3e-12 (4e-12) | - |
+| shell_smooth_50000_below | 3.4e-14 (3.7e-09) | 6.8e-10 (1.4e-09) | 6.8e-10 (6.1e-09) | 6.8e-10 (1.4e-09) | 4.9e-10 (1.1e-08) | 6.8e-10 (1.4e-09) | 6.8e-10 (1.4e-09) |
+| shell_smooth_50000_knee | 2.7e-14 (3.1e-08) | 4.4e-10 (5.2e-10) | 6.1e-09 (2e-08) | 4.4e-10 (5.2e-10) | 3.3e-11 (2.3e-10) | 4.4e-10 (5.2e-10) | 4.4e-10 (5.2e-10) |
+| shell_smooth_50000_deep | 1.0e-14 (3.8e-07) | 1.3e-07 (3.6e-07) | 1.6e-09 (4.5e-09) | 1.3e-07 (3.6e-07) | 1.6e-09 (4.5e-09) | 1.3e-07 (3.6e-07) | - |
+| shell_smooth_100_knee | 2.0e-14 (9.0e-09) | 0 (0) | 7.5e-12 (4.4e-11) | 9.8e-16 (5.7e-15) | 4.9e-12 (1e-11) | 2.2e-15 (1.3e-14) | 1.7e-15 (1e-14) |
+| shell_smooth_1000_knee | 3.7e-14 (8.2e-07) | 0 (0) | 3e-10 (2.1e-09) | 1.5e-14 (1e-13) | 2.6e-10 (1.8e-09) | 1.8e-14 (1.2e-13) | 2e-14 (1.3e-13) |
+| shell_smooth_10000_knee | 2.7e-14 (1.3e-08) | 5.9e-13 (4.1e-12) | 5.8e-10 (4e-09) | 4.6e-13 (3.2e-12) | 7.4e-10 (5.1e-09) | 4.2e-13 (2.5e-12) | 4.2e-13 (1.5e-12) |
+| shell_knee_1000_knee | 2.7e-14 (4.7e-10) | 4.1e-14 (3e-13) | 1.8e-10 (1.3e-09) | 4.1e-14 (3e-13) | 1.8e-10 (1.3e-09) | 3.6e-14 (2.3e-13) | - |
+| core_knee_knee | 3.2e-14 (1.3e-10) | 2.2e-13 (4.3e-13) | 3.4e-10 (6.7e-10) | 2.2e-13 (4.3e-13) | 3.4e-10 (6.7e-10) | 2.2e-13 (4.3e-13) | - |
+| core_knee_deep | 2.7e-14 (4.2e-08) | 0 (0) | 1.7e-11 (2.1e-11) | 9.1e-15 (2.1e-14) | 1.8e-11 (2.4e-11) | 4.6e-15 (1.5e-14) | 5.1e-15 (1.5e-14) |
+| core_smooth_knee | 3.2e-14 (1.0e-08) | 2.2e-11 (3.4e-11) | 3.1e-10 (4.9e-10) | 2.2e-11 (3.4e-11) | 4e-10 (6.4e-10) | 2.2e-11 (3.4e-11) | 2.2e-11 (3.4e-11) |
+| ring_iron | 2.0e-13 (1.4e-14) | 1.8e-14 (5e-14) | 1e-13 (1e-13) | 1.8e-14 (5.1e-14) | 2e-13 (2e-13) | 1.7e-14 (4.6e-14) | 2.1e-14 (5.9e-14) |
+
+**Ranks**: Krylov iterations per step (mean / max) and cost in linear solves.
+
+| case | configuration | 4 ranks | 8 ranks | 16 ranks |
+|---|---|---|---|---|
+| shell_knee_50000_knee_o1 | base | 535 / 775 / 254 | 531 / 788 / 277 | 527 / 752 / 189 |
+| shell_knee_50000_knee_o1 | ew_lag3 | 84 / 288 / 69.5 | 69 / 158 / 43.3 | 48 / 190 / 50.8 |
+| shell_knee_50000_knee_o1 | secant_pcg | not converged (linear_solve_failed) | not converged (linear_solve_failed) | not converged (linear_solve_failed) |
+| shell_smooth_50000_knee | base | 67 / 74 / 13.5 | 68 / 74 / 12.7 | 66 / 72 / 13.5 |
+| shell_smooth_50000_knee | ew_lag3 | 17 / 51 / 10 | 17 / 51 / 8.85 | 16 / 51 / 8.53 |
+| shell_smooth_50000_knee | secant_pcg | timeout | 598 / 713 / 59.1 | 582 / 692 / 57 |
+
+Code revisions of the cells: pre-0.3.0 study revision A (inferred): base, linear_twin, secant_fgmres, secant_pcg, tangent_fgmres, tangent_pcg; pre-0.3.0 study revision B (inferred): ew; pre-0.3.0 study revision C (inferred): lag3; pre-0.3.0 study revision D: base, ew, ew_lag1.5, ew_lag3, ew_lag6, lag3, linear_twin, secant_fgmres, secant_pcg, tangent_fgmres, tight; pre-0.3.0 study revision E: ew, ew_lag1.5, ew_lag3, ew_lag6.
+
+<!-- newton_cost_3d:end -->

@@ -1,0 +1,344 @@
+{
+ "case": "shell_gradient",
+ "purpose": "A thick saturating spherical shell (a = 0.8 m, b = 1 m) in a harmonic gradient background against the independent scalar-potential solver: the cavity's multipoles gamma_1 (B_z at the centre) and gamma_2 ((dB_z/dz)/2 there) and the exterior dipole moment of the reaction, with mesh convergence.",
+ "design": {
+  "schema": "axionmultiphysics.design/1",
+  "name": "shell_in_gradient_background",
+  "materials": {
+   "table": {
+    "kind": "iron",
+    "bh": "table",
+    "B": [
+     0.0,
+     0.3,
+     0.8,
+     1.2,
+     1.45,
+     1.6,
+     1.7,
+     2.2
+    ],
+    "H": [
+     0.0,
+     60.0,
+     150.0,
+     400.0,
+     1500.0,
+     6000.0,
+     20000.0,
+     417887.35772973835
+    ]
+   },
+   "knee": {
+    "kind": "iron",
+    "bh": "knee",
+    "mu_r": 1000.0,
+    "B_sat": 2.0
+   }
+  },
+  "regions": [
+   {
+    "name": "shell",
+    "shape": {
+     "difference": [
+      {
+       "contour": {
+        "start": [
+         0.0,
+         -1.0
+        ],
+        "segments": [
+         {
+          "ellipse": {
+           "center": [
+            0.0,
+            0.0
+           ],
+           "axes": [
+            1.0,
+            1.0
+           ],
+           "t": [
+            -1.5707963267948966,
+            1.5707963267948966
+           ]
+          }
+         },
+         {
+          "line": [
+           0.0,
+           -1.0
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "contour": {
+        "start": [
+         0.0,
+         -0.8
+        ],
+        "segments": [
+         {
+          "ellipse": {
+           "center": [
+            0.0,
+            0.0
+           ],
+           "axes": [
+            0.8,
+            0.8
+           ],
+           "t": [
+            -1.5707963267948966,
+            1.5707963267948966
+           ]
+          }
+         },
+         {
+          "line": [
+           0.0,
+           -0.8
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "material": "table",
+    "mesh_size": 0.02,
+    "surface_size": 0.02
+   },
+   {
+    "name": "cavity",
+    "shape": {
+     "contour": {
+      "start": [
+       0.0,
+       -0.8
+      ],
+      "segments": [
+       {
+        "ellipse": {
+         "center": [
+          0.0,
+          0.0
+         ],
+         "axes": [
+          0.8,
+          0.8
+         ],
+         "t": [
+          -1.5707963267948966,
+          1.5707963267948966
+         ]
+        }
+       },
+       {
+        "line": [
+         0.0,
+         -0.8
+        ]
+       }
+      ]
+     }
+    },
+    "material": "vacuum",
+    "mesh_size": 0.02
+   }
+  ],
+  "background": "grid of Background.gradient(B0, dBz_dz) on the nodes below (Hermite; exact for this field)",
+  "mesh": {
+   "order": 2,
+   "size": 0.1,
+   "surface_size": 0.02,
+   "domain_radius": 3.0
+  }
+ },
+ "mesh_note": "the cavity is a region of its own with the shell's mesh size: its small total field is the difference of the background and the reaction, and a coarse cavity mesh left a 0.4 % error in its centre field (measured with the default size 0.2 m)",
+ "grid": {
+  "r_m": [
+   0.0,
+   0.25,
+   0.5,
+   0.75,
+   1.0,
+   1.25,
+   1.5,
+   1.75,
+   2.0,
+   2.25,
+   2.5,
+   2.75,
+   3.0,
+   3.25,
+   3.5
+  ],
+  "z_m": [
+   -3.5,
+   -3.25,
+   -3.0,
+   -2.75,
+   -2.5,
+   -2.25,
+   -2.0,
+   -1.75,
+   -1.5,
+   -1.25,
+   -1.0,
+   -0.75,
+   -0.5,
+   -0.25,
+   0.0,
+   0.25,
+   0.5,
+   0.75,
+   1.0,
+   1.25,
+   1.5,
+   1.75,
+   2.0,
+   2.25,
+   2.5,
+   2.75,
+   3.0,
+   3.25,
+   3.5
+  ]
+ },
+ "variants": {
+  "cases": {
+   "table": {
+    "material": "table",
+    "B0_T": 0.2,
+    "dBz_dz_T_per_m": 0.4,
+    "record": "shell_c1_table_gradient_0.2T_0.4T_per_m"
+   },
+   "knee": {
+    "material": "knee",
+    "B0_T": 0.3,
+    "dBz_dz_T_per_m": 0.6,
+    "record": "shell_knee_gradient_0.3T_0.6T_per_m"
+   }
+  },
+  "mesh_size_m": [
+   0.04,
+   0.02,
+   0.01
+  ],
+  "set": "regions[0].material, the grid, regions[0].mesh_size, regions[0].surface_size, regions[1].mesh_size and mesh.surface_size"
+ },
+ "measurement": {
+  "gamma": "least-squares fit of B_z(1e-6 m, z) on 41 points |z| <= 0.4 m to sum_{l=1..9} l gamma_l z^(l-1) (the cavity's total field is harmonic; five terms biased gamma_2 by 0.6 %, measured on the reference solver's own field)",
+  "dipole": "m = (3 pi r_s^2 / mu0) int_-1^1 A_phi,reaction(r_s, x) sqrt(1 - x^2) dx at r_s = 1.2 m (64-point Gauss-Legendre in x = cos(theta)); A_phi,reaction = psi / rho minus the background's A_phi"
+ },
+ "reference": {
+  "source": "benchmarks/records/nonlinear_shell_solver.json (independent total-scalar-potential solver, finest level n = 256; error_estimate = |Richardson - finest|)",
+  "table": {
+   "gamma1_T": {
+    "value": 0.06704362273397951,
+    "error_estimate": 1.8986438407586625e-08,
+    "observed_order": 3.26913363060907,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "gamma2_T_per_m": {
+    "value": 0.0724987190529858,
+    "error_estimate": 6.237985407386848e-08,
+    "observed_order": 2.716151746432991,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "dipole_A_m2": {
+    "value": 1444833.874843985,
+    "error_estimate": 0.1489544992800802,
+    "observed_order": 3.2824325628410898,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "coenergy_J": {
+    "value": -451025.33982025133,
+    "error_estimate": 0.02867390471510589,
+    "observed_order": 3.9344455591229885,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "saturated_fraction_finest": 0.3531428929710151,
+   "B_max_T_finest": 1.9174973332079264
+  },
+  "knee": {
+   "gamma1_T": {
+    "value": 0.15161994816407282,
+    "error_estimate": 9.805871614698702e-08,
+    "observed_order": 2.7244444960734016,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "gamma2_T_per_m": {
+    "value": 0.15766891491241017,
+    "error_estimate": 9.807706743969469e-08,
+    "observed_order": 2.9466362933444796,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "dipole_A_m2": {
+    "value": 1733392.2586627132,
+    "error_estimate": 1.0405014490243047,
+    "observed_order": 2.7160781087867267,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "coenergy_J": {
+    "value": -705071.2170808327,
+    "error_estimate": 0.11202842416241765,
+    "observed_order": 3.1059048250572117,
+    "levels": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ]
+   },
+   "saturated_fraction_finest": 0.4529947646449944,
+   "B_max_T_finest": 2.397880072001835
+  }
+ }
+}

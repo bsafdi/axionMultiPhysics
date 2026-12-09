@@ -95,4 +95,11 @@ void parse_thermal_material(const Node& n, ThermalProps& t);
 Material parse_material(const std::string& name, const Node& n);
 Conductor parse_conductor(const std::string& name, const Node& n, const Conductor& base);
 
+// The object form of an iron material's "bh" ({"law": "table", ...} and the analytic, expression, temperature and effective
+// kinds): parses and checks the law into m.bh. `bnode`, when given, is the law object itself (a member of a temperature
+// family, the base of an effective curve), parsed into a scratch material. For a table it parses and checks the table into m.bh, sets
+// m.mu_r to the law's initial relative permeability and leaves the parse-time warnings in m.bh.warnings. Throws coded
+// errors (law.*) with the user's pointers. Shared by the design and the model document parsers.
+void parse_magnetic_law(const Node& material, Material& m, const Node* bnode = nullptr);
+
 }  // namespace axmp::spec::detail

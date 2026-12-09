@@ -38,6 +38,21 @@ class _ConfigError(ValueError):
     """An error of the run's configuration (not of the point): the search stops at the first one."""
 
 
+# the quantities built from the stored magnetic energy (with or without ":<benchmark>")
+_ENERGY_QUANTITIES = ("W_mag", "g_factor", "W_at_req", "cost", "cost_optimal")
+
+
+def _energy_undefined_error(name) -> _ConfigError:
+    """The refusal of a quantity built from a stored energy that is not defined (code ``static.energy_undefined``)."""
+    from .results import ENERGY_UNDEFINED
+
+    e = _ConfigError(f"'{name}' is built from the stored magnetic energy, which is not defined for a design with a "
+                     "background field and a nonlinear magnetic law (static.energy_undefined); optimize a quantity that "
+                     "does not need it (Psi, L_p, F, F_over_F_req, amplitude_scale, the peak fields)")
+    e.code = ENERGY_UNDEFINED
+    return e
+
+
 # ---------------------------------------------------------------- quantities
 def _split(name: str, default_bench: str) -> tuple[str, str]:
     base, _, bench = name.partition(":")
@@ -68,6 +83,11 @@ def quantity(res, name, benchmark: str = "") -> float:
         return float(name(res))
     base, bench = _split(str(name), benchmark)
     d = res.data
+    if base in _ENERGY_QUANTITIES:
+        from .results import energy_undefined
+
+        if energy_undefined(d):
+            raise _energy_undefined_error(name)
     c, g, f = d.get("coupling", {}), d.get("geometry", {}), d.get("fields", {})
     prim = {"Psi": c.get("Psi_SI_H_T_m2", 0.0), "L_p": c.get("L_p_H", 0.0), "W_mag": c.get("W_mag_J", 0.0),
             "A_cold": g.get("A_cold_m2", 0.0), "iron_mass": g.get("iron_mass_kg", 0.0),
@@ -132,6 +152,14 @@ def _quantity_keys(quantities: list) -> list[str]:
     return keys
 
 
+def _config_error(rec: dict) -> _ConfigError:
+    """The configuration error of an evaluation record, with its code when it had one (records cross processes)."""
+    e = _ConfigError(rec["config_error"])
+    if rec.get("config_code"):
+        e.code = rec["config_code"]
+    return e
+
+
 # ---------------------------------------------------------------- one evaluation (picklable)
 # quantities that refer to a noise benchmark (read at the amplitude that reaches F = F_req)
 REQUIREMENT = ("cost", "cost_optimal", "W_at_req", "F_over_F_req", "amplitude_scale", "sc_surface_at_req",
@@ -143,13 +171,32 @@ def _bench_name(res, bench: str) -> str:
 
 
 def _check_newton(res) -> None:
-    """A non-converged nonlinear solve is a failed evaluation, not a value (the solver only warns)."""
-    for c in res.data.get("checks", []):
-        if c.get("name") == "static poloidal solve" and c.get("converged") is False:
-            rr = c.get("relative_residual")
-            rr = f"{rr:.3g}" if isinstance(rr, (int, float)) else str(rr)
-            raise RuntimeError(f"static poloidal Newton solve did not converge ({c.get('newton_iterations')} "
-                               f"iterations, relative residual {rr})")
+    """A static nonlinear solve that did not converge (either engine) is a failed evaluation, not a value: the results
+    status (``status``), ``static.nonlinear.converged``, the toroidal secant iteration's ``converged`` and the 2D
+    check are read; the error names the reason."""
+    from .results import solve_status
+
+    data = res.data
+    status, reason = solve_status(data)
+    static = data.get("static") if isinstance(data.get("static"), dict) else {}
+    nl = static.get("nonlinear") if isinstance(static.get("nonlinear"), dict) else {}
+    tor = static.get("toroidal") if isinstance(static.get("toroidal"), dict) else {}
+    sv = tor.get("solver") if isinstance(tor.get("solver"), dict) else {}
+    checks = data.get("checks") if isinstance(data.get("checks"), list) else []
+    poloidal = [c for c in checks if isinstance(c, dict) and c.get("name") == "static poloidal solve"
+                and c.get("converged") is False]
+    if status == "converged" and nl.get("converged") is not False and sv.get("converged") is not False and not poloidal:
+        return
+    what = reason or (status if status != "converged" else "not converged")
+    detail = []
+    src = nl if "newton_iterations" in nl or "relative_residual" in nl else (poloidal[0] if poloidal else {})
+    if src.get("newton_iterations") is not None:
+        detail.append(f"{src['newton_iterations']} iterations")
+    if "relative_residual" in src:
+        rr = src["relative_residual"]
+        detail.append(f"relative residual {rr:.3g}" if isinstance(rr, (int, float)) else f"relative residual {rr}")
+    raise RuntimeError(f"the static nonlinear solve did not converge ({what}"
+                       f"{'; ' + ', '.join(detail) if detail else ''})")
 
 
 def _solve(design, task: dict, wd: Path):
@@ -255,6 +302,8 @@ def _evaluate(task: dict) -> dict:
         rec["error"] = f"{type(e).__name__}: {e}"
         if isinstance(e, _ConfigError):
             rec["config_error"] = str(e)
+            if getattr(e, "code", None):
+                rec["config_code"] = e.code
     rec["seconds"] = round(time.monotonic() - t0, 3)
     if not task.get("keep_runs"):
         shutil.rmtree(wd, ignore_errors=True)
@@ -377,7 +426,9 @@ class _Pool:
                 running[self.ex.submit(self.fn, tasks[i])] = (i, time.monotonic(), alone)
 
         while pending or running or solo:
-            if solo:
+            if solo or any(alone for _i, _t, alone in running.values()):
+                # a point re-run alone keeps the pool to itself until it finishes (the last one too): a point
+                # started beside it could crash the pool and have the crash charged to it
                 if not running:
                     submit(solo.popleft(), True)
             else:
@@ -402,7 +453,7 @@ class _Pool:
                 if out[i] is not None and out[i].get("config_error"):   # same for every point: stop now
                     self._kill()
                     self._new()
-                    raise _ConfigError(out[i]["config_error"])
+                    raise _config_error(out[i])
             if not broken and running and self._dead_worker():
                 # CPython may notice a dead worker only when a sibling finishes: check the processes directly
                 broken = True
@@ -816,7 +867,7 @@ def global_optimize(design, objective: Any = "cost", params: dict | None = None,
                         break
             for r in recs:
                 if r.get("config_error"):        # the same error at every point: stop instead of spending the budget
-                    raise _ConfigError(r["config_error"])
+                    raise _config_error(r)
             for (k, _t), r in zip(todo, recs):
                 record(r, k)
         return [cache[k]["energy"] for k in keys]

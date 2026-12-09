@@ -2028,8 +2028,9 @@ int mesh3d(json in, json& info) {
   std::vector<double> fields;
   int ff = gmsh::model::mesh::field::add("MathEval");
   char expr[320];
-  std::snprintf(expr, sizeof expr, "max(%.17g, %.17g + 0.3*(sqrt((x-%.17g)^2+(y-%.17g)^2+(z-%.17g)^2) - %.17g))", h_dev,
-                h_dev, c[0].get<double>(), c[1].get<double>(), c[2].get<double>(), r_dev);
+  // the centre's coordinates in parentheses: gmsh's expression parser rejects "x--0.04"
+  std::snprintf(expr, sizeof expr, "max(%.17g, %.17g + 0.3*(sqrt((x-(%.17g))^2+(y-(%.17g))^2+(z-(%.17g))^2) - %.17g))",
+                h_dev, h_dev, c[0].get<double>(), c[1].get<double>(), c[2].get<double>(), r_dev);
   gmsh::model::mesh::field::setString(ff, "F", expr);
   fields.push_back(ff);
   if (!shell_list.empty()) {  // element layers across the shell (the mapped exterior field is smooth there)

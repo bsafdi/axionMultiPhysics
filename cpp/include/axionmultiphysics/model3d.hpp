@@ -69,6 +69,7 @@ class Model3D {
   // pressure and cooldown loads; steady conduction with k(T) (model3d_mech.cpp)
   void mechanics_thermal_analysis(const SolveOptions& o);
   void run_once(const SolveOptions& o);  // mesh + solve + post (run() adds adaptive re-meshing)
+  void run_solves(const SolveOptions& o);  // run() without the setup of the plug-in laws
   // Zienkiewicz-Zhu indicators (squared, relative) per serial element of the static and pickup fields
   std::vector<double> error_indicators() const;
   spec::Design d_;
@@ -79,6 +80,8 @@ class Model3D {
 // Dispatch on design.symmetry: AxiModel or Model3D.
 // MPI rank of this process (0 without MPI or before MPI is initialized)
 int mpi_rank();
+// Wait for every rank (nothing without MPI or before MPI is initialized)
+void mpi_barrier();
 
 json run_any(const json& design_doc, const SolveOptions& o);
 // Mesh a design without solving (axisymmetric or 3D): writes o.workdir/mesh.msh (2D) or mesh3d.msh (3D)

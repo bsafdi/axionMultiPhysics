@@ -1,0 +1,109 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_thin_layer_axi",
+ "description": "G0 gate: a closed can drawn as a thin linear magnetic layer (not meshed through its thickness) in a uniform background field, with a winding outside and a superconducting pickup loop inside (static and azimuthal pickup problems).",
+ "parameters": {
+  "R": 0.2,
+  "L": 0.5,
+  "d": 0.002
+ },
+ "materials": {
+  "shield": {
+   "kind": "linear",
+   "mu_r": 20000.0,
+   "B_sat": 1.0
+  }
+ },
+ "regions": [
+  {
+   "name": "loop",
+   "shape": {
+    "disk": {
+     "center": [
+      0.1,
+      0.0
+     ],
+     "radius": 0.004
+    }
+   },
+   "material": "nb",
+   "surface_size": 0.001
+  },
+  {
+   "name": "coil",
+   "shape": {
+    "rect": {
+     "r": [
+      0.3,
+      0.32
+     ],
+     "z": [
+      -0.1,
+      0.1
+     ]
+    }
+   },
+   "material": "winding"
+  }
+ ],
+ "curves": [
+  {
+   "name": "can",
+   "material": "shield",
+   "thickness": "d",
+   "surface_size": 0.016,
+   "path": {
+    "polyline": {
+     "points": [
+      [
+       0.0,
+       "-L/2"
+      ],
+      [
+       "R",
+       "-L/2"
+      ],
+      [
+       "R",
+       "L/2"
+      ],
+      [
+       0.0,
+       "L/2"
+      ]
+     ],
+     "closed": false
+    }
+   }
+  }
+ ],
+ "windings": [
+  {
+   "name": "w",
+   "region": "coil",
+   "type": "azimuthal",
+   "ampere_turns": 1000.0
+  }
+ ],
+ "superconductors": [
+  {
+   "body": "loop",
+   "azimuthal": {
+    "net_current": 0.0
+   }
+  }
+ ],
+ "pickup": {
+  "type": "azimuthal",
+  "conductor": "loop"
+ },
+ "background": {
+  "type": "uniform",
+  "Bz": 0.001
+ },
+ "mesh": {
+  "order": 2,
+  "size": 0.05,
+  "surface_size": 0.01
+ }
+}

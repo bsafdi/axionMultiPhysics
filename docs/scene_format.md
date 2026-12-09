@@ -37,8 +37,9 @@ encoded as base64 of little-endian binary:
  "outline": [float32 [k, 2] polyline, ...]}
 ```
 
-`role` is one of `winding`, `superconductor`, `iron`, `conductor`, `port`,
-`magnetic`, `vacuum`. Each outline is a closed boundary loop, made of
+`role` is one of `winding`, `superconductor`, `soft_magnetic` (or `iron`: a region of kind `soft_magnetic` has the
+kind as its design spelled it), `conductor`, `port`, `magnetic` (a `linear` material), `vacuum`; a thin magnetic layer
+curve has the role `iron`. Each outline is a closed boundary loop, made of
 consecutive curved mesh edges sampled at `outline_samples` points each.
 Adjacent edges share endpoints, so consecutive duplicate points can occur. The
 first loop is the outer boundary.
@@ -54,6 +55,11 @@ first loop is the outer boundary.
 - `Bmag`, `Br`, `Bz` and `Bphi` describe the static laboratory field in T.
 - `psi` is r A_φ of the static field in Wb/rad. Its contours are field lines.
 - `pickup_Bmag` is the pickup-mode field per ampere of readout current in T/A.
+- For a design with at least one region of material kind `soft_magnetic`, `mu_r_secant` (|B|/(mu0 H(|B|)); at |B| = 0 the
+  initial value), `mu_r_differential` (1/(mu0 dH/dB)) and `M_over_Msat` ((|B|/mu0 - H)/(J_sat/mu0), where J_sat is the
+  law's saturation polarization; written as 0 when it is 0) are added, unit `1`, evaluated with the law at the same
+  |B| as `Bmag`. They are NaN outside those regions; designs without them do not have them. The 3D slices carry the
+  same three quantities.
 - `pickup_psi` is the pickup-mode flux function per ampere.
 - With a full-wave sweep (`fullwave`), `rf_Bmag` [T/A] and `rf_Emag` [V/(m A)] are the
   amplitudes of the time-harmonic readout field per ampere at `field.rf_frequency_Hz`

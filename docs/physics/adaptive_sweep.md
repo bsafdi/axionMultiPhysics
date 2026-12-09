@@ -696,6 +696,15 @@ list's at the same frequencies, bit for bit.
 
 ## Limits
 
+- **Dispersive magnetic data.** An object law's reversible data are interpolated between their frequency rows (PCHIP
+  in ln f), whose second derivative jumps at each row, so Z(omega) is smooth only between the rows; a single rational
+  model answered such a row with a cluster of poles next to it, some classed resonance or non_passive (a 5-20 MHz band
+  across a 10 MHz row: three false self-resonances). A band that contains interior rows of dispersive object-law data is
+  split there: each interval is swept and fitted by its own model, a row shared by two intervals is solved once, the
+  budget `max_solves` is shared (each later interval keeps at least three solves), and `fullwave.adaptive` merges them
+  (`split_at_rows_Hz`, `intervals[k]`, the joined `dense` curve, the resonances of every interval when all converged;
+  docs/design_format.md, "Full wave" under "Tabulated B-H law"). Rows give a band more solves: at least the two ends and
+  a midpoint per interval.
 - **What the tolerance covers.** It bounds the model against the solves of this mesh (the discrete response), not
   the discretization error. Mesh convergence (h/p, `refine_and_compare`, the error indicator per solve) is a
   separate question, as for a fixed list; `refine_and_compare` does not take adaptive designs and says so.

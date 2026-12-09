@@ -1,0 +1,127 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_iron_table_axi",
+ "description": "G0 gate: an iron tube with a tabulated B-H curve, driven by a solenoid so that its field lies both inside the table and beyond its last point, with a slit superconducting pickup ring on its inner face and a copper ring on its outer face (azimuthal pickup, surface losses on an iron field side).",
+ "parameters": {
+  "a": 0.08,
+  "b": 0.12,
+  "L": 0.5,
+  "NI": 200000.0
+ },
+ "materials": {
+  "table_steel": {
+   "kind": "iron",
+   "bh": "table",
+   "B": [
+    0.0,
+    0.3,
+    0.8,
+    1.2,
+    1.45,
+    1.6,
+    1.7
+   ],
+   "H": [
+    0.0,
+    60.0,
+    150.0,
+    400.0,
+    1500.0,
+    6000.0,
+    20000.0
+   ]
+  }
+ },
+ "regions": [
+  {
+   "name": "tube",
+   "shape": {
+    "rect": {
+     "r": [
+      "a",
+      "b"
+     ],
+     "z": [
+      "-L/2",
+      "L/2"
+     ]
+    }
+   },
+   "material": "table_steel",
+   "mesh_size": 0.01
+  },
+  {
+   "name": "coil",
+   "shape": {
+    "rect": {
+     "r": [
+      0.15,
+      0.17
+     ],
+     "z": [
+      -0.2,
+      0.2
+     ]
+    }
+   },
+   "material": "winding"
+  },
+  {
+   "name": "pickup_ring",
+   "shape": {
+    "rect": {
+     "r": [
+      "a-0.005",
+      "a"
+     ],
+     "z": [
+      -0.05,
+      0.05
+     ]
+    }
+   },
+   "material": "nb",
+   "mesh_size": 0.0025
+  },
+  {
+   "name": "cu_ring",
+   "shape": {
+    "rect": {
+     "r": [
+      "b",
+      "b+0.005"
+     ],
+     "z": [
+      0.1,
+      0.15
+     ]
+    }
+   },
+   "material": "copper",
+   "mesh_size": 0.0025
+  }
+ ],
+ "windings": [
+  {
+   "name": "magnet",
+   "region": "coil",
+   "type": "azimuthal",
+   "ampere_turns": "NI"
+  }
+ ],
+ "superconductors": [
+  {
+   "body": "pickup_ring",
+   "azimuthal_slit": true
+  }
+ ],
+ "pickup": {
+  "type": "azimuthal",
+  "conductor": "pickup_ring"
+ },
+ "mesh": {
+  "order": 2,
+  "size": 0.05,
+  "surface_size": 0.01
+ }
+}

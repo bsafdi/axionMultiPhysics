@@ -1,0 +1,9618 @@
+{
+ "3d_ball_knee_0.3_coarse": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.05
+   },
+   "name": "ball3d_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "knee",
+   "mesh": "coarse"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_ball_knee_0.3_fine": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.025
+   },
+   "name": "ball3d_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "knee",
+   "mesh": "fine"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_ball_knee_1_coarse": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.05
+   },
+   "name": "ball3d_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "knee",
+   "mesh": "coarse"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_ball_knee_1_fine": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.025
+   },
+   "name": "ball3d_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "knee",
+   "mesh": "fine"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_ball_linear10_1_coarse": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "linear10": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.05
+   },
+   "name": "ball3d_linear10",
+   "regions": [
+    {
+     "material": "linear10",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "linear10",
+   "mesh": "coarse"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_ball_linear10_1_fine": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "linear10": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.025
+   },
+   "name": "ball3d_linear10",
+   "regions": [
+    {
+     "material": "linear10",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "linear10",
+   "mesh": "fine"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_ball_superconductor_1_coarse": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {},
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.05
+   },
+   "name": "ball3d_superconductor",
+   "regions": [
+    {
+     "material": "nb",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "superconductor",
+   "mesh": "coarse"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_ball_superconductor_1_fine": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {},
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.025
+   },
+   "name": "ball3d_superconductor",
+   "regions": [
+    {
+     "material": "nb",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "law": "superconductor",
+   "mesh": "fine"
+  },
+  "purpose": "3D sphere in a uniform field plus a gradient: Pi_c, eggshell and surface forces against -G dPi_c/dB0 and the closed forms"
+ },
+ "3d_device_persistent_0.79": {
+  "design": {
+   "background": {
+    "B0": 0.79,
+    "g": 2.0,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "circuits": [
+    {
+     "flux_linkage": 1.5,
+     "name": "c",
+     "type": "persistent"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.1,
+    "surface_size": 0.01
+   },
+   "name": "device3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.05
+      }
+     }
+    },
+    {
+     "material": "cu",
+     "name": "ring",
+     "solid": {
+      "revolve": {
+       "profile": {
+        "rect": {
+         "r": [
+          0.08,
+          0.09
+         ],
+         "z": [
+          -0.005,
+          0.005
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.79,
+   "G": 2.0,
+   "step_B0": 0.01
+  },
+  "purpose": "3D linear sphere and a persistent winding at a nonzero linkage in a gradient: total force against -G dPi_c/dB0"
+ },
+ "3d_device_persistent_0.8": {
+  "design": {
+   "background": {
+    "B0": 0.8,
+    "g": 2.0,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "circuits": [
+    {
+     "flux_linkage": 1.5,
+     "name": "c",
+     "type": "persistent"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.1,
+    "surface_size": 0.01
+   },
+   "name": "device3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.05
+      }
+     }
+    },
+    {
+     "material": "cu",
+     "name": "ring",
+     "solid": {
+      "revolve": {
+       "profile": {
+        "rect": {
+         "r": [
+          0.08,
+          0.09
+         ],
+         "z": [
+          -0.005,
+          0.005
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.8,
+   "G": 2.0,
+   "step_B0": 0.01
+  },
+  "purpose": "3D linear sphere and a persistent winding at a nonzero linkage in a gradient: total force against -G dPi_c/dB0"
+ },
+ "3d_device_persistent_0.81": {
+  "design": {
+   "background": {
+    "B0": 0.81,
+    "g": 2.0,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "circuits": [
+    {
+     "flux_linkage": 1.5,
+     "name": "c",
+     "type": "persistent"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.1,
+    "surface_size": 0.01
+   },
+   "name": "device3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.05
+      }
+     }
+    },
+    {
+     "material": "cu",
+     "name": "ring",
+     "solid": {
+      "revolve": {
+       "profile": {
+        "rect": {
+         "r": [
+          0.08,
+          0.09
+         ],
+         "z": [
+          -0.005,
+          0.005
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.81,
+   "G": 2.0,
+   "step_B0": 0.01
+  },
+  "purpose": "3D linear sphere and a persistent winding at a nonzero linkage in a gradient: total force against -G dPi_c/dB0"
+ },
+ "3d_mech_ball": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.7,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.7
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": [
+     {
+      "fix": "all",
+      "region": "ball"
+     }
+    ]
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.025
+   },
+   "name": "mech3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.1
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5
+  },
+  "purpose": "3D free knee sphere with mechanics: the applied magnetic load is the vacuum Maxwell traction (net force and moment equal the magnetic ones)"
+ },
+ "3d_sc_next_to_iron": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.03
+   },
+   "name": "sc_iron3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "ball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "radius": 0.08
+      }
+     }
+    },
+    {
+     "material": "nb",
+     "name": "scball",
+     "solid": {
+      "sphere": {
+       "center": [
+        0.0,
+        0.0,
+        0.18
+       ],
+       "radius": 0.06
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {},
+  "purpose": "3D superconducting sphere next to a saturating iron sphere: forces against the 2D engine"
+ },
+ "3d_split_across_0mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.025
+   },
+   "name": "split3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "h1",
+     "solid": {
+      "intersection": [
+       {
+        "sphere": {
+         "center": [
+          0.0,
+          0.0,
+          0.0
+         ],
+         "radius": 0.1
+        }
+       },
+       {
+        "box": {
+         "max": [
+          0.1,
+          0.1,
+          0.1
+         ],
+         "min": [
+          -0.1,
+          -0.1,
+          0.0
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "material": "fe",
+     "name": "h2",
+     "solid": {
+      "intersection": [
+       {
+        "sphere": {
+         "center": [
+          0.0,
+          0.0,
+          -0.0
+         ],
+         "radius": 0.1
+        }
+       },
+       {
+        "box": {
+         "max": [
+          0.1,
+          0.1,
+          -0.0
+         ],
+         "min": [
+          -0.1,
+          -0.1,
+          -0.1
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "cut": "across",
+   "gap": 0.0
+  },
+  "purpose": "3D half balls cut across the field: gap-opening force at contact against the closed form; resolved gaps for the sweep"
+ },
+ "3d_split_along_0mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.0125
+   },
+   "name": "split3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "h1",
+     "solid": {
+      "intersection": [
+       {
+        "sphere": {
+         "center": [
+          0.0,
+          0.0,
+          0.0
+         ],
+         "radius": 0.1
+        }
+       },
+       {
+        "box": {
+         "max": [
+          0.1,
+          0.1,
+          0.1
+         ],
+         "min": [
+          0.0,
+          -0.1,
+          -0.1
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "material": "fe",
+     "name": "h2",
+     "solid": {
+      "intersection": [
+       {
+        "sphere": {
+         "center": [
+          -0.0,
+          0.0,
+          0.0
+         ],
+         "radius": 0.1
+        }
+       },
+       {
+        "box": {
+         "max": [
+          -0.0,
+          0.1,
+          0.1
+         ],
+         "min": [
+          -0.1,
+          -0.1,
+          -0.1
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "cut": "along",
+   "gap": 0.0
+  },
+  "purpose": "3D half balls cut along the field: gap-opening force at contact against the closed form; resolved gaps for the sweep"
+ },
+ "3d_split_along_0mm_3T": {
+  "design": {
+   "background": {
+    "Bz": 3.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.12,
+    "surface_size": 0.0125
+   },
+   "name": "split3d",
+   "regions": [
+    {
+     "material": "fe",
+     "name": "h1",
+     "solid": {
+      "intersection": [
+       {
+        "sphere": {
+         "center": [
+          0.0,
+          0.0,
+          0.0
+         ],
+         "radius": 0.1
+        }
+       },
+       {
+        "box": {
+         "max": [
+          0.1,
+          0.1,
+          0.1
+         ],
+         "min": [
+          0.0,
+          -0.1,
+          -0.1
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "material": "fe",
+     "name": "h2",
+     "solid": {
+      "intersection": [
+       {
+        "sphere": {
+         "center": [
+          -0.0,
+          0.0,
+          0.0
+         ],
+         "radius": 0.1
+        }
+       },
+       {
+        "box": {
+         "max": [
+          -0.0,
+          0.1,
+          0.1
+         ],
+         "min": [
+          -0.1,
+          -0.1,
+          -0.1
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d"
+  },
+  "params": {
+   "B0": 3.0,
+   "a": 0.1,
+   "cut": "along",
+   "gap": 0.0
+  },
+  "purpose": "3D half balls cut along the field: gap-opening force at contact against the closed form; resolved gaps for the sweep"
+ },
+ "3d_winding_30deg_0.5": {
+  "design": {
+   "background": {
+    "Bz": 0.5,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "order": 1,
+    "size": 0.12,
+    "surface_size": 0.008
+   },
+   "name": "winding3d",
+   "regions": [
+    {
+     "material": "cu",
+     "name": "coil",
+     "solid": {
+      "revolve": {
+       "axis": [
+        0.49999999999999994,
+        0.0,
+        0.8660254037844387
+       ],
+       "profile": {
+        "rect": {
+         "r": [
+          0.1,
+          0.12
+         ],
+         "z": [
+          -0.01,
+          0.01
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d",
+   "windings": [
+    {
+     "ampere_turns": 10000.0,
+     "axis": {
+      "direction": [
+       0.49999999999999994,
+       0.0,
+       0.8660254037844387
+      ],
+      "origin": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.5,
+   "NI": 10000.0,
+   "r": [
+    0.1,
+    0.12
+   ],
+   "theta_deg": 30.0
+  },
+  "purpose": "winding with its axis tilted from the background: Pi_c(1.0) - Pi_c(0.5) = -m (0.5 T) cos(theta); torque m x B"
+ },
+ "3d_winding_30deg_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "order": 1,
+    "size": 0.12,
+    "surface_size": 0.008
+   },
+   "name": "winding3d",
+   "regions": [
+    {
+     "material": "cu",
+     "name": "coil",
+     "solid": {
+      "revolve": {
+       "axis": [
+        0.49999999999999994,
+        0.0,
+        0.8660254037844387
+       ],
+       "profile": {
+        "rect": {
+         "r": [
+          0.1,
+          0.12
+         ],
+         "z": [
+          -0.01,
+          0.01
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d",
+   "windings": [
+    {
+     "ampere_turns": 10000.0,
+     "axis": {
+      "direction": [
+       0.49999999999999994,
+       0.0,
+       0.8660254037844387
+      ],
+      "origin": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 1.0,
+   "NI": 10000.0,
+   "r": [
+    0.1,
+    0.12
+   ],
+   "theta_deg": 30.0
+  },
+  "purpose": "winding with its axis tilted from the background: Pi_c(1.0) - Pi_c(0.5) = -m (0.5 T) cos(theta); torque m x B"
+ },
+ "3d_winding_60deg_0.5": {
+  "design": {
+   "background": {
+    "Bz": 0.5,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "order": 1,
+    "size": 0.12,
+    "surface_size": 0.008
+   },
+   "name": "winding3d",
+   "regions": [
+    {
+     "material": "cu",
+     "name": "coil",
+     "solid": {
+      "revolve": {
+       "axis": [
+        0.8660254037844386,
+        0.0,
+        0.5000000000000001
+       ],
+       "profile": {
+        "rect": {
+         "r": [
+          0.1,
+          0.12
+         ],
+         "z": [
+          -0.01,
+          0.01
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d",
+   "windings": [
+    {
+     "ampere_turns": 10000.0,
+     "axis": {
+      "direction": [
+       0.8660254037844386,
+       0.0,
+       0.5000000000000001
+      ],
+      "origin": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.5,
+   "NI": 10000.0,
+   "r": [
+    0.1,
+    0.12
+   ],
+   "theta_deg": 60.0
+  },
+  "purpose": "winding with its axis tilted from the background: Pi_c(1.0) - Pi_c(0.5) = -m (0.5 T) cos(theta); torque m x B"
+ },
+ "3d_winding_60deg_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces in 3D",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "order": 1,
+    "size": 0.12,
+    "surface_size": 0.008
+   },
+   "name": "winding3d",
+   "regions": [
+    {
+     "material": "cu",
+     "name": "coil",
+     "solid": {
+      "revolve": {
+       "axis": [
+        0.8660254037844386,
+        0.0,
+        0.5000000000000001
+       ],
+       "profile": {
+        "rect": {
+         "r": [
+          0.1,
+          0.12
+         ],
+         "z": [
+          -0.01,
+          0.01
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "symmetry": "3d",
+   "windings": [
+    {
+     "ampere_turns": 10000.0,
+     "axis": {
+      "direction": [
+       0.8660254037844386,
+       0.0,
+       0.5000000000000001
+      ],
+      "origin": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 1.0,
+   "NI": 10000.0,
+   "r": [
+    0.1,
+    0.12
+   ],
+   "theta_deg": 60.0
+  },
+  "purpose": "winding with its axis tilted from the background: Pi_c(1.0) - Pi_c(0.5) = -m (0.5 T) cos(theta); torque m x B"
+ },
+ "axi_ball_knee_0.3_coarse": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "knee",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_knee_0.3_fine": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "knee",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_knee_0.68_coarse": {
+  "design": {
+   "background": {
+    "B0": 0.68,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.68,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "knee",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_knee_0.68_fine": {
+  "design": {
+   "background": {
+    "B0": 0.68,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.68,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "knee",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_knee_1_coarse": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "knee",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_knee_1_fine": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "knee",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_linear10_0.3_coarse": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "linear10": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_linear10",
+   "regions": [
+    {
+     "material": "linear10",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "linear10",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_linear10_0.3_fine": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "linear10": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_linear10",
+   "regions": [
+    {
+     "material": "linear10",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "linear10",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_linear10_1_coarse": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "linear10": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_linear10",
+   "regions": [
+    {
+     "material": "linear10",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "linear10",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_linear10_1_fine": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "linear10": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_linear10",
+   "regions": [
+    {
+     "material": "linear10",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "linear10",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_superconductor_0.3_coarse": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {},
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_superconductor",
+   "regions": [
+    {
+     "material": "nb",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "superconductor",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_superconductor_0.3_fine": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {},
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_superconductor",
+   "regions": [
+    {
+     "material": "nb",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "superconductor",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_superconductor_1_coarse": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {},
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_superconductor",
+   "regions": [
+    {
+     "material": "nb",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "superconductor",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_superconductor_1_fine": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {},
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_superconductor",
+   "regions": [
+    {
+     "material": "nb",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "superconductor",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_table_0.3_coarse": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "table": {
+     "B": [
+      0.3,
+      0.8,
+      1.2,
+      1.45,
+      1.6,
+      1.7,
+      2.2
+     ],
+     "H": [
+      60.0,
+      150.0,
+      400.0,
+      1500.0,
+      6000.0,
+      20000.0,
+      417887.35772973835
+     ],
+     "bh": "table",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_table",
+   "regions": [
+    {
+     "material": "table",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "table",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_table_0.3_fine": {
+  "design": {
+   "background": {
+    "B0": 0.3,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "table": {
+     "B": [
+      0.3,
+      0.8,
+      1.2,
+      1.45,
+      1.6,
+      1.7,
+      2.2
+     ],
+     "H": [
+      60.0,
+      150.0,
+      400.0,
+      1500.0,
+      6000.0,
+      20000.0,
+      417887.35772973835
+     ],
+     "bh": "table",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_table",
+   "regions": [
+    {
+     "material": "table",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "table",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_table_1_coarse": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "table": {
+     "B": [
+      0.3,
+      0.8,
+      1.2,
+      1.45,
+      1.6,
+      1.7,
+      2.2
+     ],
+     "H": [
+      60.0,
+      150.0,
+      400.0,
+      1500.0,
+      6000.0,
+      20000.0,
+      417887.35772973835
+     ],
+     "bh": "table",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_table",
+   "regions": [
+    {
+     "material": "table",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.01,
+   "law": "table",
+   "mesh": "coarse"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_table_1_fine": {
+  "design": {
+   "background": {
+    "B0": 1.0,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "table": {
+     "B": [
+      0.3,
+      0.8,
+      1.2,
+      1.45,
+      1.6,
+      1.7,
+      2.2
+     ],
+     "H": [
+      60.0,
+      150.0,
+      400.0,
+      1500.0,
+      6000.0,
+      20000.0,
+      417887.35772973835
+     ],
+     "bh": "table",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "ball_table",
+   "regions": [
+    {
+     "material": "table",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "G": 0.5,
+   "a": 0.1,
+   "h": 0.005,
+   "law": "table",
+   "mesh": "fine"
+  },
+  "purpose": "sphere in a uniform field plus a gradient: Pi_c against the closed form or the dual solver; force by Maxwell stress against -G dPi_c/dB0 and G m"
+ },
+ "axi_ball_uniform_knee_0.3": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_uniform_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "law": "knee"
+  },
+  "purpose": "Pi_c(B0) = -V int_0^B0 M db; the exterior part beyond the domain"
+ },
+ "axi_ball_uniform_knee_0.668": {
+  "design": {
+   "background": {
+    "Bz": 0.668,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_uniform_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.668,
+   "a": 0.1,
+   "law": "knee"
+  },
+  "purpose": "Pi_c(B0) = -V int_0^B0 M db; the exterior part beyond the domain"
+ },
+ "axi_ball_uniform_knee_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_uniform_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "law": "knee"
+  },
+  "purpose": "Pi_c(B0) = -V int_0^B0 M db; the exterior part beyond the domain"
+ },
+ "axi_ball_uniform_knee_3": {
+  "design": {
+   "background": {
+    "Bz": 3.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "knee": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_uniform_knee",
+   "regions": [
+    {
+     "material": "knee",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 3.0,
+   "a": 0.1,
+   "law": "knee"
+  },
+  "purpose": "Pi_c(B0) = -V int_0^B0 M db; the exterior part beyond the domain"
+ },
+ "axi_ball_uniform_linear10_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "linear10": {
+     "kind": "linear",
+     "mu_r": 10.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_uniform_linear10",
+   "regions": [
+    {
+     "material": "linear10",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "law": "linear10"
+  },
+  "purpose": "Pi_c(B0) = -V int_0^B0 M db; the exterior part beyond the domain"
+ },
+ "axi_ball_uniform_superconductor_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {},
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "ball_uniform_superconductor",
+   "regions": [
+    {
+     "material": "nb",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "law": "superconductor"
+  },
+  "purpose": "Pi_c(B0) = -V int_0^B0 M db; the exterior part beyond the domain"
+ },
+ "axi_cone_0.3": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "cone_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "polar",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.07071067811865475,
+          0.07071067811865477
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           0.7853981633974483,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "rest",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.7853981633974483
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "beta": 0.7853981633974483
+  },
+  "purpose": "sphere cut by a cone at 45 degrees, in contact in a uniform field: the gap-opening force with tangential H on the contact (closed form by quadrature)"
+ },
+ "axi_cone_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "cone_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "polar",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.07071067811865475,
+          0.07071067811865477
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           0.7853981633974483,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "rest",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.7853981633974483
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "beta": 0.7853981633974483
+  },
+  "purpose": "sphere cut by a cone at 45 degrees, in contact in a uniform field: the gap-opening force with tangential H on the contact (closed form by quadrature)"
+ },
+ "axi_device_current_0.79": {
+  "design": {
+   "background": {
+    "B0": 0.79,
+    "g": 2.0,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "circuits": [
+    {
+     "current": -100.0,
+     "name": "c",
+     "type": "current"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "device_current",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.004,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.05,
+           0.05
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.05
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "cu",
+     "mesh_size": 0.003,
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.08,
+        0.09
+       ],
+       "z": [
+        -0.005,
+        0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.79,
+   "G": 2.0,
+   "circuit": "current",
+   "step_B0": 0.01
+  },
+  "purpose": "iron sphere and a winding on a circuit, moved together in a gradient: the total force against -G dPi_c/dB0 (fixed linkage: Pi_c is the Lagrangian; fixed current)"
+ },
+ "axi_device_current_0.8": {
+  "design": {
+   "background": {
+    "B0": 0.8,
+    "g": 2.0,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "circuits": [
+    {
+     "current": -100.0,
+     "name": "c",
+     "type": "current"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "device_current",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.004,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.05,
+           0.05
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.05
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "cu",
+     "mesh_size": 0.003,
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.08,
+        0.09
+       ],
+       "z": [
+        -0.005,
+        0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.8,
+   "G": 2.0,
+   "circuit": "current",
+   "step_B0": 0.01
+  },
+  "purpose": "iron sphere and a winding on a circuit, moved together in a gradient: the total force against -G dPi_c/dB0 (fixed linkage: Pi_c is the Lagrangian; fixed current)"
+ },
+ "axi_device_current_0.81": {
+  "design": {
+   "background": {
+    "B0": 0.81,
+    "g": 2.0,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "circuits": [
+    {
+     "current": -100.0,
+     "name": "c",
+     "type": "current"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "device_current",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.004,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.05,
+           0.05
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.05
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "cu",
+     "mesh_size": 0.003,
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.08,
+        0.09
+       ],
+       "z": [
+        -0.005,
+        0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.81,
+   "G": 2.0,
+   "circuit": "current",
+   "step_B0": 0.01
+  },
+  "purpose": "iron sphere and a winding on a circuit, moved together in a gradient: the total force against -G dPi_c/dB0 (fixed linkage: Pi_c is the Lagrangian; fixed current)"
+ },
+ "axi_device_persistent_0.79": {
+  "design": {
+   "background": {
+    "B0": 0.79,
+    "g": 2.0,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "circuits": [
+    {
+     "flux_linkage": 1.5,
+     "name": "c",
+     "type": "persistent"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "device_persistent",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.004,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.05,
+           0.05
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.05
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "cu",
+     "mesh_size": 0.003,
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.08,
+        0.09
+       ],
+       "z": [
+        -0.005,
+        0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.79,
+   "G": 2.0,
+   "circuit": "persistent",
+   "step_B0": 0.01
+  },
+  "purpose": "iron sphere and a winding on a circuit, moved together in a gradient: the total force against -G dPi_c/dB0 (fixed linkage: Pi_c is the Lagrangian; fixed current)"
+ },
+ "axi_device_persistent_0.8": {
+  "design": {
+   "background": {
+    "B0": 0.8,
+    "g": 2.0,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "circuits": [
+    {
+     "flux_linkage": 1.5,
+     "name": "c",
+     "type": "persistent"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "device_persistent",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.004,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.05,
+           0.05
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.05
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "cu",
+     "mesh_size": 0.003,
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.08,
+        0.09
+       ],
+       "z": [
+        -0.005,
+        0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.8,
+   "G": 2.0,
+   "circuit": "persistent",
+   "step_B0": 0.01
+  },
+  "purpose": "iron sphere and a winding on a circuit, moved together in a gradient: the total force against -G dPi_c/dB0 (fixed linkage: Pi_c is the Lagrangian; fixed current)"
+ },
+ "axi_device_persistent_0.81": {
+  "design": {
+   "background": {
+    "B0": 0.81,
+    "g": 2.0,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "circuits": [
+    {
+     "flux_linkage": 1.5,
+     "name": "c",
+     "type": "persistent"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    },
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "device_persistent",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.004,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.05,
+           0.05
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.05
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "cu",
+     "mesh_size": 0.003,
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.08,
+        0.09
+       ],
+       "z": [
+        -0.005,
+        0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "ring",
+     "turns": 100,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.81,
+   "G": 2.0,
+   "circuit": "persistent",
+   "step_B0": 0.01
+  },
+  "purpose": "iron sphere and a winding on a circuit, moved together in a gradient: the total force against -G dPi_c/dB0 (fixed linkage: Pi_c is the Lagrangian; fixed current)"
+ },
+ "axi_mech_ball_0.3": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "nu": 0.29
+  },
+  "purpose": "free knee sphere in a uniform field with mechanics: mean strain against S : (mean stress of its vacuum Maxwell traction - tau), tau in the dipole form (the default)"
+ },
+ "axi_mech_ball_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "nu": 0.29
+  },
+  "purpose": "free knee sphere in a uniform field with mechanics: mean strain against S : (mean stress of its vacuum Maxwell traction - tau), tau in the dipole form (the default)"
+ },
+ "axi_mech_ball_3": {
+  "design": {
+   "background": {
+    "Bz": 3.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 3.0,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "nu": 0.29
+  },
+  "purpose": "free knee sphere in a uniform field with mechanics: mean strain against S : (mean stress of its vacuum Maxwell traction - tau), tau in the dipole form (the default)"
+ },
+ "axi_mech_ball_minkowski_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "magnetic_stress_form": "minkowski",
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "form": "minkowski",
+   "nu": 0.29
+  },
+  "purpose": "the free knee sphere at 1 T with the selectable minkowski form of tau (pi = H . B - w)"
+ },
+ "axi_mech_lid": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "fe_s": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    },
+    "hanger": {
+     "kind": "vacuum",
+     "mechanical": {
+      "E_Pa": 28000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative glass-epoxy values",
+      "nu": 0.21
+     }
+    },
+    "pack": {
+     "kind": "vacuum"
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": [
+     {
+      "fix": "all",
+      "region": "hanger"
+     }
+    ]
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "mech_lid",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe_s",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.01
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "hanger",
+     "mesh_size": 0.003,
+     "name": "hanger",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.01
+       ],
+       "z": [
+        0.01,
+        0.03
+       ]
+      }
+     }
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {},
+  "purpose": "armature in contact with a pot core, hung from a supported non-magnetic hanger: the hanger's reaction balances the armature's magnetic force (vacuum faces plus contact faces)"
+ },
+ "axi_mech_magnetic_winding": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "lin": {
+     "kind": "linear",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 10.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": [
+     {
+      "fix": "z",
+      "region": "coil"
+     }
+    ]
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_mag_winding",
+   "regions": [
+    {
+     "material": "lin",
+     "mesh_size": 0.005,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.12
+       ],
+       "z": [
+        -0.05,
+        0.05
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 10000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {},
+  "purpose": "a structural region that is magnetic (linear, mu_r 10) and carries current: refused (div tau already contains mu0 J x H); an iron winding region is refused by the parser already"
+ },
+ "axi_mech_split_0.3": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_split",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.0
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "nu": 0.29
+  },
+  "purpose": "the same sphere as two bonded half balls: the contact tractions cancel inside the bonded structure and tau loads both halves, so the mean strain is the whole sphere's"
+ },
+ "axi_mech_split_1": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_split",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.0
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "nu": 0.29
+  },
+  "purpose": "the same sphere as two bonded half balls: the contact tractions cancel inside the bonded structure and tau loads both halves, so the mean strain is the whole sphere's"
+ },
+ "axi_mech_split_3": {
+  "design": {
+   "background": {
+    "Bz": 3.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1000.0
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_split",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.0
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 3.0,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "nu": 0.29
+  },
+  "purpose": "the same sphere as two bonded half balls: the contact tractions cancel inside the bonded structure and tau loads both halves, so the mean strain is the whole sphere's"
+ },
+ "axi_mech_weak_ball": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "weak": {
+     "kind": "linear",
+     "mechanical": {
+      "E_Pa": 200000000000.0,
+      "alpha": 0.0,
+      "notes": "illustrative values",
+      "nu": 0.29
+     },
+     "mu_r": 1.001
+    }
+   },
+   "mechanics": {
+    "cooldown": false,
+    "supports": []
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "mech_weak",
+   "regions": [
+    {
+     "material": "weak",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "E": 200000000000.0,
+   "a": 0.1,
+   "mu_r": 1.001,
+   "nu": 0.29
+  },
+  "purpose": "a weakly magnetic sphere (mu_r 1.001) in 1 T: its strain is of order mu0 M^2 / (2 E), below 1e-4 B^2 / (2 mu0 E) (a surface traction alone would strain it by the free-space Maxwell stress)"
+ },
+ "axi_potcore_knee15_0.0625mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_knee15",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 3.125e-05,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        6.25e-05
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        6.25e-05,
+        0.0100625
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 20000.0,
+   "gap": 6.25e-05,
+   "law": "knee15"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_knee15_0.125mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_knee15",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 6.25e-05,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.000125
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.000125,
+        0.010125
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 20000.0,
+   "gap": 0.000125,
+   "law": "knee15"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_knee15_0.25mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_knee15",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.000125,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.00025
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.00025,
+        0.01025
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 20000.0,
+   "gap": 0.00025,
+   "law": "knee15"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_knee15_0.5mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_knee15",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.00025,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.0005
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0005,
+        0.0105
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 20000.0,
+   "gap": 0.0005,
+   "law": "knee15"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_knee15_0mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_knee15",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.01
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 20000.0,
+   "gap": 0.0,
+   "law": "knee15"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_knee15_1mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_knee15",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.0005,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.001
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.001,
+        0.011
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 20000.0,
+   "gap": 0.001,
+   "law": "knee15"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_knee15_2mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_knee15",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.001,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.002
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.002,
+        0.012
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 20000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 20000.0,
+   "gap": 0.002,
+   "law": "knee15"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_linear30_0.0625mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "kind": "linear",
+     "mu_r": 30.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_linear30",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 3.125e-05,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        6.25e-05
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        6.25e-05,
+        0.0100625
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1000.0,
+   "gap": 6.25e-05,
+   "law": "linear30"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_linear30_0.125mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "kind": "linear",
+     "mu_r": 30.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_linear30",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 6.25e-05,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.000125
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.000125,
+        0.010125
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1000.0,
+   "gap": 0.000125,
+   "law": "linear30"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_linear30_0.25mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "kind": "linear",
+     "mu_r": 30.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_linear30",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.000125,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.00025
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.00025,
+        0.01025
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1000.0,
+   "gap": 0.00025,
+   "law": "linear30"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_linear30_0.5mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "kind": "linear",
+     "mu_r": 30.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_linear30",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.00025,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.0005
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0005,
+        0.0105
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1000.0,
+   "gap": 0.0005,
+   "law": "linear30"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_linear30_0mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "kind": "linear",
+     "mu_r": 30.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_linear30",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.01
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1000.0,
+   "gap": 0.0,
+   "law": "linear30"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_linear30_1mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "kind": "linear",
+     "mu_r": 30.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_linear30",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.0005,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.001
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.001,
+        0.011
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1000.0,
+   "gap": 0.001,
+   "law": "linear30"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_potcore_linear30_2mm": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "kind": "linear",
+     "mu_r": 30.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    },
+    "vac": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.3,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "potcore_linear30",
+   "regions": [
+    {
+     "material": "vac",
+     "mesh_size": 0.001,
+     "name": "gapfill",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.0,
+        0.002
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "cup",
+     "shape": {
+      "polygon": {
+       "points": [
+        [
+         0.0,
+         -0.06
+        ],
+        [
+         0.06,
+         -0.06
+        ],
+        [
+         0.06,
+         0.0
+        ],
+        [
+         0.05,
+         0.0
+        ],
+        [
+         0.05,
+         -0.05
+        ],
+        [
+         0.02,
+         -0.05
+        ],
+        [
+         0.02,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.003,
+     "name": "lid",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.06
+       ],
+       "z": [
+        0.002,
+        0.012
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.003,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.025,
+        0.045
+       ],
+       "z": [
+        -0.045,
+        -0.005
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1000.0,
+   "gap": 0.002,
+   "law": "linear30"
+  },
+  "purpose": "pot core and armature at contact (virtual gap) and at resolved gaps; the sweep extrapolated to contact"
+ },
+ "axi_sc_next_to_iron_coarse": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "sc_iron",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.08,
+           0.08
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.08
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.08
+       ]
+      }
+     },
+     "surface_size": 0.01
+    },
+    {
+     "material": "nb",
+     "mesh_size": 0.01,
+     "name": "scball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.06,
+           0.06
+          ],
+          "center": [
+           0.0,
+           0.18
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.12
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.12
+       ]
+      }
+     },
+     "surface_size": 0.01
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "mesh": "coarse"
+  },
+  "purpose": "superconducting sphere next to a saturating iron sphere in 1 T: forces close"
+ },
+ "axi_sc_next_to_iron_fine": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "sc_iron",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.005,
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.08,
+           0.08
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.08
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.08
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "nb",
+     "mesh_size": 0.005,
+     "name": "scball",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.06,
+           0.06
+          ],
+          "center": [
+           0.0,
+           0.18
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.12
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.12
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "mesh": "fine"
+  },
+  "purpose": "superconducting sphere next to a saturating iron sphere in 1 T: forces close"
+ },
+ "axi_solenoid_299.7": {
+  "design": {
+   "circuits": [
+    {
+     "current": 299.7,
+     "name": "c",
+     "type": "current"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.6,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "solenoid",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "core",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.1
+       ],
+       "z": [
+        -0.2,
+        0.2
+       ]
+      }
+     }
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.01,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.15,
+        0.17
+       ],
+       "z": [
+        -0.15,
+        0.15
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "coil",
+     "turns": 1000,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "current": 299.7,
+   "turns": 1000
+  },
+  "purpose": "solenoid and saturating core on a driven circuit: energy and co-energy identities"
+ },
+ "axi_solenoid_300": {
+  "design": {
+   "circuits": [
+    {
+     "current": 300.0,
+     "name": "c",
+     "type": "current"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.6,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "solenoid",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "core",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.1
+       ],
+       "z": [
+        -0.2,
+        0.2
+       ]
+      }
+     }
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.01,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.15,
+        0.17
+       ],
+       "z": [
+        -0.15,
+        0.15
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "coil",
+     "turns": 1000,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "current": 300.0,
+   "turns": 1000
+  },
+  "purpose": "solenoid and saturating core on a driven circuit: energy and co-energy identities"
+ },
+ "axi_solenoid_300.3": {
+  "design": {
+   "circuits": [
+    {
+     "current": 300.3,
+     "name": "c",
+     "type": "current"
+    }
+   ],
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 1.5,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.6,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01
+   },
+   "name": "solenoid",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "core",
+     "shape": {
+      "rect": {
+       "r": [
+        0.0,
+        0.1
+       ],
+       "z": [
+        -0.2,
+        0.2
+       ]
+      }
+     }
+    },
+    {
+     "material": "pack",
+     "mesh_size": 0.01,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.15,
+        0.17
+       ],
+       "z": [
+        -0.15,
+        0.15
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "circuit": "c",
+     "name": "w",
+     "region": "coil",
+     "turns": 1000,
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "current": 300.3,
+   "turns": 1000
+  },
+  "purpose": "solenoid and saturating core on a driven circuit: energy and co-energy identities"
+ },
+ "axi_split_0.3_0.125mm": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.000125
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          6.25e-05
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           6.25e-05
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          6.25e-05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        6.25e-05
+       ]
+      }
+     },
+     "surface_size": 0.000125
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -6.25e-05
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -6.25e-05
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1000625
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1000625
+       ]
+      }
+     },
+     "surface_size": 0.000125
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "gap": 0.000125
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_0.3_0.25mm": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.00025
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.000125
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.000125
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.000125
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.000125
+       ]
+      }
+     },
+     "surface_size": 0.00025
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.000125
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.000125
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.100125
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.100125
+       ]
+      }
+     },
+     "surface_size": 0.00025
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "gap": 0.00025
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_0.3_0.5mm": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.0005
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.00025
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.00025
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.00025
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.00025
+       ]
+      }
+     },
+     "surface_size": 0.0005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.00025
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.00025
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.10025
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.10025
+       ]
+      }
+     },
+     "surface_size": 0.0005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "gap": 0.0005
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_0.3_0mm": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.0
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.0
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "gap": 0.0
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_0.3_1mm": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.0005
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0005
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0005
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0005
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.0005
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.0005
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1005
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1005
+       ]
+      }
+     },
+     "surface_size": 0.001
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "gap": 0.001
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_0.3_2mm": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.002
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.001
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.001
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.001
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.001
+       ]
+      }
+     },
+     "surface_size": 0.002
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.001
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.001
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.101
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.101
+       ]
+      }
+     },
+     "surface_size": 0.002
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "gap": 0.002
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_0.3_4mm": {
+  "design": {
+   "background": {
+    "Bz": 0.3,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.002
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.002
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.002
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.002
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.002
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.002
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.10200000000000001
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.10200000000000001
+       ]
+      }
+     },
+     "surface_size": 0.004
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 0.3,
+   "a": 0.1,
+   "gap": 0.004
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_1_0.125mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.000125
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          6.25e-05
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           6.25e-05
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          6.25e-05
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        6.25e-05
+       ]
+      }
+     },
+     "surface_size": 0.000125
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -6.25e-05
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -6.25e-05
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1000625
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1000625
+       ]
+      }
+     },
+     "surface_size": 0.000125
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "gap": 0.000125
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_1_0.25mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.00025
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.000125
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.000125
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.000125
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.000125
+       ]
+      }
+     },
+     "surface_size": 0.00025
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.000125
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.000125
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.100125
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.100125
+       ]
+      }
+     },
+     "surface_size": 0.00025
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "gap": 0.00025
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_1_0.5mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.0005
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.00025
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.00025
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.00025
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.00025
+       ]
+      }
+     },
+     "surface_size": 0.0005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.00025
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.00025
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.10025
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.10025
+       ]
+      }
+     },
+     "surface_size": 0.0005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "gap": 0.0005
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_1_0mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.005
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.0
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0
+       ]
+      }
+     },
+     "surface_size": 0.005
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.0
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.0
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1
+       ]
+      }
+     },
+     "surface_size": 0.005
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "gap": 0.0
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_1_1mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.001
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.0005
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.0005
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.0005
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.0005
+       ]
+      }
+     },
+     "surface_size": 0.001
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.0005
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.0005
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.1005
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.1005
+       ]
+      }
+     },
+     "surface_size": 0.001
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "gap": 0.001
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_1_2mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.002
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.001
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.001
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.001
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.001
+       ]
+      }
+     },
+     "surface_size": 0.002
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.001
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.001
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.101
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.101
+       ]
+      }
+     },
+     "surface_size": 0.002
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "gap": 0.002
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_split_1_4mm": {
+  "design": {
+   "background": {
+    "Bz": 1.0,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "split_ball",
+   "regions": [
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "upper",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "line": [
+          0.1,
+          0.002
+         ]
+        },
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           0.002
+          ],
+          "t": [
+           0.0,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          0.002
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        0.002
+       ]
+      }
+     },
+     "surface_size": 0.004
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.01,
+     "name": "lower",
+     "shape": {
+      "contour": {
+       "segments": [
+        {
+         "ellipse": {
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "center": [
+           0.0,
+           -0.002
+          ],
+          "t": [
+           -1.5707963267948966,
+           0.0
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.002
+         ]
+        },
+        {
+         "line": [
+          0.0,
+          -0.10200000000000001
+         ]
+        }
+       ],
+       "start": [
+        0.0,
+        -0.10200000000000001
+       ]
+      }
+     },
+     "surface_size": 0.004
+    }
+   ],
+   "schema": "axionmultiphysics.design/1"
+  },
+  "params": {
+   "B0": 1.0,
+   "a": 0.1,
+   "gap": 0.004
+  },
+  "purpose": "two half balls cut across the field: the gap-opening force -pi a^2 mu0 M^2 / 4 at contact (virtual gap), and resolved gaps that converge to it"
+ },
+ "axi_toroid_1200": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.4,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.002
+   },
+   "name": "toroid",
+   "regions": [
+    {
+     "material": "pack",
+     "mesh_size": 0.002,
+     "name": "wind",
+     "shape": {
+      "frame": {
+       "r": [
+        0.095,
+        0.155
+       ],
+       "thickness": 0.002,
+       "z": [
+        -0.03,
+        0.03
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.002,
+     "name": "core",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.15
+       ],
+       "z": [
+        -0.025,
+        0.025
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 1200.0,
+     "name": "w",
+     "region": "wind",
+     "type": "poloidal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 1200.0,
+   "height": 0.05,
+   "r": [
+    0.1,
+    0.15
+   ]
+  },
+  "purpose": "ring core in a toroidal field H = NI / (2 pi r): coenergy_J - energy_J against the closed form over the core (vacuum and the winding contribute equally to both)"
+ },
+ "axi_toroid_500": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.4,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.002
+   },
+   "name": "toroid",
+   "regions": [
+    {
+     "material": "pack",
+     "mesh_size": 0.002,
+     "name": "wind",
+     "shape": {
+      "frame": {
+       "r": [
+        0.095,
+        0.155
+       ],
+       "thickness": 0.002,
+       "z": [
+        -0.03,
+        0.03
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.002,
+     "name": "core",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.15
+       ],
+       "z": [
+        -0.025,
+        0.025
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 500.0,
+     "name": "w",
+     "region": "wind",
+     "type": "poloidal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 500.0,
+   "height": 0.05,
+   "r": [
+    0.1,
+    0.15
+   ]
+  },
+  "purpose": "ring core in a toroidal field H = NI / (2 pi r): coenergy_J - energy_J against the closed form over the core (vacuum and the winding contribute equally to both)"
+ },
+ "axi_toroid_50000": {
+  "design": {
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "fe": {
+     "B_sat": 2.0,
+     "bh": "knee",
+     "kind": "iron",
+     "mu_r": 1000.0
+    },
+    "pack": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.4,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.002
+   },
+   "name": "toroid",
+   "regions": [
+    {
+     "material": "pack",
+     "mesh_size": 0.002,
+     "name": "wind",
+     "shape": {
+      "frame": {
+       "r": [
+        0.095,
+        0.155
+       ],
+       "thickness": 0.002,
+       "z": [
+        -0.03,
+        0.03
+       ]
+      }
+     }
+    },
+    {
+     "material": "fe",
+     "mesh_size": 0.002,
+     "name": "core",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.15
+       ],
+       "z": [
+        -0.025,
+        0.025
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 50000.0,
+     "name": "w",
+     "region": "wind",
+     "type": "poloidal"
+    }
+   ]
+  },
+  "params": {
+   "NI": 50000.0,
+   "height": 0.05,
+   "r": [
+    0.1,
+    0.15
+   ]
+  },
+  "purpose": "ring core in a toroidal field H = NI / (2 pi r): coenergy_J - energy_J against the closed form over the core (vacuum and the winding contribute equally to both)"
+ },
+ "axi_winding_gradient_0.5": {
+  "design": {
+   "background": {
+    "B0": 0.5,
+    "g": 0.5,
+    "r_max": 0.6,
+    "recipe": "gradient",
+    "step": 0.05,
+    "z_max": 0.6
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "winding_gradient",
+   "regions": [
+    {
+     "material": "cu",
+     "mesh_size": 0.004,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.12
+       ],
+       "z": [
+        -0.01,
+        0.01
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 10000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.5,
+   "G": 0.5,
+   "NI": 10000.0,
+   "background": "gradient",
+   "r": [
+    0.1,
+    0.12
+   ],
+   "z": [
+    -0.01,
+    0.01
+   ]
+  },
+  "purpose": "winding in a background: Pi_c(B0) - Pi_c(0) = -m B0 (uniform); F_z = G m (gradient)"
+ },
+ "axi_winding_uniform_0.5": {
+  "design": {
+   "background": {
+    "Bz": 0.5,
+    "type": "uniform"
+   },
+   "description": "test of magnetic energies, interaction potentials and forces",
+   "materials": {
+    "cu": {
+     "kind": "vacuum"
+    }
+   },
+   "mesh": {
+    "domain_radius": 0.5,
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.004
+   },
+   "name": "winding_uniform",
+   "regions": [
+    {
+     "material": "cu",
+     "mesh_size": 0.004,
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.12
+       ],
+       "z": [
+        -0.01,
+        0.01
+       ]
+      }
+     }
+    }
+   ],
+   "schema": "axionmultiphysics.design/1",
+   "windings": [
+    {
+     "ampere_turns": 10000.0,
+     "name": "w",
+     "region": "coil",
+     "type": "azimuthal"
+    }
+   ]
+  },
+  "params": {
+   "B0": 0.5,
+   "G": 0.0,
+   "NI": 10000.0,
+   "background": "uniform",
+   "r": [
+    0.1,
+    0.12
+   ],
+   "z": [
+    -0.01,
+    0.01
+   ]
+  },
+  "purpose": "winding in a background: Pi_c(B0) - Pi_c(0) = -m B0 (uniform); F_z = G m (gradient)"
+ }
+}

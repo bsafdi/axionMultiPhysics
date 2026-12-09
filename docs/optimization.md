@@ -41,6 +41,13 @@ differential evolution is `axmp.optimize(..., method="global")` (see [below](#gl
 name: `"W_at_req:optimistic"`, `"F_over_F_req:conservative_solenoid"`; without a name the design's first
 benchmark is used.
 
+The stored energy of a design with a background field and a nonlinear magnetic law is not defined
+([design format](design_format.md), "Nonlinear iron in a background field"). For such a design the objectives and
+constraints built from it (`W_mag`, `g_factor`, `W_at_req`, `cost`, `cost_optimal`) are refused at the first
+evaluation, by every entry point (`axmp.optimize` with either method, `Results.sensitivities`, the MCP tools
+`optimize`, `optimize_design` and `optimize_global`), with an error whose `code` is `static.energy_undefined`; the
+others (Ψ, L_p, F, the amplitude to the requirement, the peak fields, the geometry) work as usual.
+
 `Psi`, `L_p`, `W_mag`, `A_cold`, `iron_mass`, `device_radius` and the two peak fields are
 *primitive*: they are read from the solved model. The rest are closed-form functions of them (the
 same formulas as the solver's post-processing, checked against it at every call:

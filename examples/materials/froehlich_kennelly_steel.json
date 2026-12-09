@@ -1,0 +1,7 @@
+{
+  "law": "froehlich_kennelly",
+  "Js_T": 2.0,
+  "mu_r_initial": 10000.0,
+  "curve": "anhysteretic",
+  "source": "generic soft steel: Froehlich-Kennelly law M = Ms x/(1 + x), saturation polarization 2.0 T, initial relative permeability 1e4 (Froehlich 1881; Kennelly 1891); illustrative parameters, not a measured material"
+}

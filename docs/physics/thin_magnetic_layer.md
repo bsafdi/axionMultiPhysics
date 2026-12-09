@@ -146,7 +146,9 @@ Two cases need more:
   background field does not respond at all.
 
   With the term, a solid μ_r = 10 sphere in a uniform 1 T background has B = 2.500 T inside, the exact value.
-  Nonlinear iron with a background is refused.
+  Nonlinear iron with a background takes it differently: its law is evaluated at the total field B_bg + B[u], with
+  ν0 B_bg subtracted (the magnetization form; docs/design_format.md, "Background field"). A thin layer next to
+  nonlinear iron is refused.
 
 - **Thin layers.** u jumps across Γ, so the vacuum cross term leaves a surface part, ∫_Γ H_t,bg [v] r dl, and the
   half-strip terms must use the total B_n,± + B_n,bg. Both are added as a constant right-hand side. The surface

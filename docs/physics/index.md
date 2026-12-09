@@ -66,7 +66,10 @@ been checked against.
 
 **Magnetostatics and materials**
 
+- [Magnetic forces on bodies](forces.md): the volume (eggshell) form of the Maxwell stress on superconductors
 - [Thin high-permeability layers](thin_magnetic_layer.md)
+- [General background fields and the pickup flux](general_backgrounds.md) (beta): loops, dipoles, placed axes, 3D
+  grids of A, sums; the exterior term of Psi
 - [Electrostatics and capacitance](electrostatics.md)
 - [Surface resistance of RF walls](surface_resistance.md) (beta)
 

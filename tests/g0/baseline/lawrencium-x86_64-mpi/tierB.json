@@ -1,5 +1,56 @@
 {
  "entries": {
+  "design_background_grid_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "aabb61f00b78696aee816faceddcce81d6de7eaa74d3057131bea9a0aa21c785",
+     "masked_leaves": 0,
+     "sha256": "8dc7009e9a7bf3176737022b19c8733b73e46f62b6bec7f455aa6d514da708ab"
+    },
+    "mesh.msh": {
+     "bytes": 604755,
+     "kind": "text",
+     "sha256": "63451edbd95c79f581c05842d9e9de41759f3dd66580b83f9513eba1859c158b"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "a9fa243c23782a4a7ca70c2c5f040a04efee0e9f4a1815b49da3106712ceeb8f",
+     "masked_leaves": 0,
+     "sha256": "745417fddbe326dc79f6ba46f35e811b5462da23e03320e35cb94040de91ab7d"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "6aa5aa3aa4d2da220a4a3eff17df5e03b2d321034708cb49651079ed1e74026a",
+     "masked_leaves": 1,
+     "sha256": "e3901624407ef195e6c67027ed5cffdf3cdcd1f86af12ac4b5214238531928c3"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "b4af7763768ec1c346b6d6ccd6bda0f25431327b8c993d9ad74b441e9790b581",
+     "masked_leaves": 8,
+     "sha256": "b9b497ed729f7fabac793ccd77dc2157a56b02d11d62bd84be7530c0a09b60fd"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "b3aa3fabea5628d87a73762e6cc0951f19e3b69582aa3742d68e214ed128f1bb",
+     "masked_leaves": 0,
+     "sha256": "555312ff9205d3fad03aa5cb4a1fe4059c577191deadb3d1db7a7cfd47325fd7"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "8dc7009e9a7bf3176737022b19c8733b73e46f62b6bec7f455aa6d514da708ab"
+  },
   "design_circuits_curves_scan": {
    "file_set": [
     "axmp_status.json",
@@ -36,20 +87,224 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "d96f3a46ac5434edeb37ce8c6f8d8b8e259d0de988a9d9bc81a058d8adc2e150",
+     "layout_sha256": "95db234acc60430faf29d9776d70e555b4c90a7bbe0f64e2a0b26fdebbd20d12",
      "masked_leaves": 11,
-     "sha256": "408e9b9d83fb02805e55621dbd37182c0692ccf364adfabb7243998d0f6ed757"
+     "sha256": "0327abd0f0fb679795c57facef2c202de08d06e64d8e5d0462989352e15d93db"
     },
     "scene.json": {
      "kind": "json",
-     "layout_sha256": "8898b6fa6c14d7d89c4b3a1b7c5ff9697cc4cf2a94617c98640e982472fdaf2a",
+     "layout_sha256": "66bf091702dfa7ef846b76672c05fae69f4b6b2453137791a79e61313c033caa",
      "masked_leaves": 0,
-     "sha256": "d1dcc804cfbbf6a6f5678549c4d37e42e80d04170c949b8e9de72b775a0a6910"
+     "sha256": "4dbe25c44f65020818aa30e73f154a2acf9f2bda89bbee3e1c568935324ba055"
     }
    },
    "mesher_process": {},
    "status": 0,
    "stdout_sha256": "452f3dcbe3c5884e16d0fe699fd6d2eb7574811e1fec947879610359691c1152"
+  },
+  "design_hts_iron_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "01bea56d74cc67b49e921a689dd3c6f03cc894d804c8f86871c20c1be33765bc",
+     "masked_leaves": 0,
+     "sha256": "1e06d2208efdc59a16ef8a7f72b0ad73d7b524e47390751dfbf5c5dd2c6c60de"
+    },
+    "mesh.msh": {
+     "bytes": 1162349,
+     "kind": "text",
+     "sha256": "9daf33c166aaba7155d6ac365787c1cf5cc85f97ed1992e38a03b793353fd903"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "22a9f35f3cde0c88a777e9d2e6c06f577147891f348e8d4c88387842ab5fcbc0",
+     "masked_leaves": 0,
+     "sha256": "a3ffebd3877e3c154576ce1102b415750b882a98d03b2601bdb38089255a95e8"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "057b62d53fb5714e0a297d5e396302c6849ad26b53787a230c025e4035a927f9",
+     "masked_leaves": 1,
+     "sha256": "06b729b8b4c05bd0b50d70e76ce449636d071b51015494258acb5d6d7e3886ab"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "c5a73f4ef39af00149be4ec6885887aef5a88b8c03dcd6db25437547b7fa42cc",
+     "masked_leaves": 9,
+     "sha256": "5387279a7fde2476262c32f27e15366f8f812b07ee266e3331df1a90f2cfdc0b"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "4d90c8e46cf1bbf9fd7826a79f9d792f2e43865231b803a85bff9c4adb56d281",
+     "masked_leaves": 0,
+     "sha256": "ac4f24fdccffce83fe5d24c220acda642ec980182ef560940d3b0a32f8b4b4a4"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "1e06d2208efdc59a16ef8a7f72b0ad73d7b524e47390751dfbf5c5dd2c6c60de"
+  },
+  "design_iron_knee_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "df5d6613db35c6f710e1a83f3dd15b2326b61035e639acc8fd2dafd2736d337b",
+     "masked_leaves": 0,
+     "sha256": "83e7c239640ee76e2382455778e276843c3af328774da1f7152a9870995ebd4a"
+    },
+    "mesh.msh": {
+     "bytes": 732820,
+     "kind": "text",
+     "sha256": "9355b2a90eaacad8cb4fefc1ca37c9ae76d89d5f905743852e8d5869f1166c31"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "6cf9807f888693d6d6170e5eaa6fcfb7b685f1569fdb554c0229f4ebefd805b0",
+     "masked_leaves": 0,
+     "sha256": "fe6a7441cd4457f5e2481a98780cc6108abd48bed7fa0925a655edd237480192"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "7857f17b6b5b21a42978f6c93d098ebd328046b3f423ae1d1c12f3302733e98e",
+     "masked_leaves": 1,
+     "sha256": "f2e2425023ae78bbe17d8117f09f6a1d81b6277acffedf22b566fc6b732d2421"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "47bf9a9810fccce8fd91c479b1987366ac451085db704695cc0d9846bd4d6bf5",
+     "masked_leaves": 11,
+     "sha256": "1c8b813d165251982b44c31ad429c897760ebf6a9d91c3ef7986f5167ce1bd27"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "0d307fe7910df38f239d0dec0ac80a5b4d7967d00ed7dd970a47b4961d4befc0",
+     "masked_leaves": 0,
+     "sha256": "deec379fec2c52cb7e33c828a7e7c628b329b6867f9de3e96495ffb2b9437113"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "83e7c239640ee76e2382455778e276843c3af328774da1f7152a9870995ebd4a"
+  },
+  "design_iron_table_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "1457f6fe95259a2912753971f18106c5f513f85dd1a463b8f551481fcb80a202",
+     "masked_leaves": 0,
+     "sha256": "eedaa9121908cb5619b1287bd7250b223fc966c2bff2e76f91ddbdfb62a74c81"
+    },
+    "mesh.msh": {
+     "bytes": 744974,
+     "kind": "text",
+     "sha256": "3dd88ce3f22a008cc3386562594d6824a93a4de8f7ddaec50c054e81811e953f"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "df21cd2b88dbc695be911a16757b7ce7604a0bd320cd4c008021dcc21917f044",
+     "masked_leaves": 0,
+     "sha256": "3869a9418fd9ea64c6bbb966cc06ea068d0cbe2bd42da176ac03c778c37127a1"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "057b62d53fb5714e0a297d5e396302c6849ad26b53787a230c025e4035a927f9",
+     "masked_leaves": 1,
+     "sha256": "118197881d5c3e2848fbdf2005b1a1647c3c1ed894e4dfb0074bbd57bb5dc4f7"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "dd2a19d52c052ceefb29e99b7fcdb1a78e70bc8010c8ef9e2e5d03c29490e818",
+     "masked_leaves": 11,
+     "sha256": "8fadf1bf68ec0c4abf9e5d4e6f48afa82d39cea817d8ca58eb40ee2dcec8a0da"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "9f395af77a691193d156c78dcef298b40e6bb2c76497b668679574c6a72b8611",
+     "masked_leaves": 0,
+     "sha256": "e5930447a2887e8f8adab3f6df6251c4ab60fce700fab35d12ea5b1419faaa53"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "eedaa9121908cb5619b1287bd7250b223fc966c2bff2e76f91ddbdfb62a74c81"
+  },
+  "design_iron_toroidal_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "2113e9612a9c5095c9772430c1b629376070b65c5af7d8dff6b26dc6a982b2f0",
+     "masked_leaves": 0,
+     "sha256": "536b33f42313361da313f8888233fab4546c157d8532063efbb6969592dfd4ce"
+    },
+    "mesh.msh": {
+     "bytes": 1851751,
+     "kind": "text",
+     "sha256": "cc4b6677cd2940322a103acb213773bcb12b386544ab2aea59465998ae381fa3"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "0f7239a2ff4c414151af4c463085010c1e9b7dca1b2d7da3ffcdc4d206efd284",
+     "masked_leaves": 0,
+     "sha256": "7a475f9742be0b740a68eb23403308078f5168e53f09e826e3e775d9a5a29f97"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "5f13741fd64ae4906c6d5d6796f59ae3a69b9e66826b6ddbadb1f05757405a40",
+     "masked_leaves": 1,
+     "sha256": "c713d8dc4f264d1e19dd75e164555f73d56685690083b1b6099685468a1c02c3"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "306b98e0278478d982529e102c965a99ee0244d6c060498e13ac344b3c546f66",
+     "masked_leaves": 9,
+     "sha256": "3a708da9f400dfea24e546ef98ca966620478dd012757754aec923bcfc78edec"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "55121f43583b0a800e2d5a84e5114c572264636ecf50feb8d88b144b977645fa",
+     "masked_leaves": 0,
+     "sha256": "430dd53aeb71108ed65974835857ca9a08602e77cd84dd0561b26b8200584975"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "536b33f42313361da313f8888233fab4546c157d8532063efbb6969592dfd4ce"
   },
   "design_mechanics_axi": {
    "file_set": [
@@ -87,9 +342,9 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "4a41a0c7c6d2c7c6c212bad07c2d8c3937830202fe4d110a5fc944a68fadf897",
+     "layout_sha256": "75475f595ef24d2f6d8d751bc51fe2bb16e458b3701181ca64c55ea71d80fc23",
      "masked_leaves": 10,
-     "sha256": "d9ee4410b81fc5a4e2ed82a9782754dc9aa32f817cd147ff640daf3cd5b14ea0"
+     "sha256": "801afb9d2060af7964ce3208f6fb7da70a1dc8102728c12503ca3cd0e70d2bcd"
     },
     "scene.json": {
      "kind": "json",
@@ -101,6 +356,57 @@
    "mesher_process": {},
    "status": 0,
    "stdout_sha256": "871d244174095209d3e726691c2f988424c389d5bc458a53f257c28d6f5e75df"
+  },
+  "design_mechanics_iron_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "f8c2607a7060d2111861c9f24a8e6da99c8190c96bab8a88126e6f666d1f6630",
+     "masked_leaves": 0,
+     "sha256": "7ef0841256b72057afae6069c0c2a21eca934805e53dc43ddc17a6a9f3bd35a8"
+    },
+    "mesh.msh": {
+     "bytes": 666346,
+     "kind": "text",
+     "sha256": "d096c403538cf94fe259f39fd3323f409ed6f17fbfd1893c6aa39582dd88c865"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "676cfa4bf398b38e9036fe0116b7957930e8e08cb4a76db8a8c176ddd678420a",
+     "masked_leaves": 0,
+     "sha256": "6904248ee5de4dc878e2d4f5ce56fd1d81bb9601806dd5d96d0bc95da2d0053f"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "6aa5aa3aa4d2da220a4a3eff17df5e03b2d321034708cb49651079ed1e74026a",
+     "masked_leaves": 1,
+     "sha256": "da60201756abcb9b0edd01dc73f296d01ec2037ce3ea72945372dacb69c20ecb"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "d2ae60bcd51bea416477102290644879cd8797469811547df206f3fae29c2146",
+     "masked_leaves": 10,
+     "sha256": "accbda7271af8677d15bce451171d501d5cbd7ecae0968031d13f30b8776de54"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "5ff333ccd70a2ef8fb858d30ed76f2ac98935d27fd4cc2b86b6aed2269270c79",
+     "masked_leaves": 0,
+     "sha256": "f3b98e02ee68e6f3c73fae8674d6c0d29e1fd7d50850ea2ba5425d1f2fe2c562"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "7ef0841256b72057afae6069c0c2a21eca934805e53dc43ddc17a6a9f3bd35a8"
   },
   "design_thermal_axi": {
    "file_set": [
@@ -138,9 +444,9 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "d726d0b26939287c4c9a4da7540073b9d4c61f54499f0703c3b5222adc7e7924",
+     "layout_sha256": "af5abb51aeb2ba9d67addacc97e136e9b7b078c483a2aaf306c666472957892c",
      "masked_leaves": 10,
-     "sha256": "f1caa2478b0919faf28aff67c81c091191bb1e91994f2a75c6cbe42986efa12e"
+     "sha256": "09a917e59450ad6f1e83ae64fccef5466151b7f19b834fd254c1b4603b0bafd1"
     },
     "scene.json": {
      "kind": "json",
@@ -152,6 +458,57 @@
    "mesher_process": {},
    "status": 0,
    "stdout_sha256": "76da183d4b651c1ba392f3616502abb0bdbb923e33b3602025e287f263ed000b"
+  },
+  "design_thin_layer_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "01bea56d74cc67b49e921a689dd3c6f03cc894d804c8f86871c20c1be33765bc",
+     "masked_leaves": 0,
+     "sha256": "a9532e2f401f7e84da9786ee3d7251fbf54c06e2302fcfec92f76b57a6ad0247"
+    },
+    "mesh.msh": {
+     "bytes": 751151,
+     "kind": "text",
+     "sha256": "54e696a5936b1d12079cb56fe06d82a2ccb4f4634177e66f2e3f6e8294e956d8"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "575d979bd16307ce380cb47fbeb8554660b8ac665fe2f75734498a19bd35fc95",
+     "masked_leaves": 0,
+     "sha256": "e5ac47002787227e807f1c4d35d0f7c6dae7bfd4a9af446d5525dfc49c77d094"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "b259e62b0e012ae00091941ded1d17e9c633c239b64e1ad5a7a96dbdfddaa183",
+     "masked_leaves": 1,
+     "sha256": "54eefebeba0021ee864bd3e17a4baec04937dd7c8acdcf553460d98fc9a5ddc1"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "7bbe212b4d6bccf840127d8de159f8b5c3c2b09450498dad51a466598ef5e5de",
+     "masked_leaves": 11,
+     "sha256": "7f3d7be616b135a60b29ebc57de2127f689f5a916f332ac912eb1aa2e737a872"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "ee48011ef64ecddd2d54b2b91c67a98b986102f0f0e363578d45efe5c2be4d11",
+     "masked_leaves": 0,
+     "sha256": "b44135e06a7c901e60636be8e39088b1b57ff6700010352bb575165588ec05f3"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "a9532e2f401f7e84da9786ee3d7251fbf54c06e2302fcfec92f76b57a6ad0247"
   },
   "example_cavity_pillbox": {
    "file_set": [
@@ -189,9 +546,9 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "540a42481a0ee12ad269cdaf6099d7fff06ef697105693de6b8080555faee230",
+     "layout_sha256": "ffdb261429d566eb9ebc3bf2e7dc87ffbb1eb5f3c538772aa0f947c95cc4d62f",
      "masked_leaves": 11,
-     "sha256": "a13a2f9084bf2add26e2e551381ae2498554960397933015d346b4a354601c75"
+     "sha256": "ebfb0cb9d7683dd0dbbc5d5296802fab7ac653e2f8a1306507efd34041b411e2"
     },
     "scene.json": {
      "kind": "json",
@@ -240,15 +597,15 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "e1dc6d63eabf69fd65fea0c427c465fd73252d456eba36c579aaa1c51849f4a6",
+     "layout_sha256": "0d5d257ac18ffd0da9b2eb7ec415790741634f78378b28d51a425deab4b002af",
      "masked_leaves": 15,
-     "sha256": "c4f4885503ee087d212eb97e722fac20166b16f2e41cf6329874730a26a438f4"
+     "sha256": "f1c445e527420efe309c5846cd7e82f0d42c7f93bfa3d848b56d93743765d77a"
     },
     "scene.json": {
      "kind": "json",
-     "layout_sha256": "0f56dcb448faa1416821212112366c4b17c257645403cb0f56f2c09b126d2434",
+     "layout_sha256": "75d0d5b3b5860b53bdb4480717208c5b89543c7d711970167872190a8c4201bb",
      "masked_leaves": 4,
-     "sha256": "dfb65743760b69cb551982791b25040bf5a2df50001cb9b90b2287c24eb0b584"
+     "sha256": "0a74fc0883c9e00665056f684ac6fc36cf1c88cf9683cc078a88f887c69b603f"
     }
    },
    "mesher_process": {},
@@ -291,9 +648,9 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "5927c2244c38879cd260885783686de1d9aaecfd46abc5df1a3123f90cf8b4f7",
+     "layout_sha256": "e59f50bbd30458c71402019c244f62d93848c6a9da5c5f47dc831d46dfb0fcce",
      "masked_leaves": 14,
-     "sha256": "1ffcbe39abf8f0771c36abc022d4ac401dd7c0e3091585185248536663420375"
+     "sha256": "aac5b4d5b0e5a84fc3c2e52f956fbd3fd88e1065fe8ea7b76ee07ddd60c55a9c"
     },
     "scene.json": {
      "kind": "json",
@@ -342,15 +699,15 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "1be739826e1f25f3add9786116bf1fa8f163e3d030042721a027cafa206b4560",
+     "layout_sha256": "7d33eadcdc3d10ba1ced544546f76bdc33330a9b78a56b90f3bea41ec6d2f57d",
      "masked_leaves": 9,
-     "sha256": "c4bdbd5472a6b7344b7ee794d627936ec2cf29853da664da6d210b735364f50c"
+     "sha256": "a1b7876503e355aff32d8f2de67b4d0d8b5be57c8726d6179a123917dabc4bed"
     },
     "scene.json": {
      "kind": "json",
-     "layout_sha256": "8348f476a66d68352e5006749ae1e7303847d2fa7733197dbaf2e4044205af7f",
+     "layout_sha256": "db4957a83fdba005ae8d0d89555ef0053e5eac44db81eb3f22831ae7b6ec46fb",
      "masked_leaves": 0,
-     "sha256": "c7f7bbcf49c77700b57230028f5afa5c742f54de0e5f7c0470007d84cd891855"
+     "sha256": "b7061f2c49011eab6819e6a582beebb6e6cabf18ce099e1a2c37f101245bb870"
     }
    },
    "mesher_process": {},
@@ -423,6 +780,281 @@
    "status": 0,
    "stdout_sha256": "9783ecf9c402dde7601ccd9963bc0440d2759af9141ae88025b5262fedaacef1"
   },
+  "refused_background_iron_3d": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh3d.msh",
+    "mesh3d_in.json",
+    "mesh3d_info.json",
+    "mesh3d_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "5c4327b7ab3201a972be286e487291e10196e4d3bc46873c5757610391b29713",
+     "masked_leaves": 0,
+     "sha256": "500292f350407a1626851c162182c4ccedf55162d9bd437a5745248bd9996298"
+    },
+    "mesh3d.msh": {
+     "bytes": 859090,
+     "kind": "binary",
+     "sha256": "1bc0ac08ddd151aab3ac809e4aba513423ce10efe39f581162b70e2a3e662134"
+    },
+    "mesh3d_in.json": {
+     "kind": "json",
+     "layout_sha256": "2e310fa38d3c31ee68c031410001358da13fc6c2804560687172a71c1eaa5ca8",
+     "masked_leaves": 0,
+     "sha256": "64b69fe3e681879d39c8936c796192dd1dcf02956383be4655eecc88f21438ec"
+    },
+    "mesh3d_info.json": {
+     "kind": "json",
+     "layout_sha256": "015c24a87c4c6eb5bb028d62b015aba55b3034aacc257054b7cd24b5038ffb7b",
+     "masked_leaves": 1,
+     "sha256": "f57dc958d3e692b8d9236380ff446e2b97eafa8f7d26eaa42f09e246b500bb2e"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "a7e36f52694b2a61952fbe88443f4cfcaf8b0650ccb7b2200124cc6c030c233f",
+     "masked_leaves": 32,
+     "sha256": "091da13ed412889830575d01fc2cbb4d7d4f616040808e93933655043945a8f3"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "4091eaefaa19c78cbdcab5bcd92edbf4120f89712673afd38898928e4a47a375",
+     "masked_leaves": 0,
+     "sha256": "8d45ba018f0471718ce3a3ad7c81391dd3ecd04b19e0e711049bf0f8989976e6"
+    }
+   },
+   "mesher_process": {
+    "mesh3d_info.json/address_randomization": "off",
+    "mesh3d_info.json/high_order_canonical": "n/a",
+    "results.json/mesh/info/address_randomization": "off",
+    "results.json/mesh/info/high_order_canonical": "n/a"
+   },
+   "status": 0,
+   "stdout_sha256": "500292f350407a1626851c162182c4ccedf55162d9bd437a5745248bd9996298"
+  },
+  "refused_background_iron_axi": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh.msh",
+    "mesh_in.json",
+    "mesh_info.json",
+    "mesh_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "aabb61f00b78696aee816faceddcce81d6de7eaa74d3057131bea9a0aa21c785",
+     "masked_leaves": 0,
+     "sha256": "993e1b1f26943c1238b3b0abc825cbadc2c7a8190e5c89521859eab750b45026"
+    },
+    "mesh.msh": {
+     "bytes": 520837,
+     "kind": "text",
+     "sha256": "76e67605a3b212f5c5fce542c4a9cd26a944c505838bb15f04753099efaaf4cd"
+    },
+    "mesh_in.json": {
+     "kind": "json",
+     "layout_sha256": "c80b786315fe79b544510958a0e3b78e57bf32fe91fb8399b481f36781020243",
+     "masked_leaves": 0,
+     "sha256": "e6e8ca7d007fb2f7d87137acfa49b6c43a42dd380dd3309784a3fe695c7c1306"
+    },
+    "mesh_info.json": {
+     "kind": "json",
+     "layout_sha256": "f2a7193831402db6d3f7d28dcbdd593bd8ee0dc62c9a375498e0b10fe84faf54",
+     "masked_leaves": 1,
+     "sha256": "bd9a0056c12b7b33a6b63b42d29b1ac424b6fe7873bee7982f9ad18807a74d08"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "8e5e5b9f889dc4dc6c07104ae6c5021a864ebb83d10464b9cf08f3eecbd26379",
+     "masked_leaves": 8,
+     "sha256": "00323a38f10e629d2dea78bc16ac2f9894eb71bd26fe6319fb7d9e6b701e175f"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "3f229312e4aa3cbc627b9c94c8295f6b29399e160efad7a1a4f7c0f129ae79b6",
+     "masked_leaves": 0,
+     "sha256": "a1782fab0d77ac02025f13cd05848bb38e0ff466d9a90054910e478cd8450201"
+    }
+   },
+   "mesher_process": {},
+   "status": 0,
+   "stdout_sha256": "993e1b1f26943c1238b3b0abc825cbadc2c7a8190e5c89521859eab750b45026"
+  },
+  "solve_3d_background_grid": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh3d.msh",
+    "mesh3d_in.json",
+    "mesh3d_info.json",
+    "mesh3d_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "5c4327b7ab3201a972be286e487291e10196e4d3bc46873c5757610391b29713",
+     "masked_leaves": 0,
+     "sha256": "bc31adf8fb1b9ecf0c2d9ef166cf86262c1dd0ade0b50848aecdbf14ae86a5bb"
+    },
+    "mesh3d.msh": {
+     "bytes": 1029264,
+     "kind": "binary",
+     "sha256": "aad2d3ec8580f3be5fbbde3788292d5a554f2a0060989aa5610596d08b5a36bf"
+    },
+    "mesh3d_in.json": {
+     "kind": "json",
+     "layout_sha256": "70ef1a28f533e3eda4deb1d5b554222a3b48a13b2374fde58edb64a52614792c",
+     "masked_leaves": 0,
+     "sha256": "c13a485134c01e36927bd7e4dc53e35a88bf12b40c7f0ef48c5bdb00eedab5c0"
+    },
+    "mesh3d_info.json": {
+     "kind": "json",
+     "layout_sha256": "3bcfe992abd5ff4f200f226e16968ecaa52dd2c5656c5f1397a994b855a6b8c1",
+     "masked_leaves": 1,
+     "sha256": "a183dd151bff68efe34d0d56635a3519efaf5dfd061ad6c09d744f0fd65850b0"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "1d1bb8dc4070b2194e358dfd8c0bad19fedcfa09c7ef7cd6e5a95df3490a31e8",
+     "masked_leaves": 14,
+     "sha256": "9e4a6e670dfe8b3d021a51c8e4d70ffb6767633ced44dc4ea51c47c5bfcbbfbd"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "de16371de5f1a6d645968cc770785db1808d368ddc2dc0b67d8f813bf480c4b3",
+     "masked_leaves": 0,
+     "sha256": "d24ea06844e684a98ef43fee8498957be133e979c0a2bb3cf8cab081d441414d"
+    }
+   },
+   "mesher_process": {
+    "mesh3d_info.json/address_randomization": "off",
+    "mesh3d_info.json/high_order_canonical": "n/a",
+    "results.json/mesh/info/address_randomization": "off",
+    "results.json/mesh/info/high_order_canonical": "n/a"
+   },
+   "status": 0,
+   "stdout_sha256": "bc31adf8fb1b9ecf0c2d9ef166cf86262c1dd0ade0b50848aecdbf14ae86a5bb"
+  },
+  "solve_3d_background_uniform": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh3d.msh",
+    "mesh3d_in.json",
+    "mesh3d_info.json",
+    "mesh3d_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "973661640e01aefe3b8fd1fc32c3f12900f41f6ad64e5f2066a2fd262427d7ca",
+     "masked_leaves": 0,
+     "sha256": "7e23f5daea2accff411daf276ac5b643ae0b9f78c97a8a9e76f7830466823e81"
+    },
+    "mesh3d.msh": {
+     "bytes": 1112557,
+     "kind": "binary",
+     "sha256": "535f72c4c15ae6fa2ad81dc0e08549e4cfab2f8e6bd3953d6ac4364544b6b5fd"
+    },
+    "mesh3d_in.json": {
+     "kind": "json",
+     "layout_sha256": "d48c7c16c3546f1705a5a6f48748dfb7fc1afad4e4dfcf3b6875a1485b091c7c",
+     "masked_leaves": 0,
+     "sha256": "b5d7d28874bf2728b7e838a92a261f29dbfcc5a79520520ce9f52861fa396b50"
+    },
+    "mesh3d_info.json": {
+     "kind": "json",
+     "layout_sha256": "3bcfe992abd5ff4f200f226e16968ecaa52dd2c5656c5f1397a994b855a6b8c1",
+     "masked_leaves": 1,
+     "sha256": "e32c32e1c8ff8e4f96232313718b20dff8b72053c4aadb33aefdda6cb1f9aaf7"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "8372b27ea58bd56c5f675f9e0c5b4885e1fb17e69d0158d7792d5f706d6d496e",
+     "masked_leaves": 14,
+     "sha256": "b261033c01c8fd07259caf08843a3b16eaae068f3949c37003b27317e6d5092b"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "b6d859fc5f81306b071858a2df310fc6ae76af73aeb71e255d77e678bf7203c8",
+     "masked_leaves": 0,
+     "sha256": "a2e802b1cbef5f480b409fdbdd8fd024e283af63516969bfd1e4a5913db7b278"
+    }
+   },
+   "mesher_process": {
+    "mesh3d_info.json/address_randomization": "off",
+    "mesh3d_info.json/high_order_canonical": "n/a",
+    "results.json/mesh/info/address_randomization": "off",
+    "results.json/mesh/info/high_order_canonical": "n/a"
+   },
+   "status": 0,
+   "stdout_sha256": "7e23f5daea2accff411daf276ac5b643ae0b9f78c97a8a9e76f7830466823e81"
+  },
+  "solve_3d_iron": {
+   "file_set": [
+    "axmp_status.json",
+    "mesh3d.msh",
+    "mesh3d_in.json",
+    "mesh3d_info.json",
+    "mesh3d_mesher.log",
+    "results.json",
+    "scene.json"
+   ],
+   "files": {
+    "axmp_status.json": {
+     "kind": "json",
+     "layout_sha256": "addc17e05d968b9297e12b921b20142228d5b74167606ba43ce91be1e22f36e7",
+     "masked_leaves": 0,
+     "sha256": "a064941b728e466e44f694d4d93206adfa13c56fa27d9cd85b45e3b41ec228dc"
+    },
+    "mesh3d.msh": {
+     "bytes": 1209193,
+     "kind": "binary",
+     "sha256": "44992e4154a1c3a86b26f858d16207c652cf6db62898bd96a6986a5a0630b6cb"
+    },
+    "mesh3d_in.json": {
+     "kind": "json",
+     "layout_sha256": "ef8aee2f21d87d8e68ee3ec4530294b0ba514aa02b9f23d0871ca7568f0ea85f",
+     "masked_leaves": 0,
+     "sha256": "59377697b13babafbb71fab0753ee7ba371e59e5218fa88e6dd5396bf1acf40b"
+    },
+    "mesh3d_info.json": {
+     "kind": "json",
+     "layout_sha256": "e1500b7e91b91947f45e305b406010e030d77dbeab78641b3c37e1df2590737e",
+     "masked_leaves": 1,
+     "sha256": "1f99ac513d4f2ace76d8dc8ce0c579c6039bc3fefcdf369c666d09809b250899"
+    },
+    "results.json": {
+     "kind": "json",
+     "layout_sha256": "40ec23ca7bcda3675959235319d006475bb9fd55bb65e0d87437314f6444f7eb",
+     "masked_leaves": 44,
+     "sha256": "27ff6d782fd56521a497841fa57b2e3578b4f92248485823f9e44c42c5967e9d"
+    },
+    "scene.json": {
+     "kind": "json",
+     "layout_sha256": "c43bb2adbaa8384f7bc0e9babd5fea59e556d3658d07ebcfe4ca72f2b57d7e68",
+     "masked_leaves": 0,
+     "sha256": "0f626b3e81b7fbaa7be79f6c275e5e47f0bc2c28b73870f40312977067573633"
+    }
+   },
+   "mesher_process": {
+    "mesh3d_info.json/address_randomization": "off",
+    "mesh3d_info.json/high_order_canonical": "n/a",
+    "results.json/mesh/info/address_randomization": "off",
+    "results.json/mesh/info/high_order_canonical": "n/a"
+   },
+   "status": 0,
+   "stdout_sha256": "a064941b728e466e44f694d4d93206adfa13c56fa27d9cd85b45e3b41ec228dc"
+  },
   "solve_3d_ring": {
    "file_set": [
     "axmp_status.json",
@@ -459,9 +1091,9 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "c8015121588ddb238dbd5e8f83fe56128e6475e0d9e527e3ce8ecda603263cad",
+     "layout_sha256": "e3455c879a5b213d0dc35711d9fe8f9c721677156b2bf22de3721ab45ec71365",
      "masked_leaves": 20,
-     "sha256": "b75b0e5fcc4c0058b31953bd0c8c4fc6fe427411ede4cfcae89354d2d4126478"
+     "sha256": "eefaffa981b74038b17f6e71bcb2a9e02c0c4006a64b318be006eb1c9cde6c0d"
     },
     "scene.json": {
      "kind": "json",
@@ -515,9 +1147,9 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "943c9007443b5da5f10b745c6dbb0d763c0e7d4dc45448c026b60c9972ebbc08",
+     "layout_sha256": "c40abe92d0d41c8e2af73cb84c755368e603c71225ce68c721386479cfa54719",
      "masked_leaves": 20,
-     "sha256": "b23983dfb59e190449977dbfcc5b2a320dc1bb5bb39aa008145a7fe2b33164ae"
+     "sha256": "194e46c174e5245bc9f1e592a285adc0add874f86e98128c55bd73c58a463485"
     },
     "scene.json": {
      "kind": "json",
@@ -571,15 +1203,15 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "302f2de875c48401650c9ea36ee7f537729f6c546e7e12fd5a56913fc6b0ed7a",
+     "layout_sha256": "f71af312caf7556494cdd101c98e001b3ecd49db53fe6d4dba4075bf45af399c",
      "masked_leaves": 14,
-     "sha256": "288331f010056d77fe67a0cb3c865168fd6feb9654849df2195265e7f4adab3a"
+     "sha256": "e251fc29b833a895dd56b07ba38961e0d10b6496ea320102d36364b386370347"
     },
     "scene.json": {
      "kind": "json",
-     "layout_sha256": "3eabacb7dd65a20dd624e4cb23414c89b31a7c0687c472ce857661312e2cc55c",
+     "layout_sha256": "01956d2f3665f548dd8121e104531bfdff641b7c258e8b88933894192dc045d5",
      "masked_leaves": 4,
-     "sha256": "4c533a6e74a8fa89ec71b780196e7b0eaff70758371e398cf550e56a8053b79c"
+     "sha256": "e3a99e7e3427899f5b94f8fa23162f780a3f940fca2fbc35896c7e00477f3861"
     }
    },
    "mesher_process": {},
@@ -622,9 +1254,9 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "830b654cd586a1d4f67db53c07834e985026b19f0f47a553e7cb31fe526a11ee",
+     "layout_sha256": "ed78aedf2d2482706a1a032646db505c3ec4ae9273be6dedb06e8a3bdf5363e6",
      "masked_leaves": 14,
-     "sha256": "0d51a326bf6e1d476f7cb445551f42490b1ba14f935b0fa552e90370ccd4dfdd"
+     "sha256": "58cd2f301fc7f755a6f867d131e9c03162c1fc339c5eb6c00cb336216766b1f7"
     },
     "scene.json": {
      "kind": "json",
@@ -650,9 +1282,9 @@
    "files": {
     "axmp_status.json": {
      "kind": "json",
-     "layout_sha256": "8a2b9b69cf0ae7af510784659b0c1c524942d1996650aa3097abec9b52ec6a26",
+     "layout_sha256": "88ca170d0071bbdfcd659da7f3f6dd88c2f1b1645ea64485e0d9689f5e73a747",
      "masked_leaves": 0,
-     "sha256": "7a9effe29401034ee01fdc2a1baeb8623db6f77d7632f7b59e5ddcac8a711945"
+     "sha256": "e383046250b09475061223742c72d2d8255eede9481a5fc02cc7d22d59551a50"
     },
     "mesh.msh": {
      "bytes": 5908220,
@@ -673,20 +1305,20 @@
     },
     "results.json": {
      "kind": "json",
-     "layout_sha256": "7a04dca6fa17cb28e2cfff189b275e620c9a661e5cc9098057daf59e2b88b8fa",
+     "layout_sha256": "d53cfe7a0de9e3df11784e76a27476f0d08236cc3c713abb583f9b341e1b0564",
      "masked_leaves": 9,
-     "sha256": "2c8661bff3c7f57d992dfe973e1a6a7093104bdb0dde5abe9e275659e10a1388"
+     "sha256": "939f4cd83815332c0f0c5321ad2b1c7cf21ca694004e631be36c3e8e0c1cac2f"
     },
     "scene.json": {
      "kind": "json",
-     "layout_sha256": "8b617c36fe80cebd716b83936b66d275654bc073d17f645aee09523f33a02ed0",
+     "layout_sha256": "d46c9655eaf038bf79ae2dff189bf1517c6c23af1e016e571f0c7037080fa6c9",
      "masked_leaves": 0,
-     "sha256": "b4675d1a8b8bc98ab62967c0c370ccb288366ce7756971bbcf070053bd1a47c5"
+     "sha256": "03a4a42799434b622334451fabb6fc5f6d4b9091c38265815e13cf8d8df5c75b"
     }
    },
    "mesher_process": {},
    "status": 0,
-   "stdout_sha256": "7a9effe29401034ee01fdc2a1baeb8623db6f77d7632f7b59e5ddcac8a711945"
+   "stdout_sha256": "e383046250b09475061223742c72d2d8255eede9481a5fc02cc7d22d59551a50"
   }
  },
  "format": "axionmultiphysics.g0.tierB/2",

@@ -174,12 +174,18 @@ def test_only_model3d_uses_mpi_or_hypre():
         if p.name in ("model3d.cpp", "model3d_fullwave.cpp", "model3d_electro.cpp", "model3d_mech.cpp",
                       "model3d_fw_indicator.cpp", "fw_error_indicator.hpp", "model3d_impl.hpp",
                       "model3d_surface_losses.cpp", "surface_losses3d.hpp",
+                      "model3d_psi_exterior.cpp", "model3d_psi_exterior.hpp",
                       "model3d_nompi.cpp"):
             continue
         # the fluids module is ParMesh-based and CMake builds it (and its tests) only with AXMP_MPI,
         # so the sequential build never compiles these files
         rel = p.relative_to(ROOT).as_posix()
         if rel.startswith(("cpp/src/fluids/", "cpp/include/axionmultiphysics/fluids/", "cpp/tests/test_fluids_")):
+            continue
+        # thin surfaces in 3D are part of the 3D engine (CMake compiles cpp/src/thin_surface3d.cpp only with AXMP_MPI)
+        # and so are their tests (built only with AXMP_MPI; their shared helpers are a header of those tests)
+        if rel in ("cpp/src/thin_surface3d.cpp", "cpp/src/thin_surface3d.hpp",
+                   "cpp/tests/thin_surface3d_test_util.hpp") or rel.startswith("cpp/tests/test_thin_surface3d_"):
             continue
         # the chemistry 3D current distribution is compiled in every build but wrapped whole in
         # #ifndef AXMP_NO_MPI (its binding too), so the sequential build compiles it to nothing

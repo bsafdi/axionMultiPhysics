@@ -10,6 +10,7 @@
 #include "axionmultiphysics/core.hpp"
 #include "axionmultiphysics/model.hpp"
 #include "axionmultiphysics/units.hpp"
+#include "law_scalars.hpp"
 
 namespace axmp {
 
@@ -82,7 +83,8 @@ const SubTri& subtri(int k) {
 std::string role_color(const std::string& role) {
   if (role == "superconductor") return "#7c8ea6";
   if (role == "winding") return "#c46a2c";
-  if (role == "iron") return "#5b5f66";
+  // a soft-magnetic region (the role is the kind as its design wrote it) or a thin magnetic layer ("iron")
+  if (role == "soft_magnetic" || role == "iron") return "#5b5f66";
   if (role == "conductor") return "#b8862b";
   if (role == "port") return "#2f9e6f";
   return "#9fb7d6";
@@ -163,9 +165,10 @@ json AxiModel::scene(const SceneOptions& o) const {
     if (!g) return "vacuum";
     for (auto& w : d_.windings) if (w.region == reg) return "winding";
     if (d_.pickup && d_.pickup->port == reg) return "port";
-    switch (d_.materials.at(g->material).kind) {
+    const spec::Material& mat = d_.materials.at(g->material);
+    switch (mat.kind) {
       case spec::MaterialKind::Superconductor: return "superconductor";
-      case spec::MaterialKind::Iron: return "iron";
+      case spec::MaterialKind::Iron: return spec::material_kind_label(mat);  // "soft_magnetic" or "iron", as written
       case spec::MaterialKind::Conductor: return "conductor";
       case spec::MaterialKind::Linear: return "magnetic";
       default: return "vacuum";
@@ -287,6 +290,30 @@ json AxiModel::scene(const SceneOptions& o) const {
     std::vector<double> V(2 * nv), Bm(nv), Br(nv), Bz(nv), Bp(nv), Ps(nv), PB(nv), PPs(nv);
     std::vector<PointEval> pes(nv);
     for (size_t i = 0; i < nv; ++i) sp.eval_at(D.owner[i], D.ref[i], pes[i]);  // serial (MFEM shape evaluation)
+    // the laws of the iron regions, in the order laws_ holds them (one per material of kind soft_magnetic, by name)
+    std::map<std::string, size_t> iron_index;
+    for (auto& [name, mat] : d_.materials)
+      if (mat.kind == spec::MaterialKind::Iron) iron_index[name] = iron_index.size();
+    bool has_iron = false;  // only a region of kind soft_magnetic counts: unused built-in materials do not
+    for (auto& g : d_.regions) has_iron = has_iron || iron_index.count(g.material) > 0;
+    has_iron = has_iron && iron_index.size() == laws_.size();
+    std::vector<double> Jsat(laws_.size(), 0.0);
+    for (size_t j = 0; j < laws_.size() && has_iron; ++j) Jsat[j] = law_J_saturation_T(*laws_[j]->isotropic());
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<double> Sec, Dif, MM;
+    std::vector<int> law_of_vertex;
+    if (has_iron) {
+      Sec.assign(nv, nan);
+      Dif.assign(nv, nan);
+      MM.assign(nv, nan);
+      law_of_vertex.assign(nv, -1);
+      for (size_t i = 0; i < nv; ++i) {
+        const spec::Region* g = d_.find_region(region_name(m.GetAttribute(D.owner[i])));
+        if (!g) continue;
+        auto it = iron_index.find(g->material);
+        if (it != iron_index.end()) law_of_vertex[i] = static_cast<int>(it->second);
+      }
+    }
 #pragma omp parallel for schedule(dynamic, 256)
     for (long ii = 0; ii < static_cast<long>(nv); ++ii) {
       size_t i = static_cast<size_t>(ii);
@@ -300,6 +327,12 @@ json AxiModel::scene(const SceneOptions& o) const {
       Ps[i] = smp.psi;
       PB[i] = std::sqrt(smp.pBr * smp.pBr + smp.pBz * smp.pBz + smp.pBphi * smp.pBphi);
       PPs[i] = smp.ppsi;
+      if (has_iron && law_of_vertex[i] >= 0) {
+        const LawScalars ls = law_scalars(*laws_[law_of_vertex[i]]->isotropic(), Jsat[law_of_vertex[i]], Bm[i]);
+        Sec[i] = ls.mu_r_secant;
+        Dif[i] = ls.mu_r_differential;
+        MM[i] = ls.M_over_Msat;
+      }
     }
     const std::vector<uint32_t>& I = D.tris;
     auto range = [](const std::vector<double>& v) {
@@ -367,6 +400,15 @@ json AxiModel::scene(const SceneOptions& o) const {
       ranges["rf_Emag"] = range(RE);
       units["rf_Bmag"] = "T/A";
       units["rf_Emag"] = "V/(m A)";
+    }
+    if (has_iron) {
+      q["mu_r_secant"] = f32(Sec, 1);
+      q["mu_r_differential"] = f32(Dif, 1);
+      q["M_over_Msat"] = f32(MM, 1);
+      ranges["mu_r_secant"] = range(Sec);
+      ranges["mu_r_differential"] = range(Dif);
+      ranges["M_over_Msat"] = range(MM);
+      units["mu_r_secant"] = units["mu_r_differential"] = units["M_over_Msat"] = "1";
     }
     scene["field"] = {{"vertices", f32(V, 2)}, {"indices", u32(I, 3)}, {"quantities", q}, {"ranges", ranges},
                       {"units", units}};

@@ -1,0 +1,305 @@
+{
+ "case": "linear_limit",
+ "purpose": "Linear limit: an iron ring with a knee law whose B_sat is far above the field (mu_r 50, B_sat 1000 T) and the same ring as a linear material (mu_r 50) in a non-uniform harmonic grid background, with each of two pickups: fields, forces, Psi, L_p, Gamma and the sweep agree to the solver tolerance (the two paths solve the same discrete equations: the scattered-field load of a linear region is (nu - nu_vac) B_bg, which is H(B_bg + curl u) - nu_vac B_bg - nu curl u for this law).",
+ "design": {
+  "schema": "axionmultiphysics.design/1",
+  "name": "linear_limit_ring",
+  "materials": {
+   "lin": {
+    "kind": "linear",
+    "mu_r": 50.0
+   },
+   "knee_hi": {
+    "kind": "iron",
+    "bh": "knee",
+    "mu_r": 50.0,
+    "B_sat": 1000.0
+   }
+  },
+  "regions": [
+   {
+    "name": "core",
+    "shape": {
+     "rect": {
+      "r": [
+       0.06,
+       0.1
+      ],
+      "z": [
+       -0.08,
+       0.08
+      ]
+     }
+    },
+    "material": "lin",
+    "mesh_size": 0.005,
+    "surface_size": 0.005
+   }
+  ],
+  "background": "grid of Background({1: 0.5, 2: 0.4, 3: 0.3}) on the nodes below (Hermite; exact)",
+  "mesh": {
+   "order": 2,
+   "size": 0.05,
+   "surface_size": 0.005,
+   "domain_radius": 0.7
+  }
+ },
+ "pickups": {
+  "coax": {
+   "description": "a closed copper coax around the ring (the ring touches its inner conductor), read out through a port at its bottom (poloidal port, TM family): Psi = int A_lab . B_pick, L_p from the toroidal pickup problem with the iron's permeability, the TM sweep",
+   "regions": [
+    {
+     "name": "coax",
+     "shape": {
+      "union": [
+       {
+        "rect": {
+         "r": [
+          0.05,
+          0.06
+         ],
+         "z": [
+          -0.15,
+          0.16
+         ]
+        }
+       },
+       {
+        "rect": {
+         "r": [
+          0.2,
+          0.21
+         ],
+         "z": [
+          -0.15,
+          0.16
+         ]
+        }
+       },
+       {
+        "rect": {
+         "r": [
+          0.06,
+          0.2
+         ],
+         "z": [
+          0.15,
+          0.16
+         ]
+        }
+       }
+      ]
+     },
+     "material": "copper",
+     "mesh_size": 0.005
+    },
+    {
+     "name": "port",
+     "shape": {
+      "rect": {
+       "r": [
+        0.06,
+        0.2
+       ],
+       "z": [
+        -0.15,
+        -0.14
+       ]
+      }
+     },
+     "material": "vacuum"
+    }
+   ],
+   "pickup": {
+    "type": "poloidal",
+    "port": "port",
+    "inside_point": [
+     0.13,
+     0.0
+    ]
+   },
+   "fullwave": {
+    "frequencies": [
+     1000000.0,
+     100000000.0
+    ],
+    "families": [
+     "TM"
+    ],
+    "modes": 0
+   }
+  },
+  "ring": {
+   "description": "a slit superconducting ring and a copper ring on the ring's outer face (azimuthal pickup, TE family): L_p from the poloidal pickup problem with the iron's permeability, the surface loss factors Gamma with iron on their field side, the TE sweep (Psi is zero: no toroidal static field)",
+   "regions": [
+    {
+     "name": "pickup_ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.105
+       ],
+       "z": [
+        -0.03,
+        0.03
+       ]
+      }
+     },
+     "material": "nb",
+     "mesh_size": 0.0025
+    },
+    {
+     "name": "cu_ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.1,
+        0.105
+       ],
+       "z": [
+        0.04,
+        0.07
+       ]
+      }
+     },
+     "material": "copper",
+     "mesh_size": 0.0025
+    }
+   ],
+   "superconductors": [
+    {
+     "body": "pickup_ring",
+     "azimuthal_slit": true
+    }
+   ],
+   "pickup": {
+    "type": "azimuthal",
+    "conductor": "pickup_ring"
+   },
+   "fullwave": {
+    "frequencies": [
+     1000000.0,
+     100000000.0
+    ],
+    "families": [
+     "TE"
+    ],
+    "modes": 0
+   }
+  }
+ },
+ "grid": {
+  "r_m": [
+   0.0,
+   0.05,
+   0.1,
+   0.15000000000000002,
+   0.2,
+   0.25,
+   0.30000000000000004,
+   0.35000000000000003,
+   0.4,
+   0.45,
+   0.5,
+   0.55,
+   0.6000000000000001,
+   0.65,
+   0.7000000000000001,
+   0.75,
+   0.8,
+   0.8500000000000001,
+   0.9,
+   0.9500000000000001
+  ],
+  "z_m": [
+   -0.95,
+   -0.8999999999999999,
+   -0.85,
+   -0.7999999999999999,
+   -0.75,
+   -0.7,
+   -0.6499999999999999,
+   -0.5999999999999999,
+   -0.5499999999999999,
+   -0.49999999999999994,
+   -0.44999999999999996,
+   -0.3999999999999999,
+   -0.34999999999999987,
+   -0.29999999999999993,
+   -0.2499999999999999,
+   -0.19999999999999996,
+   -0.1499999999999999,
+   -0.09999999999999987,
+   -0.04999999999999993,
+   1.1102230246251565e-16,
+   0.050000000000000044,
+   0.10000000000000009,
+   0.15000000000000013,
+   0.20000000000000018,
+   0.2500000000000002,
+   0.30000000000000004,
+   0.3500000000000001,
+   0.40000000000000013,
+   0.4500000000000002,
+   0.5000000000000002,
+   0.55,
+   0.6000000000000001,
+   0.6500000000000001,
+   0.7000000000000002,
+   0.7500000000000002,
+   0.8,
+   0.8500000000000001,
+   0.9000000000000001,
+   0.9500000000000002
+  ],
+  "beta": {
+   "1": 0.5,
+   "2": 0.4,
+   "3": 0.3
+  }
+ },
+ "variants": {
+  "material": [
+   "lin",
+   "knee_hi"
+  ],
+  "pickup": [
+   "coax",
+   "ring"
+  ],
+  "set": "regions[0].material; the pickup's regions, superconductors, pickup and fullwave added"
+ },
+ "sample_points": {
+  "description": "inside the ring (several points, saturated and not) and in the vacuum around it",
+  "rho_m": [
+   0.065,
+   0.07,
+   0.08,
+   0.09,
+   0.095,
+   0.08,
+   0.08,
+   0.15,
+   0.15,
+   0.03,
+   0.12
+  ],
+  "z_m": [
+   0.0,
+   0.05,
+   -0.07,
+   0.07,
+   0.0,
+   0.0,
+   0.075,
+   0.0,
+   0.1,
+   0.0,
+   -0.1
+  ]
+ },
+ "reference": {
+  "source": "the same design with the linear material (the scattered-field path of linear regions)"
+ }
+}

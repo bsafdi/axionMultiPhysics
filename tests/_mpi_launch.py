@@ -37,6 +37,19 @@ def available() -> bool:
     return launcher() is not None
 
 
+def slots() -> int | None:
+    """The MPI slots a multi-rank test may use: $AXMP_MPI_SLOTS if set, else the SLURM allocation's task count
+    ($SLURM_NTASKS), else None (no known limit, e.g. mpirun with --oversubscribe on a workstation)."""
+    for key in ("AXMP_MPI_SLOTS", "SLURM_NTASKS"):
+        v = os.environ.get(key, "").strip()
+        if v:
+            try:
+                return int(v)
+            except ValueError:
+                raise RuntimeError(f"{key}={v!r} is not a whole number of MPI slots") from None
+    return None
+
+
 def skip_reason() -> str:
     return "no MPI launcher (srun inside a SLURM job, mpirun or mpiexec on PATH, or AXMP_MPI_LAUNCHER)"
 

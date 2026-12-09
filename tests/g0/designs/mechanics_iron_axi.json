@@ -1,0 +1,89 @@
+{
+ "schema": "axionmultiphysics.design/1",
+ "name": "g0_mechanics_iron_axi",
+ "description": "G0 gate: mechanics of a solenoid pack and a saturated knee-law iron core it drives; the winding carries its Lorentz load and the iron, a structural body, its magnetic loads (the Maxwell traction on its faces and the interior magnetic stress).",
+ "materials": {
+  "soft_iron": {
+   "kind": "iron",
+   "bh": "knee",
+   "mu_r": 1000.0,
+   "B_sat": 1.5,
+   "mechanical": {
+    "E_Pa": 200000000000.0,
+    "nu": 0.29,
+    "alpha": 0.0,
+    "notes": "illustrative values"
+   }
+  },
+  "pack": {
+   "kind": "vacuum",
+   "mechanical": {
+    "E_Pa": 80000000000.0,
+    "nu": 0.3,
+    "alpha": 0.003
+   }
+  }
+ },
+ "regions": [
+  {
+   "name": "core",
+   "shape": {
+    "rect": {
+     "r": [
+      0.0,
+      0.1
+     ],
+     "z": [
+      -0.2,
+      0.2
+     ]
+    }
+   },
+   "material": "soft_iron",
+   "mesh_size": 0.01
+  },
+  {
+   "name": "coil",
+   "shape": {
+    "rect": {
+     "r": [
+      0.15,
+      0.17
+     ],
+     "z": [
+      -0.15,
+      0.15
+     ]
+    }
+   },
+   "material": "pack",
+   "mesh_size": 0.01
+  }
+ ],
+ "windings": [
+  {
+   "name": "magnet",
+   "region": "coil",
+   "type": "azimuthal",
+   "ampere_turns": 300000.0
+  }
+ ],
+ "mechanics": {
+  "supports": [
+   {
+    "region": "core",
+    "fix": "z"
+   },
+   {
+    "region": "coil",
+    "fix": "z"
+   }
+  ],
+  "cooldown": false
+ },
+ "mesh": {
+  "order": 2,
+  "size": 0.05,
+  "surface_size": 0.01
+ }
+}

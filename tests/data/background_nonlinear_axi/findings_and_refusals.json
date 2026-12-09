@@ -1,0 +1,805 @@
+{
+ "case": "findings_and_refusals",
+ "purpose": "Section 4.1 of the design note: the grid edge inside a magnetic region (D14), the bilinear grid, the curl-free and cancellation indicators, a nonlinear region wholly outside the grid, and the D1 finding.",
+ "designs": {
+  "grid_edge": {
+   "schema": "axionmultiphysics.design/1",
+   "name": "grid_edge_in_ring",
+   "materials": {
+    "knee": {
+     "kind": "iron",
+     "bh": "knee",
+     "mu_r": 1000.0,
+     "B_sat": 2.0
+    },
+    "lin": {
+     "kind": "linear",
+     "mu_r": 100.0
+    }
+   },
+   "regions": [
+    {
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.2,
+        0.4
+       ],
+       "z": [
+        -0.05,
+        0.05
+       ]
+      }
+     },
+     "material": "knee",
+     "mesh_size": 0.01
+    }
+   ],
+   "background": {
+    "type": "grid",
+    "r": [
+     0.0,
+     0.05,
+     0.1,
+     0.15000000000000002,
+     0.2,
+     0.25,
+     0.30000000000000004
+    ],
+    "z": [
+     -0.3,
+     -0.25,
+     -0.19999999999999998,
+     -0.14999999999999997,
+     -0.09999999999999998,
+     -0.04999999999999999,
+     5.551115123125783e-17,
+     0.050000000000000044,
+     0.10000000000000003,
+     0.15000000000000002,
+     0.2,
+     0.25000000000000006,
+     0.3000000000000001
+    ],
+    "Br": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "Bz_grid": [
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1
+    ],
+    "scale": 1.0,
+    "interpolation": "hermite",
+    "source": "a uniform field tabulated on a grid"
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01,
+    "domain_radius": 0.8
+   },
+   "expect": {
+    "knee": "refused: background.grid_edge_in_magnetic_region at /background",
+    "lin": "solves; findings holds background.grid_edge_in_magnetic_region (warning) with the sheet nu_vac * 0.1 T = 79577.47 A/m at r = 0.3 m; warnings unchanged"
+   }
+  },
+  "bilinear": {
+   "schema": "axionmultiphysics.design/1",
+   "name": "bilinear_grid_ball",
+   "materials": {
+    "knee": {
+     "kind": "iron",
+     "bh": "knee",
+     "mu_r": 1000.0,
+     "B_sat": 2.0
+    },
+    "lin": {
+     "kind": "linear",
+     "mu_r": 100.0
+    }
+   },
+   "regions": [
+    {
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "start": [
+        0.0,
+        -0.1
+       ],
+       "segments": [
+        {
+         "ellipse": {
+          "center": [
+           0.0,
+           0.0
+          ],
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ]
+      }
+     },
+     "material": "knee",
+     "mesh_size": 0.01
+    }
+   ],
+   "background": "grid of Background({1: 0.5, 2: 0.4}) on r 0..0.6, z -0.6..0.6 every 0.05 m, interpolation bilinear",
+   "mesh": {
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01,
+    "domain_radius": 0.5
+   },
+   "expect": {
+    "knee": "refused: background.bilinear_grid at /background/interpolation",
+    "lin": "solves; findings holds background.bilinear_grid (warning); warnings unchanged"
+   }
+  },
+  "not_curl_free": {
+   "schema": "axionmultiphysics.design/1",
+   "name": "sheared_background_ball",
+   "materials": {
+    "knee": {
+     "kind": "iron",
+     "bh": "knee",
+     "mu_r": 1000.0,
+     "B_sat": 2.0
+    }
+   },
+   "regions": [
+    {
+     "name": "ball",
+     "shape": {
+      "contour": {
+       "start": [
+        0.0,
+        -0.1
+       ],
+       "segments": [
+        {
+         "ellipse": {
+          "center": [
+           0.0,
+           0.0
+          ],
+          "axes": [
+           0.1,
+           0.1
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.1
+         ]
+        }
+       ]
+      }
+     },
+     "material": "knee",
+     "mesh_size": 0.01
+    }
+   ],
+   "background": "grid of B_r = 0, B_z = B0 + k r (B0 = 1 T, k = 2 T/m; curl B = -k, uniform) on r 0..0.6, z -0.6..0.6 every 0.02 m",
+   "mesh": {
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01,
+    "domain_radius": 0.5
+   },
+   "expect": "solves; findings and warnings hold background.not_curl_free for region ball, whose equivalent current density is k / mu0 = 1.59e6 A/m^2 (within 10 %)"
+  },
+  "cancellation": {
+   "schema": "axionmultiphysics.design/1",
+   "name": "shielded_cavity_cancellation",
+   "materials": {
+    "shield": {
+     "kind": "iron",
+     "bh": "knee",
+     "mu_r": 10000.0,
+     "B_sat": 1000.0
+    }
+   },
+   "regions": [
+    {
+     "name": "shield",
+     "shape": {
+      "difference": [
+       {
+        "contour": {
+         "start": [
+          0.0,
+          -0.2
+         ],
+         "segments": [
+          {
+           "ellipse": {
+            "center": [
+             0.0,
+             0.0
+            ],
+            "axes": [
+             0.2,
+             0.2
+            ],
+            "t": [
+             -1.5707963267948966,
+             1.5707963267948966
+            ]
+           }
+          },
+          {
+           "line": [
+            0.0,
+            -0.2
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "contour": {
+         "start": [
+          0.0,
+          -0.18
+         ],
+         "segments": [
+          {
+           "ellipse": {
+            "center": [
+             0.0,
+             0.0
+            ],
+            "axes": [
+             0.18,
+             0.18
+            ],
+            "t": [
+             -1.5707963267948966,
+             1.5707963267948966
+            ]
+           }
+          },
+          {
+           "line": [
+            0.0,
+            -0.18
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     "material": "shield",
+     "mesh_size": 0.005
+    },
+    {
+     "name": "cavity",
+     "shape": {
+      "contour": {
+       "start": [
+        0.0,
+        -0.18
+       ],
+       "segments": [
+        {
+         "ellipse": {
+          "center": [
+           0.0,
+           0.0
+          ],
+          "axes": [
+           0.18,
+           0.18
+          ],
+          "t": [
+           -1.5707963267948966,
+           1.5707963267948966
+          ]
+         }
+        },
+        {
+         "line": [
+          0.0,
+          -0.18
+         ]
+        }
+       ]
+      }
+     },
+     "material": "vacuum",
+     "mesh_size": 0.05
+    }
+   ],
+   "background": "grid of Background.gradient(0.1, 0.5) on r 0..0.6, z -0.6..0.6 every 0.05 m (Hermite; exact); the control uses Background.uniform(0.1)",
+   "mesh": {
+    "order": 1,
+    "size": 0.05,
+    "surface_size": 0.005,
+    "domain_radius": 0.5
+   },
+   "expect": {
+    "gradient": "findings and warnings hold background.cancellation naming region cavity",
+    "uniform": "no background.cancellation (the interpolant of A_bg = B0 r / 2 is exact)"
+   }
+  },
+  "outside": {
+   "schema": "axionmultiphysics.design/1",
+   "name": "iron_outside_the_grid",
+   "materials": {
+    "knee": {
+     "kind": "iron",
+     "bh": "knee",
+     "mu_r": 1000.0,
+     "B_sat": 2.0
+    }
+   },
+   "regions": [
+    {
+     "name": "ring",
+     "shape": {
+      "rect": {
+       "r": [
+        0.35,
+        0.45
+       ],
+       "z": [
+        -0.05,
+        0.05
+       ]
+      }
+     },
+     "material": "knee",
+     "mesh_size": 0.01
+    },
+    {
+     "name": "coil",
+     "shape": {
+      "rect": {
+       "r": [
+        0.5,
+        0.52
+       ],
+       "z": [
+        -0.1,
+        0.1
+       ]
+      }
+     },
+     "material": "winding"
+    }
+   ],
+   "windings": [
+    {
+     "name": "magnet",
+     "region": "coil",
+     "type": "azimuthal",
+     "ampere_turns": 300000.0
+    }
+   ],
+   "background": {
+    "type": "grid",
+    "r": [
+     0.0,
+     0.05,
+     0.1,
+     0.15000000000000002,
+     0.2,
+     0.25,
+     0.30000000000000004
+    ],
+    "z": [
+     -0.3,
+     -0.25,
+     -0.19999999999999998,
+     -0.14999999999999997,
+     -0.09999999999999998,
+     -0.04999999999999999,
+     5.551115123125783e-17,
+     0.050000000000000044,
+     0.10000000000000003,
+     0.15000000000000002,
+     0.2,
+     0.25000000000000006,
+     0.3000000000000001
+    ],
+    "Br": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "Bz_grid": [
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1,
+     0.1
+    ],
+    "scale": 1.0,
+    "interpolation": "hermite",
+    "source": "a uniform field tabulated on a grid"
+   },
+   "mesh": {
+    "order": 2,
+    "size": 0.05,
+    "surface_size": 0.01,
+    "domain_radius": 0.9
+   },
+   "expect": "solves; no refusal; the ring's field equals that of the same design without the background (the background is zero outside its grid); the existing outside-grid warning, verbatim"
+  }
+ }
+}

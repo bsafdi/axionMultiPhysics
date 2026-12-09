@@ -163,9 +163,10 @@ def scaled_design(design, factor: float):
 
 
 def default_quantities(data: dict) -> dict:
-    """L_p, Psi and W_mag, and the loss factor Gamma of every pickup surface (pickup.losses), from results data."""
+    """L_p, Psi and W_mag, and the loss factor Gamma of every pickup surface (pickup.losses), from results data. A
+    quantity that is null (W_mag of a design whose stored energy is not defined) is left out."""
     c = data.get("coupling", {})
-    q = {k: c[k] for k in ("L_p_H", "Psi_SI_H_T_m2", "W_mag_J") if k in c}
+    q = {k: c[k] for k in ("L_p_H", "Psi_SI_H_T_m2", "W_mag_J") if c.get(k) is not None}
     for surface, v in data.get("pickup", {}).get("losses", {}).get("surfaces", {}).items():
         q[f"Gamma:{surface}"] = v["Gamma"]
     return q
@@ -186,6 +187,8 @@ def h_study(design, factors: list[float], workdir: str | Path, *, mpi_ranks: int
     refinement (dofs^(1/d)) with the factor ratios; ``warnings`` flags a mismatch above 20 %, where the far field or
     the curvature sizing, which are not scaled in full, set the mesh.
     """
+    from .results import solve_status
+
     rows = []
     for f in factors:
         r = scaled_design(design, f).solve(Path(workdir) / f"h_{f:g}", verbose=verbose, mpi_ranks=mpi_ranks)
@@ -194,9 +197,18 @@ def h_study(design, factors: list[float], workdir: str | Path, *, mpi_ranks: int
             q[name] = fn(r)
         rows.append({"factor": f, "dofs": r.data.get("mesh", {}).get("dofs"), "dimension": _dimension(r.data),
                      "quantities": q})
-    out = {"rows": rows, "extrapolation": _extrapolate([(row["factor"], row["quantities"]) for row in rows],
+        status, reason = solve_status(r.data)
+        if status != "converged":
+            rows[-1]["status"], rows[-1]["reason"] = status, reason
+    # a solve that did not converge is kept in the rows and never extrapolated through
+    good = [row for row in rows if "status" not in row]
+    out = {"rows": rows, "extrapolation": _extrapolate([(row["factor"], row["quantities"]) for row in good],
                                                        formal_order),
            "dof_ratios": [], "warnings": []}
+    for row in rows:
+        if "status" in row:
+            out["warnings"].append(f"factor {row['factor']:g}: the solve did not converge ({row['reason'] or row['status']}); "
+                                   "left out of the extrapolation")
     ordered = sorted(rows, key=lambda row: row["factor"])
     for fine, coarse in zip(ordered, ordered[1:]):
         if not (fine["dofs"] and coarse["dofs"]):
@@ -214,7 +226,9 @@ def h_study(design, factors: list[float], workdir: str | Path, *, mpi_ranks: int
 
 def adapt_convergence(results, dimension: int | None = None, formal_order: float | dict | None = None) -> dict:
     """Richardson estimates from the three finest cycles of a mesh.adapt history (h = dofs^(-1/d); heuristic).
-    ``dimension`` defaults to 3 for 3D designs and 2 otherwise; cycles with repeated dofs are skipped."""
+    ``dimension`` defaults to 3 for 3D designs and 2 otherwise; cycles with repeated dofs are skipped, and so is a
+    quantity that is null (W_mag of a design whose stored energy is not defined); such a design's rows also carry
+    the reaction's secant form (reaction_secant_form_J), which is extrapolated like the others."""
     data = results.data if hasattr(results, "data") else results
     d = dimension or _dimension(data)
     points = []
@@ -223,7 +237,7 @@ def adapt_convergence(results, dimension: int | None = None, formal_order: float
         if row["dofs"] in seen:
             continue
         seen.add(row["dofs"])
-        q = {k: row[k] for k in ("L_p_H", "Psi_SI_H_T_m2", "W_mag_J") if k in row}
+        q = {k: row[k] for k in ("L_p_H", "Psi_SI_H_T_m2", "W_mag_J", "reaction_secant_form_J") if row.get(k) is not None}
         for surface, g in row.get("Gamma", {}).items():
             q[f"Gamma:{surface}"] = g
         points.append((row["dofs"] ** (-1.0 / d), q))
@@ -283,7 +297,18 @@ def refine_and_compare(design, workdir: str | Path, levels: int = 3, *, mpi_rank
                                              mpi_ranks=mpi_ranks)
         meshes.append({"refinements": base + level, "h": 2.0 ** -level, "dofs": r.data.get("mesh", {}).get("dofs"),
                        "elements": r.data.get("mesh", {}).get("elements"), "rows": fullwave_rows(r.data)})
-    out = {"levels": [{k: m[k] for k in ("refinements", "dofs", "elements")} for m in meshes], "frequencies": []}
+        from .results import solve_status
+
+        status, reason = solve_status(r.data)
+        if status != "converged":
+            meshes[-1]["status"], meshes[-1]["reason"] = status, reason
+    out = {"levels": [{k: m[k] for k in ("refinements", "dofs", "elements", "status", "reason") if k in m}
+                      for m in meshes], "frequencies": []}
+    bad = [m for m in meshes if "status" in m]
+    if bad:
+        # the comparison of a mesh whose static solve did not converge is not trustworthy: no extrapolation
+        out["warnings"] = [f"refinements {m['refinements']}: the solve did not converge ({m['reason'] or m['status']}); "
+                           "left out of the extrapolation" for m in bad]
     # the rows of one frequency on every mesh, paired by f_Hz (a frequency rejected on one mesh drops out of its sweep)
     by_frequency = [{row["f_Hz"]: row for row in m["rows"]} for m in meshes]
     frequencies = sorted(by_frequency[0])
@@ -299,7 +324,7 @@ def refine_and_compare(design, workdir: str | Path, levels: int = 3, *, mpi_rank
         values = [m["row"]["L_H"] for m in meshes]
         reference = values[-1]
         extrapolation = None
-        if levels >= 3:
+        if levels >= 3 and not bad:
             extrapolation = richardson([m["h"] for m in meshes[-3:]], values[-3:])
             if extrapolation["extrapolated"] is not None:
                 reference = extrapolation["extrapolated"]

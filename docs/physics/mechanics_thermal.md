@@ -45,6 +45,13 @@ the per-radian integral).
    - Only the pressure part of the Maxwell traction [(B·n̂)B − ½B² n̂]/μ0 is applied. That is exact on an ideal
      superconductor, where B·n̂ = 0; `checks.maxwell_traction_Bn_over_B_max` reports the largest |B·n̂|/|B_poloidal|
      the discrete field shows on those faces.
+   - The applied magnetic load of a superconductor is its surface traction, so its resultant is the surface form of
+     the force, which carries that form's discretization error; the reported force is the volume form
+     (docs/physics/forces.md). `checks.magnetic_pressure_net_load` lists both per body. The net load of a body whose
+     force is the volume form, or of a bonded cluster of touching bodies (its total), is corrected to that force by a
+     body force (`checks.magnetic_net_load`; the coded finding `mechanics.net_load_correction` with the correction's
+     ratio to the load scale: info from 1e-3 to 1e-2, a warning above), so support reactions and anything else set by the net load follow the reported force; stresses set by
+     the local pressure keep the surface form's local error.
    - `mechanics.pressures`: a prescribed uniform normal pressure between two regions, or a region and the
      non-structural surroundings.
    - `mechanics.cooldown`: the stress-free strain ε_th = −α of each material, α the **integrated** contraction from

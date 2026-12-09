@@ -1,0 +1,79 @@
+{
+ "case": "circuit_background",
+ "purpose": "A persistent circuit linked to saturating iron in a uniform background: converges, the first Newton step has full length (the linkage constraints are linear), the linkage meets its target.",
+ "design": {
+  "schema": "axionmultiphysics.design/1",
+  "name": "circuit_iron_background",
+  "materials": {
+   "soft": {
+    "kind": "iron",
+    "bh": "knee",
+    "mu_r": 1000.0,
+    "B_sat": 1.5
+   }
+  },
+  "regions": [
+   {
+    "name": "core",
+    "shape": {
+     "rect": {
+      "r": [
+       0.0,
+       0.1
+      ],
+      "z": [
+       -0.2,
+       0.2
+      ]
+     }
+    },
+    "material": "soft",
+    "mesh_size": 0.01
+   },
+   {
+    "name": "loop",
+    "shape": {
+     "rect": {
+      "r": [
+       0.12,
+       0.13
+      ],
+      "z": [
+       0.17,
+       0.19
+      ]
+     }
+    },
+    "material": "winding"
+   }
+  ],
+  "windings": [
+   {
+    "name": "loop",
+    "region": "loop",
+    "type": "azimuthal",
+    "turns": 10,
+    "circuit": "pc"
+   }
+  ],
+  "circuits": [
+   {
+    "name": "pc",
+    "type": "persistent",
+    "flux_linkage": 0
+   }
+  ],
+  "background": {
+   "type": "uniform",
+   "Bz": 0.5
+  },
+  "mesh": {
+   "order": 2,
+   "size": 0.05,
+   "surface_size": 0.01
+  }
+ },
+ "reference": {
+  "source": "the circuit's own linkage check (target 0 Wb, the background's linkage included)"
+ }
+}

@@ -15,6 +15,12 @@
 tests/test_schema.py
 tests/test_physics_catalogue.py               # the physics catalogue: axmp physics, axmp.physics(), the generated reference page (seconds)
 tests/test_error_codes_doc.py                 # the codes of model documents: one table, the generated reference page (seconds)
+tests/test_em_findings.py                     # no existing electromagnetic design gains a finding: validate, resolve, the command line (about 1 min)
+tests/test_magnetic_kernels_adoption.py       # both static engines evaluate their laws through the shared kernels (source scan, seconds)
+tests/test_magnetic_law_plugins.py::test_a_plugin_document_validates_and_resolves_without_loading  # plug-in laws: nothing loads but a solve with the flag (seconds)
+tests/test_magnetic_law_plugins.py::test_a_knee_plugin_solve_is_bit_identical_to_the_built_in_law  # the knee plug-in is the built-in knee law, bit for bit (4 solves of each, about 1 min)
+tests/test_magnetic_law_plugins.py::test_the_toroidal_secant_iteration_with_a_law_that_fails_beyond_its_sample  # law_not_finite in the static toroidal iteration (4 cases, about 1 min)
+tests/test_magnetic_law_plugin_guards.py::test_the_pinned_bytes_are_the_bytes_loaded  # plug-in loading: the bytes hashed against the pin are the bytes loaded (seconds)
 tests/test_arc_span.py                       # arc paths: more than one turn, below the axis; EM and model documents, validate and mesh in subprocesses (about 1 min)
 tests/test_model_explain.py                   # axmp explain / Design.explain against the golden files of the four model documents (seconds)
 tests/test_model_patch.py                     # axmp patch / Design.patch: atomic RFC 6902 patches, on model and electromagnetic documents (seconds)
@@ -25,6 +31,7 @@ tests/test_transport_cmake.py                 # axmp-transport's CMake branch: o
 tests/test_transport_hello.py::test_splitmix64_matches_its_published_test_vector  # the rest of the file needs axmp-transport (AXMP_TRANSPORT)
 tests/test_scan_reach.py
 tests/test_g0.py                              # the compatibility gate G0 (docs/developer/g0.md): tier A; AXMP_SLOW adds B and C
+tests/test_g0_coverage.py                     # the criteria the G0 iron and background entries must meet in the reference record (seconds)
 tests/test_prescribed_source.py
 tests/test_field_expr_corpus.py               # the committed expression corpus is what its generator produces (1 s)
 tests/test_mpi_output_parser.py               # rank 0's summary among UCX/OpenMPI warnings (pure Python)
@@ -90,6 +97,37 @@ tests/test_fluids_trust.py                    # fluids accuracy gates: the Leray
 
 # --- Axisymmetric engine: MQS, nonlinear iron, persistent circuits, forces, direct solvers ---
 tests/test_thin_magnetic_layer.py             # thin layers, their junctions with sheets, regions and pickups; background drive (60 s)
+tests/test_background_nonlinear_axi.py::test_saturated_sphere_in_a_uniform_background   # a background with a nonlinear law (2D): law at the total field, the undefined energy (about 1 s)
+tests/test_small_signal_reference.py                                    # small-signal references: the tangent, the ellipsoid increment against differences, Rayleigh identities (seconds)
+tests/test_small_signal_grammar.py::test_models_are_accepted_and_resolved   # the small_signal key of an object law (seconds)
+tests/test_small_signal_axi.py::test_ring_core_port_readout_is_incremental   # small-signal models (2D): a biased ring core against the closed form, differential and secant (seconds)
+tests/test_background_nonlinear_axi_checks.py::test_grid_edge_between_two_regions_with_a_law_is_refused   # the grid edge decided on the material: a cut along two regions refused (2D, about 1 s each)
+tests/test_bh_object_grammar.py::test_the_three_input_forms_are_accepted_and_define_mu_r[B_T]   # an object B-H table: accepted, its summary and its mu_r (seconds)
+tests/test_bh_object_solve.py::test_an_overshooting_start_converges_inside_the_table_and_marks_nothing   # trials far beyond the table, out_of_range "error" decided on the converged state (2D, about 10 s)
+tests/test_bh_law_families_grammar.py::test_every_kind_is_accepted_with_its_summary_and_mu_r   # every kind of object B-H law: accepted, its summary and mu_r (seconds)
+tests/test_bh_law_families_solve.py::test_every_kind_converges_in_a_saturating_core[temperature]   # a temperature family of two analytic laws in a saturating pot core (2D, seconds)
+tests/test_material_report.py::test_the_sample_follows_its_rule_and_is_the_law   # the law report's sample against the closed form (seconds)
+tests/test_soft_magnetic_kind.py::test_validate_and_resolve   # the kind soft_magnetic and its older name iron: validate and resolve (seconds)
+tests/test_bh_reader.py                         # the B-H file reader: formats, units, refusals (pure Python, seconds)
+tests/test_comsol_bh_export.py::test_the_java_writes_the_curve   # the B-H law in the COMSOL export (seconds)
+tests/test_scene_magnetic_scalars.py::test_the_2d_scene_carries_the_iron_scalars[object_law]   # the iron scalars of the 2D scene (a 2D solve, seconds)
+tests/test_energy_undefined_consumers.py::test_global_opt_refuses_quantities_of_the_energy   # consumers of an undefined energy, both engines' results (seconds)
+tests/test_newton_robustness.py::test_iteration_cap_without_continuation   # the solver key, a reason, the D3 marks (2D, about 1 s)
+tests/test_newton_robustness.py::test_line_search_collapse_reports_the_directional_check   # collapse, the directional-derivative check, no continuation (2D, seconds)
+tests/test_newton_robustness.py::test_not_converged_exit_status_and_status_file   # exit status 3 and the status file through the command line (2D, seconds)
+tests/test_nonconverged_consumers.py::test_global_opt_check_newton_sees_both_engines   # global_opt treats a non-converged solve of either engine as a failure (pure Python)
+tests/test_nonlinear_magnetic_reference.py     # closed forms for nonlinear magnetic materials: laws, ellipsoids, linear shells, harmonic backgrounds (pure Python, 1 s)
+tests/test_background_sources_reference.py     # general backgrounds: the independent references (loop quadratures, solid angle, dipole, tricubic A, exterior series) and the C++ test's data (pure Python, 15 s)
+tests/test_background_general_grammar.py      # general backgrounds: grammar, canonical spellings, 2D and full-wave refusals, when Psi is offered (validate only, seconds; the size-limit case is AXMP_SLOW)
+tests/test_background_helpers.py               # general backgrounds: loop_field, dipole_field, coil_loops, A_from_B_grid, evaluate_background (seconds)
+tests/test_background_general_axi.py::test_sphere_in_an_axial_source_2d   # general backgrounds in 2D: a sphere in a coaxial loop's and an axial dipole's field against the multipole series (seconds each)
+tests/test_force_energy_reference.py          # references of energies, interaction potentials, contact forces, mean strain (pure Python, about 30 s)
+tests/test_forces_energy_axi.py::test_split_sphere_contact_force   # the virtual-gap force at a contact against its closed form (2D, seconds)
+tests/test_forces_energy_axi.py::test_winding_interaction_potential_is_linear_in_B0   # the interaction potential and its int J . A_bg term (2D, seconds)
+tests/test_magnetic_loads_mechanics.py::test_free_sphere_mean_strain   # magnetic loads (vacuum traction and interior stress) in the mechanics, Hill's theorem (2D, seconds)
+tests/test_force_clusters.py::test_core_in_shell_bodies_add_up_to_the_cluster_total   # clusters of touching bodies: the total by the volume form, the bodies' sum, the residual (2D, seconds)
+tests/test_nonlinear_shell_solver.py::test_saturating_solid_sphere_against_the_ellipsoid_closed_form   # the independent scalar-potential shell solver against the nonlinear sphere closed form (pure Python, 1 s)
+tests/test_nonlinear_shell_solver.py::test_linear_shell_uniform_field_converges_to_the_closed_form   # the same solver against the linear shell closed form at its order (pure Python, < 1 s)
 tests/test_fieldmap_format.py                 # field maps (beta): format, evaluator, interpolation, helix and loop through maps, Halton, the guard (30 s)
 tests/test_fieldmap_build.py::test_sphere_map_accuracy_and_acceptance  # field maps of a solve: recovery, chords, accuracy (seconds)
 tests/test_fieldmap_build.py::test_an_open_sheet_is_refused
@@ -125,6 +163,7 @@ tests/test_mesh_options.py::test_region_surface_size_matches_the_global_one_and_
 tests/test_mesh_options.py::test_mesher_3d_honours_a_per_region_surface_size
 tests/test_mesh_options.py::test_domain_center_z_is_translation_invariant
 tests/test_force_distributions.py::test_loop_and_superconductor_obey_newtons_third_law
+tests/test_superconductor_force.py::test_axi_force_converges_at_the_energy_rate   # volume form of the superconductor force: observed order at p = 1, 2 (seconds)
 tests/test_mcp_progress.py::test_the_plot_helper_named_in_the_mcp_reply_exists
 
 # --- Axisymmetric adaptive refinement, full wave, surface losses; electrostatics, mechanics, thermal, HTS ---
@@ -132,6 +171,15 @@ tests/test_adapt.py::test_adaptive_refinement_converges_towards_fine_mesh
 tests/test_adapt.py::test_adapt_watch_gamma_2d
 tests/test_adapt.py::test_adapt_watch_and_refinements_are_validated
 tests/test_fullwave.py
+tests/test_fullwave_permeability_reference.py                           # full-wave permeability closed forms: bias tensor, filled coax, permeable conducting sphere (seconds)
+tests/test_fullwave_permeability_grammar.py::test_a_sweep_through_an_object_law_needs_reversible_data   # reversible data required for a full-wave sweep through an object law (seconds)
+tests/test_fullwave_permeability_axi.py::test_pure_orientation_selects_one_value   # full-wave permeability (2D): a bias along or across the readout selects one value of the data (seconds)
+tests/test_fullwave_permeability_consumers.py::test_3d_rf_only_object_law_takes_its_zero_bias_data_and_withholds_the_indicator   # full-wave permeability (3D): an object law without a static field is the linear operator of its B = 0 data (seconds, one rank)
+tests/test_fullwave_permeability_consumers.py::test_3d_legacy_warning_does_not_depend_on_the_partition   # the 3D legacy-iron warning decided over all ranks (seconds, three ranks)
+tests/test_fullwave_permeability_interpolation.py::test_pchip_keeps_the_sign_of_the_loss   # reversible data interpolated by PCHIP in ln f: no loss between lossless rows (seconds)
+tests/test_fullwave_permeability_interpolation.py::test_3d_adaptive_band_is_split_at_the_rows_of_an_impedance_groups_data   # an impedance group's dispersive data split a 3D adaptive band (seconds, one rank)
+tests/test_fullwave_permeability_walls.py::test_tm_psi_takes_the_full_wave_permeability_at_leading_order   # the TM Psi at the full-wave permeability (seconds)
+tests/test_fullwave_permeability_walls.py::test_constraint_work_above_its_level_is_warned   # the flux constraint's work reported as a share, warned above 1e-3 (seconds)
 # the grid background's exterior term (2D): the five default-suite tests, a few seconds each; the AXMP_SLOW ones
 # (the long magnet against 3D, the MQS rate, the multipole order: about 40 s) are left to the full suite
 tests/test_axi_background_exterior.py::test_grid_background_exterior_term_matches_the_winding
@@ -158,6 +206,7 @@ tests/test_hts.py::test_critical_state_trapped_flux_and_cooldown
 tests/test_hts.py::test_critical_state_sampling_and_profile
 tests/test_hts.py::test_field_cooled_hold_is_static
 tests/test_hts.py::test_critical_state_input_checks
+tests/test_transient_control_npz.py           # the .npz writer of the shared transient header read back by NumPy (needs the C++ test binary; seconds)
 
 # --- Cavities (axisymmetric, cross-section, 3D) and SRF ---
 tests/test_cavity.py
@@ -188,7 +237,22 @@ tests/test_3d.py::test_multiple_free_body_currents_with_inexact_lifts     # two-
 tests/test_3d.py::test_port_between_two_conductors_is_an_error
 tests/test_3d.py::test_wedge_frame_parameter_expressions_are_evaluated    # regression
 tests/test_3d.py::test_gauge_regularization_does_not_change_the_results  # 25 s; sensitive to the mesh
-tests/test_background_3d.py                   # 3D MQS Psi with a background in reciprocal form
+tests/test_superconductor_force.py::test_3d_sphere_in_a_gradient_converges_to_the_closed_form  # 80 s: the 3D volume form of the superconductor force
+tests/test_superconductor_force.py::test_3d_force_on_a_superconductor_cut_by_the_partition[12ranks]  # the force on a superconductor cut by the partition at order 2 beside a winding in a background, 12 ranks against 1 (about 35 s)
+tests/test_background_3d.py::test_uniform_background_mqs_psi_is_the_reciprocal_form  # 3D MQS Psi with a background in reciprocal form
+tests/test_background_3d.py::test_superconductor_cut_by_the_partition_in_a_gradient_background[order2-8ranks]  # a superconductor cut by the partition at order 2, 8 ranks against 1 (40 s)
+tests/test_background_general_3d.py::test_default_path_spellings_give_byte_equal_results  # general backgrounds in 3D: the default path's spellings give bit-equal results (order 1, seconds each); the Psi tests are AXMP_SLOW
+tests/test_background_nonlinear_3d.py::test_saturating_sphere_against_the_closed_form_fast  # a background with nonlinear iron in 3D: a saturating sphere against its closed form (seconds)
+tests/test_small_signal_3d.py::test_pickup_is_the_derivative_of_the_static_solve_fast  # small-signal models (3D): L_p against finite differences of the static solve (about a minute)
+tests/test_background_nonlinear_3d.py::test_grid_edge_in_nonlinear_iron_is_refused  # the grid-edge refusal with its code and sheet (seconds)
+tests/test_newton_robustness_3d.py::test_continuation_scales_the_body_offsets   # a continuation stage scales the bodies' offsets with the background (3D, seconds)
+tests/test_newton_robustness_3d.py::test_every_rank_exits_with_status_3   # D3 on three ranks: each rank's exit status captured (MPI)
+tests/test_background_nonlinear_3d_vs_2d.py::test_results_consumers_of_the_undefined_energy  # a 3D design with a background and a law: Results.W None, the summary, the convergence helpers (seconds)
+tests/test_forces_energy_3d.py::test_split_sphere_contact_force   # the virtual-gap force at contacts across and along the field (3D, about a minute)
+tests/test_newton_cost_3d.py::test_written_out_defaults_equal_the_default   # the options of the 3D Newton's linear solves off: bit for bit today's solve (seconds)
+tests/test_newton_cost_3d.py::test_inexact_newton_reaches_the_same_solution   # Eisenstat-Walker forcing: replayed terms, loose first step, the same solution (seconds)
+tests/test_newton_cost_3d.py::test_lift_solves_stay_tight_under_inexact_newton   # a free master's lift solves at the fixed tolerance under inexact Newton (seconds)
+tests/test_newton_cost_3d.py::test_a_direction_that_is_not_descent_is_solved_again_tighter[fgmres]   # the descent check of an FGMRES direction (seconds)
 tests/test_mpi.py::test_two_ranks_match_one_rank[1]                       # 2 ranks against 1 (order 2: 91 s)
 tests/test_breakdown_mesh_check.py                         # solver-failure mesh check: 3D/2D, MPI reduction
 tests/test_electrostatics3d.py::test_isolated_sphere_3d                   # C = 4 pi eps0 a through the infinity shell
@@ -199,6 +263,7 @@ tests/test_mechanics3d.py::test_3d_input_errors
 
 # --- 3D full wave: each solver path with the Gauss-law guard; error indicator; imposed background; ports ---
 tests/test_fullwave3d.py::test_diagnostic_reductions_include_ranks_without_local_support   # AMS, radiating exterior, 16 ranks; MPI collectives match
+tests/test_fullwave_permeability_3d.py::test_isotropic_real_data_are_the_linear_operator_3d   # full-wave permeability (3D): isotropic reversible data are the linear operator, surface losses included (two 3D solves)
 tests/test_fullwave3d_solver_paths.py         # AMS and plain STRUMPACK with the guard: exact Z and dZ/dw of a TEM line (1 s)
 tests/test_fullwave3d_dzdw_terminations.py    # exact dZ/dw with Robin and PML terminations against a centred difference
 tests/test_adaptive_sweep.py::test_tem_line_pole_on_the_eigenmode   # adaptive sweep: TEM line, eigenmode pole, pole classes
@@ -280,3 +345,4 @@ exclude tests/test_particles_demo.py          # needs the program and a solve; s
 exclude tests/test_particles_x1.py            # needs the program and the standalone GDML application ($AXMP_X1_APP); skips without them
 exclude tests/test_export_gdml_transport.py    # needs the axmp-transport program with its geometry mode ($AXMP_TRANSPORT) and the mesher; skips without them
 exclude tests/test_export_gdml_3d_transport.py # needs the axmp-transport program with its geometry mode ($AXMP_TRANSPORT) and the mesher; skips without them
+tests/test_bh_law_cache.py

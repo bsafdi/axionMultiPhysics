@@ -27,25 +27,25 @@
    "engine_3d": true,
    "fluids": true,
    "git_dirty": false,
-   "git_sha": "c6ff66ef12025c7a9b00f684a8472b50a176aeb3",
+   "git_sha": "7cf8882f9c6b052f94dcdf1f9c1155e6f47db24e",
    "gpu_backend": "",
    "library": {
     "git_dirty": false,
-    "git_sha": "c6ff66ef12025c7a9b00f684a8472b50a176aeb3"
+    "git_sha": "7cf8882f9c6b052f94dcdf1f9c1155e6f47db24e"
    },
    "metis": true,
    "mfem": "4.10.0",
    "mpi": true,
    "openmp": true,
-   "source_commit": "c6ff66ef12025c7a9b00f684a8472b50a176aeb3",
+   "source_commit": "7cf8882f9c6b052f94dcdf1f9c1155e6f47db24e",
    "source_dirty": "false",
    "strumpack": true,
    "strumpack_guard": "concurrent",
    "strumpack_min_dofs": 300000,
    "strumpack_mpi": false,
    "strumpack_version": "8.0.0",
-   "threads": 16,
-   "version": "0.1.0"
+   "threads": 1,
+   "version": "0.2.0"
   },
   "ci": false,
   "environment_cleared": [

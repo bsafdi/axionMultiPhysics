@@ -10,7 +10,7 @@
 
 namespace axmp {
 
-inline constexpr const char* kVersion = "0.2.0";
+inline constexpr const char* kVersion = "0.3.0";
 
 // Default visibility for types thrown in libaxionmultiphysics and caught elsewhere.  The
 // Python module is built with -fvisibility=hidden, so it would otherwise get its

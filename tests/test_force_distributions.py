@@ -9,6 +9,7 @@ import math
 import pytest
 
 import axionmultiphysics as axmp
+from _sc_force_reference import sphere_near_winding_Fz
 
 MU0 = 4e-7 * math.pi
 
@@ -84,7 +85,13 @@ def test_distributions_integrate_to_the_net_force(loop_sphere):
     s = d["sphere"]
     total = sum(fz * dl for fz, dl in zip(s["f_z_N_per_m"], s["dl_m"]))
     assert total == pytest.approx(s["Fz_N"], rel=1e-9)
-    assert s["Fz_N"] == pytest.approx(loop_sphere.forces["superconductor:sphere"]["Fz_N"], rel=1e-4)
+    # the distribution is the surface traction: it integrates to the surface form of the force, not to the reported
+    # (volume-form) force, which differs from it by the surface form's discretization error
+    sc = loop_sphere.forces["superconductor:sphere"]
+    assert sc["method"] == "volume (eggshell) Maxwell stress"
+    # against the exact multipole series for this winding: the reported force is within 9e-6, the surface form -2.3e-3
+    ref = sphere_near_winding_Fz(0.06, (0.99, 1.01), (-0.41, -0.39), 1e4)
+    assert sc["Fz_N"] == pytest.approx(ref, rel=1e-4)
     for key in ("r_m", "z_m", "arclength_m", "dl_m", "n_r", "n_z",
                 "traction_r_Pa", "traction_z_Pa", "f_r_N_per_m", "f_z_N_per_m"):
         assert len(s[key]) == s["samples"], key
@@ -117,7 +124,11 @@ def test_sheet_distribution_counts_its_length_once(tmp_path):
     assert sum(d["dl_m"]) == pytest.approx(0.6, rel=1e-9)
     total = sum(fz * dl for fz, dl in zip(d["f_z_N_per_m"], d["dl_m"]))
     assert total == pytest.approx(d["Fz_N"], rel=1e-9)
-    assert d["Fz_N"] == pytest.approx(r.forces["superconductor:disc"]["Fz_N"], rel=1e-6)
+    # the distribution is the surface traction, so it integrates to the surface form of the force; the reported
+    # force is the volume form, which the sheet's singular edges do not reach (it closes with the winding's J x B to
+    # 1e-4 here, where the surface form is 3 % off)
+    sc = r.forces["superconductor:disc"]
+    assert sc["Fz_N"] == pytest.approx(-r.forces["coil"]["Fz_excluding_self_N"], rel=1e-3)
     # the net load points away from the coil (the sheet is pushed up, off the z = 0 plane)
     assert d["Fz_N"] > 0
 

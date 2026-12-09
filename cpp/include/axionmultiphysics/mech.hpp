@@ -16,7 +16,9 @@
 //
 //    Loads: a body-force density callback (the Lorentz force J x B in windings), pressure loads on
 //    mesh faces of the structure (the Maxwell pressure B^2/2 mu0 on superconductor surfaces, or a
-//    prescribed pressure), and the thermal prestress.  Supports fix u_r and/or u_z on whole
+//    prescribed pressure), traction loads (the Maxwell traction on magnetic bodies), an interior stress
+//    tau carried by the field inside magnetic material (load -int tau : eps(v) dV; the reported stress is
+//    the total C : (eps - eps_th) + tau), and the thermal prestress.  Supports fix u_r and/or u_z on whole
 //    regions.  Each connected solid component without an axial support keeps one rigid axial
 //    translation; the solver pins one of its axial degrees of freedom (exact when the component's
 //    net axial load vanishes, which the solution reports) and afterwards shifts the component so
@@ -61,6 +63,7 @@ struct ElasticRole {
   double eps_th = 0;          // isotropic stress-free strain (negative for a cooldown contraction)
   bool body_force = false;    // evaluate the body-force callback in this element
   int support = -1;           // support group index (-1: free)
+  bool interior_stress = false;  // evaluate the interior-stress callback in this element (magnetic material)
 };
 
 struct SupportGroup {
@@ -81,6 +84,14 @@ struct PressureFace {
 using PressureFn = std::function<double(const PressureFace&, mfem::FaceElementTransformations&)>;
 // body-force density [N/m^3] at a point of element e
 using BodyForceFn = std::function<void(int e, const PointEval& pe, double& fr, double& fz)>;
+// A traction load [Pa] at the integration point FT is set to, with (nr, nz) the unit normal of `solid_elem` pointing
+// away from it: (tr, tz).
+using TractionFn = std::function<void(const PressureFace&, mfem::FaceElementTransformations&, double nr, double nz,
+                                      double& tr, double& tz)>;
+// A stress tau = (tau_rr, tau_zz, tau_hoop, tau_rz) [Pa] at a point of element e that the field carries inside it: the
+// structure's total stress is sigma = C : (eps - eps_th) + tau, so tau enters the load as -int tau : eps(v) dV and the
+// reported stress includes it.
+using InteriorStressFn = std::function<void(int e, const PointEval& pe, double tau[4])>;
 
 struct ElasticSolution {
   std::vector<double> ur, uz;               // displacement at every DOF [m]
@@ -98,6 +109,8 @@ struct ElasticSolution {
   // per connected component without an axial support: its net applied axial load [N]
   std::vector<double> free_component_Fz_N;
   std::vector<int> component_of_elem;       // component id of each element (-1: not solid)
+  // false when an entry of the assembled load vector is not finite (the solution is then not finite either)
+  bool loads_finite = true;
   json diagnostics;
 };
 
@@ -106,9 +119,16 @@ class Elasticity {
   Elasticity(const Space& sp, std::vector<ElasticRole> roles, std::vector<SupportGroup> supports);
   void set_body_force(BodyForceFn f) { body_ = std::move(f); }
   void set_pressure(std::vector<PressureFace> faces, PressureFn p);
+  // traction loads (their PressureFace::load tags are the caller's; the pressure faces are separate)
+  void set_traction(std::vector<PressureFace> faces, TractionFn t);
+  // the interior stress of the elements whose role says so (ElasticRole::interior_stress)
+  void set_interior_stress(InteriorStressFn f) { tau_ = std::move(f); }
+  // tau at a point (zero outside the elements that carry one)
+  void interior_stress(int e, const PointEval& pe, double tau[4]) const;
   ElasticSolution solve(int verbose = 0);
 
-  // Displacement and stress at a point of element e (zero outside the structure).
+  // Displacement and stress at a point of element e (zero outside the structure); the stress is the total stress, the
+  // interior stress included.
   void displacement(const ElasticSolution& s, int e, const PointEval& pe, double& ur, double& uz) const;
   void stress(const ElasticSolution& s, int e, const PointEval& pe, double& srr, double& szz, double& stt,
               double& srz) const;
@@ -122,6 +142,9 @@ class Elasticity {
   BodyForceFn body_;
   std::vector<PressureFace> pfaces_;
   PressureFn pfn_;
+  std::vector<PressureFace> tfaces_;
+  TractionFn tfn_;
+  InteriorStressFn tau_;
 };
 
 // ---------------------------------------------------------------- conduction

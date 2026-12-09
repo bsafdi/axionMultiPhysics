@@ -77,6 +77,7 @@ class _Cache:
                 self.best = {"parameters": rec["parameters"], "values": self.values, "caps": rec["caps"]}
         except Exception as e:  # noqa: BLE001  (an infeasible shape must not stop the search)
             rec["error"] = str(e)
+            self.last_error = e
             self.values = {q: math.inf for q in self.quantities}
             self.grad = {q: {p: 0.0 for p in self.params} for q in self.quantities}
         self.key = key
@@ -158,7 +159,14 @@ def optimize(design, objective: str = "cost", params: dict[str, tuple[float, flo
 
     v0, _ = cache.at(x0)
     if not math.isfinite(v0[objective]):
-        raise RuntimeError(f"the starting design could not be evaluated: {cache.history[-1].get('error')}")
+        e0 = getattr(cache, "last_error", None)
+        code = getattr(e0, "code", None)
+        if code == "static.energy_undefined":   # an objective the design cannot have: the refusal itself
+            raise e0
+        err = RuntimeError(f"the starting design could not be evaluated: {cache.history[-1].get('error')}")
+        if isinstance(code, str) and code:
+            err.code = code
+        raise err
     scale = abs(v0[objective]) or 1.0
 
     def unscale(u):

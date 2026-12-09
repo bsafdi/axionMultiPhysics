@@ -56,7 +56,7 @@ interfaces. The main entry points:
 | `xsec.hpp`, `surface_resistance.hpp` | cavity cross-section eigensolver; surface-resistance models ([physics](physics/surface_resistance.md)) |
 | `electro.hpp` | axisymmetric electrostatics and capacitance matrices ([formulation](physics/electrostatics.md)) |
 | `mech.hpp`, `torsion.hpp` | axisymmetric elasticity and heat conduction; torsional dynamics ([formulation](physics/mechanics_thermal.md)) |
-| `hts.hpp`, `conductor.hpp`, `materials.hpp` | HTS critical state; conductor critical surfaces; magnetic constitutive laws |
+| `hts.hpp`, `conductor.hpp`, `materials.hpp` | HTS critical state; conductor critical surfaces; magnetic constitutive laws (the vector interface `MagneticLaw`; the isotropic B-H laws) |
 | `adjoint.hpp`, `morph.hpp`, `adapt.hpp` | shape sensitivities; mesh morphing; adaptive refinement |
 | `signal.hpp`, `scan.hpp`, `units.hpp`, `cost.hpp` | axion signal, readout noise and optimal scan ([C++ API](physics/scan_cpp_api.md)); constants and unit conversions; the cost metric |
 | `render.hpp` | headless PNG snapshots of a scene ([renderer](render.md)) |

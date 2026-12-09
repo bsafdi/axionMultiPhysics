@@ -42,6 +42,14 @@ Main entry points
 ``evaluate_block``       Br, Bz, psi exactly as the solver interpolates the block
 ``accuracy_report``      block (as interpolated) versus raw samples
 
+General kinds (3D: a uniform field or a grid about a placed axis, loops, dipoles, a 3D grid of A, sums):
+
+``loop_field``           B and A of a circular loop (the engine's closed form)
+``dipole_field``         B and A of a point dipole
+``coil_loops``           a thick coil as a ``sum`` of loops at quadrature points of its cross-section
+``A_from_B_grid``        a ``grid_A`` block from B-only data on a box (homotopy formula), with its checks
+``evaluate_background``  B and A of any block, exactly as the engines evaluate it
+
 SI units throughout (metres, tesla, Wb/rad for psi).
 """
 from __future__ import annotations
@@ -69,6 +77,11 @@ __all__ = [
     "evaluate_block",
     "flux_function",
     "accuracy_report",
+    "loop_field",
+    "dipole_field",
+    "coil_loops",
+    "A_from_B_grid",
+    "evaluate_background",
 ]
 
 
@@ -553,3 +566,247 @@ def accuracy_report(block: dict, r, z, Br, Bz, reference_psi: Callable | None = 
         dp = (evaluate_block(block, r[m], z[m] + h)["psi"] - evaluate_block(block, r[m], z[m] - h)["psi"]) / (2 * h)
         rep["max_Br_from_psi_minus_Br_T"] = float(np.max(np.abs(-dp / r[m] - e["Br"][m])))
     return rep
+
+
+# ---------------------------------------------------------------- general kinds (loops, dipoles, grid_A, sums)
+# The closed forms the engine evaluates (cpp/src/background_sources.cpp), in numpy, and builders of design blocks of
+# the general kinds (docs/design_format.md, "Background field"). B in tesla, A in T m, lengths in metres.
+_MU0 = 1.25663706212e-6  # the engine's mu0 (CODATA 2018)
+
+
+def _frame(center, axis, X):
+    """(e3, z', rho_vec, rho) of points X (n, 3) about the line through `center` along `axis`."""
+    e3 = np.asarray(axis, float)
+    e3 = e3 / np.linalg.norm(e3)
+    d = np.atleast_2d(np.asarray(X, float)) - np.asarray(center, float)
+    zp = d @ e3
+    rv = d - zp[:, None] * e3
+    return e3, zp, rv, np.linalg.norm(rv, axis=1)
+
+
+def _agm(kc, k2):
+    """K and S = sum_{n>=1} 2^n c_n^2 of the arithmetic-geometric mean from kc (complementary modulus) and k^2."""
+    c = k2 / (2.0 * (1.0 + kc))
+    a, b = 0.5 * (1.0 + kc), np.sqrt(kc)
+    S = 2.0 * c * c
+    p = 2.0
+    for _ in range(40):
+        if np.all(c * c < 1e-34):
+            break
+        a1 = 0.5 * (a + b)
+        b = np.sqrt(a * b)
+        c = c * c / (4.0 * a1)
+        a = a1
+        p *= 2.0
+        S = S + p * c * c
+    return 0.5 * np.pi / a, S
+
+
+def loop_field(center, axis, radius: float, ampere_turns: float, x) -> tuple[np.ndarray, np.ndarray]:
+    """B and A (each (n, 3)) of a filamentary circular loop (the `loop` kind): current `ampere_turns`, right-handed about
+    `axis`, at the points x (n, 3). The arithmetic-geometric-mean form of the engine (no cancellation near the axis);
+    on the wire the distance is clamped at 1e-12 radii."""
+    a, I = float(radius), float(ampere_turns)
+    e3, zp, rv, rho = _frame(center, axis, x)
+    dd = a - rho
+    al2 = np.maximum(dd * dd + zp * zp, 1e-24 * a * a)
+    be2 = (a + rho) ** 2 + zp * zp
+    be = np.sqrt(be2)
+    k2 = 4.0 * a * rho / be2
+    K, S = _agm(np.sqrt(al2 / be2), k2)
+    s = a * a + rho * rho + zp * zp
+    psi = _MU0 * I / (4.0 * np.pi) * be * K * S
+    pref = _MU0 * I / (2.0 * np.pi) * K / (al2 * be)
+    safe = np.where(rho > 0, rho, 1.0)
+    Brho = np.where(rho > 0, pref * zp * (4.0 * a * a * rho / be2 - s * S / (2.0 * safe)), 0.0)
+    Bz = pref * (2.0 * a * dd - (dd * (a + rho) - zp * zp) * (k2 + S) * 0.5)
+    B = Bz[:, None] * e3 + np.where(rho > 0, Brho / safe, 0.0)[:, None] * rv
+    A = np.where(rho > 0, psi / safe ** 2, 0.0)[:, None] * np.cross(e3, rv)
+    return B, A
+
+
+def dipole_field(center, moment, x) -> tuple[np.ndarray, np.ndarray]:
+    """B and A (each (n, 3)) of a point dipole of moment `moment` (A m^2) at `center` (the `dipole` kind)."""
+    m = np.asarray(moment, float)
+    r = np.atleast_2d(np.asarray(x, float)) - np.asarray(center, float)
+    rn = np.maximum(np.linalg.norm(r, axis=1), 1e-12)  # metres (a dipole in the meshed domain is refused)
+    k = _MU0 / (4.0 * np.pi)
+    mr = r @ m
+    B = k * (3.0 * mr[:, None] * r / rn[:, None] ** 2 - m) / rn[:, None] ** 3
+    A = k * np.cross(m, r) / rn[:, None] ** 3
+    return B, A
+
+
+def coil_loops(center, axis, r_inner: float, r_outer: float, length: float, ampere_turns: float,
+               n_r: int = 4, n_z: int = 16) -> dict:
+    """A `sum` block of loops that represents a thick coil of rectangular cross-section (radii r_inner to r_outer,
+    length `length` along `axis` about `center`, total `ampere_turns` uniformly distributed): loops at the
+    Gauss-Legendre points of the cross-section (n_r x n_z, at most 256), the weights as currents. Away from the winding
+    its field converges exponentially in n_r and n_z to the coil's; inside the winding it is not the coil's."""
+    if n_r * n_z > 256:
+        raise ValueError("a background sum takes at most 256 terms: lower n_r * n_z")
+    if not (0 < r_inner < r_outer) or not length > 0:
+        raise ValueError("need 0 < r_inner < r_outer and length > 0")
+    e3 = np.asarray(axis, float) / np.linalg.norm(axis)
+    c = np.asarray(center, float)
+    xr, wr = np.polynomial.legendre.leggauss(int(n_r))
+    xz, wz = np.polynomial.legendre.leggauss(int(n_z))
+    terms = []
+    for r, w1 in zip(0.5 * (r_inner + r_outer) + 0.5 * (r_outer - r_inner) * xr, wr):
+        for z, w2 in zip(0.5 * length * xz, wz):
+            terms.append({"type": "loop", "center": [float(v) for v in c + z * e3], "axis": [float(v) for v in e3],
+                          "radius": float(r), "ampere_turns": float(ampere_turns) * float(w1) * float(w2) / 4.0})
+    return {"type": "sum", "terms": terms}
+
+
+class _Hermite1D:
+    """The engine's C1 cubic Hermite interpolant along one axis (background_sources.cpp, Axis1D): slopes at the nodes
+    from the five-point Lagrange polynomials (window shifted at the ends; all nodes when fewer than five)."""
+
+    def __init__(self, x):
+        self.x = np.asarray(x, float)
+        n = len(self.x)
+        if n < 2 or np.any(np.diff(self.x) <= 0):
+            raise ValueError("grid nodes must increase strictly, at least two per axis")
+        self.w = w = min(5, n)
+        self.lo = np.array([min(max(i - 2, 0), n - w) for i in range(n)])
+        self.s = np.zeros((n, w))
+        for i in range(n):
+            idx = range(self.lo[i], self.lo[i] + w)
+            for kk, k in enumerate(idx):
+                if k == i:
+                    self.s[i, kk] = sum(1.0 / (self.x[i] - self.x[m]) for m in idx if m != i)
+                else:
+                    num = np.prod([self.x[i] - self.x[m] for m in idx if m not in (k, i)])
+                    den = np.prod([self.x[k] - self.x[m] for m in idx if m != k])
+                    self.s[i, kk] = num / den
+
+    def weights(self, q):
+        """first (n,), W, D (n, 6): value and derivative weights over the nodes first .. first + 5 (zero-padded),
+        and the inside mask."""
+        q = np.asarray(q, float)
+        n = len(self.x)
+        inside = (q >= self.x[0]) & (q <= self.x[-1])
+        i = np.clip(np.searchsorted(self.x, q, side="right") - 1, 0, n - 2)
+        h = self.x[i + 1] - self.x[i]
+        t = (q - self.x[i]) / h
+        h00, h01, h10, h11 = 2 * t ** 3 - 3 * t ** 2 + 1, -2 * t ** 3 + 3 * t ** 2, t ** 3 - 2 * t ** 2 + t, t ** 3 - t ** 2
+        d00, d01, d10, d11 = 6 * t ** 2 - 6 * t, -6 * t ** 2 + 6 * t, 3 * t ** 2 - 4 * t + 1, 3 * t ** 2 - 2 * t
+        first = np.minimum(self.lo[i], self.lo[i + 1])
+        W = np.zeros((len(q), 6))
+        D = np.zeros((len(q), 6))
+        rows = np.arange(len(q))
+        np.add.at(W, (rows, i - first), h00)
+        np.add.at(W, (rows, i + 1 - first), h01)
+        np.add.at(D, (rows, i - first), d00 / h)
+        np.add.at(D, (rows, i + 1 - first), d01 / h)
+        for kk in range(self.w):
+            a = self.lo[i] + kk - first
+            b = self.lo[i + 1] + kk - first
+            np.add.at(W, (rows, a), h * h10 * self.s[i, kk])
+            np.add.at(W, (rows, b), h * h11 * self.s[i + 1, kk])
+            np.add.at(D, (rows, a), d10 * self.s[i, kk])
+            np.add.at(D, (rows, b), d11 * self.s[i + 1, kk])
+        return first, W, D, inside
+
+
+class _TricubicGrid:
+    """Values f[c] (shape (nz, ny, nx)) on a box, interpolated by the tensor product of _Hermite1D: values and the
+    gradient (zero outside the box)."""
+
+    def __init__(self, x, y, z, comps):
+        self.ax = [_Hermite1D(x), _Hermite1D(y), _Hermite1D(z)]
+        self.f = [np.asarray(c, float).reshape(len(z), len(y), len(x)) for c in comps]
+
+    def eval(self, P, chunk: int = 20000):
+        P = np.atleast_2d(np.asarray(P, float))
+        nc = len(self.f)
+        V = np.zeros((len(P), nc))
+        G = np.zeros((len(P), nc, 3))
+        for s0 in range(0, len(P), chunk):
+            Q = P[s0:s0 + chunk]
+            (fx, Wx, Dx, ix), (fy, Wy, Dy, iy), (fz, Wz, Dz, iz) = (a.weights(Q[:, d]) for d, a in enumerate(self.ax))
+            ins = ix & iy & iz
+            dims = [len(a.x) for a in self.ax]
+            for c in range(nc):
+                T = self.f[c]
+                v = np.zeros(len(Q))
+                g = np.zeros((len(Q), 3))
+                for kz in range(6):
+                    jz = np.minimum(fz + kz, dims[2] - 1)
+                    for ky in range(6):
+                        jy = np.minimum(fy + ky, dims[1] - 1)
+                        wzy, dzy, wzdy = Wz[:, kz] * Wy[:, ky], Dz[:, kz] * Wy[:, ky], Wz[:, kz] * Dy[:, ky]
+                        for kx in range(6):
+                            t = T[jz, jy, np.minimum(fx + kx, dims[0] - 1)]
+                            v += wzy * Wx[:, kx] * t
+                            g[:, 0] += wzy * Dx[:, kx] * t
+                            g[:, 1] += wzdy * Wx[:, kx] * t
+                            g[:, 2] += dzy * Wx[:, kx] * t
+                V[s0:s0 + chunk, c] = np.where(ins, v, 0.0)
+                G[s0:s0 + chunk, c] = np.where(ins[:, None], g, 0.0)
+        return V, G
+
+
+def A_from_B_grid(x, y, z, Bx, By, Bz, center=None) -> dict:
+    """A grid_A block from B-only data on a box (nodes x, y, z; arrays flat with index (iz ny + iy) nx + ix), by the
+    homotopy formula A(p) = int_0^1 t B(x0 + t (p - x0)) x (p - x0) dt about the centre x0 (default: the box's
+    centre; it must lie in the box, which is star-shaped about it), 16-point Gauss-Legendre in t on the C1 tricubic
+    interpolant of B. curl A = B for a divergence-free B. The potential is in the Poincare gauge about x0, not the
+    free-space potential of the field's sources, so the block carries "psi": false and no gauge (unspecified): it acts
+    on the static problem and stays out of the pickup flux.
+
+    Returns {"block": the grid_A block, "checks": {"curl_error": max |curl(I A) - B| / max|B| at the cell centres
+    (I the engine's interpolant), "divB_h_over_B": max |div B| h / max|B| of the input at the cell centres}}.
+    Raises ValueError when curl_error > 1e-2 or divB_h_over_B > 1e-2 (the grid is too coarse for the field, or the
+    input is not divergence-free)."""
+    x, y, z = (np.asarray(v, float) for v in (x, y, z))
+    Bgrid = _TricubicGrid(x, y, z, [Bx, By, Bz])
+    lo = np.array([x[0], y[0], z[0]])
+    hi = np.array([x[-1], y[-1], z[-1]])
+    x0 = 0.5 * (lo + hi) if center is None else np.asarray(center, float)
+    if np.any(x0 < lo) or np.any(x0 > hi):
+        raise ValueError("the centre of A_from_B_grid must lie inside the box")
+    Z, Y, X = np.meshgrid(z, y, x, indexing="ij")
+    P = np.stack([X.ravel(), Y.ravel(), Z.ravel()], -1)
+    d = P - x0
+    tq, wq = np.polynomial.legendre.leggauss(16)
+    tq, wq = 0.5 * (tq + 1.0), 0.5 * wq
+    A = np.zeros_like(P)
+    for t, w in zip(tq, wq):
+        Bt = Bgrid.eval(x0 + t * d)[0]
+        A += w * t * np.cross(Bt, d)
+    block = {"type": "grid_A", "x": x.tolist(), "y": y.tolist(), "z": z.tolist(), "Ax": A[:, 0].tolist(),
+             "Ay": A[:, 1].tolist(), "Az": A[:, 2].tolist(), "psi": False,
+             "notes": "built by axionmultiphysics.background.A_from_B_grid (Poincare gauge about "
+                      f"{[float(v) for v in x0]})"}
+    # the checks at the cell centres
+    cx, cy, cz = 0.5 * (x[1:] + x[:-1]), 0.5 * (y[1:] + y[:-1]), 0.5 * (z[1:] + z[:-1])
+    Zc, Yc, Xc = np.meshgrid(cz, cy, cx, indexing="ij")
+    C = np.stack([Xc.ravel(), Yc.ravel(), Zc.ravel()], -1)
+    Bc, GB = Bgrid.eval(C)
+    _, GA = _TricubicGrid(x, y, z, [A[:, 0], A[:, 1], A[:, 2]]).eval(C)
+    curlA = np.stack([GA[:, 2, 1] - GA[:, 1, 2], GA[:, 0, 2] - GA[:, 2, 0], GA[:, 1, 0] - GA[:, 0, 1]], -1)
+    bmax = max(float(np.max(np.linalg.norm(Bc, axis=1))), 1e-300)
+    h = float(max(np.max(np.diff(x)), np.max(np.diff(y)), np.max(np.diff(z))))
+    checks = {"curl_error": float(np.max(np.linalg.norm(curlA - Bc, axis=1))) / bmax,
+              "divB_h_over_B": float(np.max(np.abs(GB[:, 0, 0] + GB[:, 1, 1] + GB[:, 2, 2]))) * h / bmax}
+    if checks["curl_error"] > 1e-2:
+        raise ValueError(f"A_from_B_grid: curl A differs from B by {checks['curl_error']:.3g} of max|B| at the cell "
+                         "centres: the grid is too coarse for the field (the error falls as h^3)")
+    if checks["divB_h_over_B"] > 1e-2:
+        raise ValueError(f"A_from_B_grid: the input B has max |div B| h / max|B| = {checks['divB_h_over_B']:.3g}: it "
+                         "is not a vacuum field sampled finely enough, so no potential reproduces it")
+    return {"block": block, "checks": checks}
+
+
+def evaluate_background(block: dict, x) -> tuple[np.ndarray, np.ndarray]:
+    """B and A (each (n, 3)) of any background block at the points x (n, 3), exactly as the engines evaluate it (the
+    C++ evaluator; the block is checked as a design's `background`)."""
+    import json as _json
+
+    from . import _core
+
+    P = np.atleast_2d(np.asarray(x, float))
+    out = np.asarray(_core.background_eval(_json.dumps(block), P.ravel().tolist())).reshape(len(P), 6)
+    return out[:, :3], out[:, 3:]

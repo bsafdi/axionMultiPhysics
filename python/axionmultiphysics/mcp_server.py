@@ -9,6 +9,9 @@ Designs live as JSON files in <workspace>/designs/<name>.json; solves write
 returns JSON; errors carry 'where' and 'hint' so the agent can fix the input,
 and 'code' and 'details' when the error has them (the same four attributes as the exception).
 
+A design that names a magnetic-law plug-in (a shared library) is refused by every tool unless the server was started
+with ``--accept-plugin-designs``; even then the server never loads a plug-in (solving such a design is refused).
+
 Solves, sweeps and optimizations run in a worker subprocess
 (``axionmultiphysics._mcp_worker``): they report MCP progress notifications while they
 run, can be cancelled with ``cancel_job`` (or by the client's
@@ -77,7 +80,13 @@ Physics conventions (SI unless stated)
 - Geometry is axisymmetric in the (r, z) half-plane, r >= 0, metres.  Lengths may be
   expressions of named parameters.  Later regions override earlier ones where they overlap.
 - Materials: vacuum/air, winding (stranded coil, vacuum-like), nb/superconductor (Meissner),
-  copper/conductor (transparent to static field, perfect conductor at RF; builtin copper R_s: anomalous skin, RRR 100; copper_classical: classical skin), iron (warm, B-H law).
+  copper/conductor (transparent to static field, perfect conductor at RF; builtin copper R_s: anomalous skin, RRR 100; copper_classical: classical skin), iron (built-in soft iron; your own soft-magnetic materials take {"kind": "soft_magnetic"}, whose older name "iron" is still accepted; warm, B-H law: "knee", a legacy table, or an object law "bh": {"law": <kind>, ...}: a table {"law": "table", "H_A_m": [...], "B_T" | "M_A_m" | "J_T": [...]} or an analytic, expression, temperature or effective law (docs/design_format.md), checked with codes; its pickup problems use "small_signal": {"model": "differential" (default, the tangent at the static field; an upper bound under bias unless the data are reversible) | "secant" | "reversible" (with measured mu_r_parallel/mu_r_transverse, equal at B = 0)}, reported in pickup.small_signal; near saturation solve at order 2 and check convergence; with windings, static.inductance gives the incremental and apparent inductances; a fullwave sweep through an object law needs "reversible" data whose f_Hz rows cover every swept frequency (about 5 per decade on a relaxation, 16 Q per decade around a resonance line of quality Q; else law.reversible_data_required; eigenmodes through it are refused) and then uses its complex bias tensor at the sweep frequency, reported in fullwave.small_signal).
+  material_report(name, material) is the law report of a soft_magnetic material of a saved design: its initial
+  permeability, saturation polarization, a sample of the curve, its checks, findings and assumptions (B_T=[...]
+  evaluates the law).
+  A plug-in law ("bh": {"law": "plugin", "library": ...}, a compiled shared library) is never loaded here: put_design
+  accepts it, material_report says "deferred", and solve_design (like every tool here) refuses it with
+  law.plugin_not_allowed. Loading a plug-in runs its code; only the user's own command line or Python session does that.
 - Windings: type 'azimuthal' (solenoid/CORE coil) or 'poloidal' (toroidal winding, ring-shaped
   region).  Pickup: 'azimuthal' (slit superconducting sheath, toroid) or 'poloidal' (readout
   port region spanning a gap between conductors: coax, CORE neck).
@@ -86,9 +95,21 @@ Physics conventions (SI unless stated)
 - Check superconductor surface fields against Nb limits (~86 mT with margin, 172 mT bare)
   after scaling to the requirement (benchmarks[*].superconductor_surface_regular_at_req_T; set
   cost.sc_wall_cap / cost.B_peak_cap to have caps checked and penalised in optimize).
-- Iron is nonlinear (B-H law) in static fields; RF problems use its secant permeability.
+- A soft_magnetic material is nonlinear (B-H law) in static fields. The pickup problems (L_p, Psi, pickup.losses)
+  take a legacy law ("knee", a legacy table) at its secant permeability at the static field and an object law through
+  its small_signal model (above; by default its tangent); overview of magnetic materials:
+  docs/guides/magnetic_materials.md. With a background field (axisymmetric and 3D designs) the law is taken at the
+  total field and the stored energy is not defined:
+  W_mag, g and the cost are null (finding static.energy_undefined) and the cost metrics refuse such a design; read
+  `findings` for the background checks (background.*) and, in 3D, static.gauge_bias.
 - Persistent circuits ({"type": "persistent", "flux_linkage": total linkage}) model passive
-  cancellation coils; a background field ({"type": "uniform"|"grid"}) models an external magnet.
+  cancellation coils; a background field ({"type": "uniform"|"grid"}) models an external magnet. In 3D
+  it can also be a loop, a dipole, a uniform field or grid about any axis, a 3D grid of A ("grid_A") or a
+  "sum"; the pickup flux then gains an exterior term (checks.Psi_exterior: its fraction says how much of Psi
+  rests on the field outside the domain). A uniform field off the z axis needs "center" (a point on its
+  magnet's axis) and a grid_A "gauge": "free_space" to enter Psi, or "psi": false on the term
+  (background.psi_not_established otherwise). The axisymmetric engine takes only backgrounds axisymmetric
+  about z; full wave only the uniform field and the grid about z.
 - Regions can be switched by a parameter: "enabled": "iron_t" (CORE iron caps).
 - Conductors: give a winding "conductor": "nbti" | "nb3sn" | "rebco" (or your own under the design's
   "conductors") and solve_design reports its critical-current margins: engineering and superconductor
@@ -116,7 +137,15 @@ Physics conventions (SI unless stated)
 - 3D: make_3d(name) revolves an axisymmetric design into a full 3D design (or write one with
   "symmetry": "3d" and OpenCASCADE solids). solve_design/render_design work the same; 3D scenes
   show a quarter cutaway with the field on the two cut planes.
-- Forces: per winding Fz and the hoop load per radian; per superconductor the Maxwell pressure.
+- Forces: per winding Fz and the hoop load per radian; per superconducting body and per isolated magnetic region the
+  volume (eggshell) form of the Maxwell stress over a vacuum layer around it (`method` says so; the surface integral
+  when the body touches another source of stress); a magnetic body in contact with another magnetic body gets the
+  gap-opening force (the virtual gap: `contact` per neighbour, with the parts by each side's H_t as an error bar).
+  Touching bodies (superconducting and magnetic) form `clusters`: their total by the volume form around the cluster
+  is reliable, the per-body split an estimate (`residual_relative`; warning `forces.contact_split` above 1 %; a
+  superconductor on magnetic material does not get its closing-gap force). With a background or a persistent
+  circuit, `interaction_potential_J` is the force potential (minus its derivative under a rigid shift is the force at
+  fixed currents, linkages and fluxoids); without a background, magnetic designs report `coenergy_J`.
   For a powered azimuthal winding, Fz_self_N is the numerical self-force (exactly zero in theory,
   so it is the error bar on Fz_N) and Fz_excluding_self_N is the force from every other source --
   the number to quote for a linear design.  forces.closure is the Newton's-third-law sum over all
@@ -135,7 +164,15 @@ Physics conventions (SI unless stated)
   cancel_job(job_id) stops it (cancel_job() stops everything).  Cancelling the MCP request itself
   also kills the worker.
 ALWAYS read `warnings` and `checks` in the solve result: Newton non-convergence, circuit
-residuals, sharp-corner peaks and approximations are reported there, never silently.
+residuals, sharp-corner peaks and approximations are reported there, never silently.  A static
+nonlinear (soft_magnetic) solve that did not converge still returns ok, with `status` "not_converged" and
+`reason` (iteration_cap, line_search_collapsed, linear_solve_failed, law_not_finite,
+continuation_step_underflow) or, for a solve that converged beyond an object B-H table declared out_of_range
+"error", with `status` "law_out_of_range" (`reason` the same, `converged` true in the record), and every derived block
+marked: do not quote such numbers; the design key
+solver.static (initial_guess, continuation, newton_rtol, max_iterations, gauge_refresh; 3D linear: the
+options of the linear solves inside Newton, a cost and not an accuracy setting) changes how it is
+solved, and static.nonlinear in the results says what happened.
 Results are only as good as the mesh: compare order 2 vs 3 (solve_design(order=3)) before
 quoting numbers.  Sharp convex corners on superconductors give peak fields that grow under
 refinement (flagged; fields.superconductor_surface_regular_T excludes them): use fillets.
@@ -150,6 +187,33 @@ GUIDE = GUIDE + _MODULES_GUIDE
 server = MCPServer(name="axionmultiphysics", title="axionMultiPhysics detector design", version=axmp.version(), instructions=GUIDE)
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$")   # no leading dot: no "..", no hidden files
+
+# A design that names a magnetic-law plug-in names a shared library that whoever wrote the design chose, and the user's
+# own later `axmp solve` with plug-ins enabled would run it: every tool refuses such a design unless the server process
+# was started with --accept-plugin-designs (main(); a caller of the tools cannot set it). The server never loads one.
+_PLUGIN_DESIGNS = {"accepted": False}
+
+
+class _PluginDesignRefused(Exception):
+    code = "law.plugin_not_allowed"
+
+    def __init__(self, material: str, library: str):
+        self.where = f"/materials/{material}/bh"
+        self.hint = ("This MCP server does not take designs that name a magnetic-law plug-in (a shared library); start "
+                     "it with --accept-plugin-designs to store and inspect them. It never loads a plug-in: solve such a "
+                     "design yourself from the command line, after checking the library.")
+        self.details = {"material": material, "library": library}
+        super().__init__(f"the material '{material}' names the magnetic-law plug-in {library!r}, which this MCP server "
+                         f"does not accept [at {self.where}] Hint: {self.hint}")
+
+
+def _refuse_plugin_designs(doc: dict) -> None:
+    if _PLUGIN_DESIGNS["accepted"] or not isinstance(doc, dict):
+        return
+    for name, m in (doc.get("materials") or {}).items():
+        bh = m.get("bh") if isinstance(m, dict) else None
+        if isinstance(bh, dict) and bh.get("law") == "plugin":
+            raise _PluginDesignRefused(str(name), str(bh.get("library", "")))
 
 
 _err = error_payload
@@ -166,10 +230,13 @@ def _load(name: str) -> axmp.Design:
     if not p.exists():
         have = sorted(x.stem for x in DESIGNS.glob("*.json"))
         raise FileNotFoundError(f"no design named {name!r}; existing designs: {have}")
-    return axmp.load(p)
+    d = axmp.load(p)
+    _refuse_plugin_designs(d.doc)
+    return d
 
 
 def _save(name: str, d: axmp.Design) -> dict:
+    _refuse_plugin_designs(d.doc)
     d.doc["name"] = name
     info = d.validate()
     DESIGNS.mkdir(parents=True, exist_ok=True)
@@ -388,6 +455,20 @@ def put_design(name: str, design: dict) -> dict:
 
 
 @server.tool()
+def material_report(name: str, material: str, B_T: list[float] | None = None) -> dict:
+    """The law report of a material of a saved design: the B-H law of a material of kind soft_magnetic (kind, form,
+    details), its initial relative permeability and saturation polarization, a sample of the curve (B = 0 and 401 points
+    from 1e-4 to 10 times its scale), the extremes of its secant and differential permeabilities, its checks, the
+    design's findings at the material and the assumptions of a single-valued curve. `B_T`: |B| values (T) at which the
+    law is also evaluated (H, dH/dB, energy density). Returns {"ok": true, "report": ...}. No solve. A plug-in law is
+    not loaded: its report is the plug-in object with "status": "deferred"."""
+    try:
+        return {"ok": True, "report": _load(name).material_report(material, B_T=B_T)}
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@server.tool()
 def set_parameters(name: str, parameters: dict[str, Any], save_as: str | None = None) -> dict:
     """Change parameters of a saved design (numbers or expressions); validates and saves.
     save_as: write the changed design under this new name and leave `name` unchanged (a variant)."""
@@ -483,6 +564,7 @@ async def solve_design(name: str, ctx: Context, order: int = 0, scene: bool = Tr
     force_samples: samples per body in forces.distributions (0 = net forces and the closure check
     only).  The merge preserves the integral, so the net forces never depend on it; it sets how
     finely the distributed load is resolved and how big results.json gets.
+    A design with a magnetic-law plug-in is refused (law.plugin_not_allowed): this server never loads plug-ins.
     Runs in a worker subprocess: it reports progress and can be stopped with cancel_job."""
     try:
         d = _load(name)
@@ -565,7 +647,7 @@ async def optimize(name: str, free: dict[str, list[float]], ctx: Context, metric
                    benchmark: str = "optimistic", max_evals: int = 40, save_as: str | None = None) -> dict:
     """Minimize a metric over parameters within bounds (bounded Powell).
     free: {parameter: [low, high]}.  metric: 'cost_optimal' (cost at the cost-optimal size,
-    iron-free designs), 'cost', 'W' (stored energy at requirement) or 'minus_g'.
+    designs without a soft-magnetic material), 'cost', 'W' (stored energy at requirement) or 'minus_g'.
     Cost metrics are penalised when the design's cost.sc_wall_cap or cost.B_peak_cap is exceeded.
     Saves the best design as `save_as` (default <name>_opt).
     Runs in a worker subprocess: it reports progress per evaluation and cancel_job stops it."""
@@ -595,8 +677,8 @@ async def sensitivities(name: str, ctx: Context, parameters: list[str] | None = 
     worth changing and in which direction. `parameters` defaults to all of them, `quantities` to
     Psi, L_p, W_mag, F and cost; available quantities are listed by list_objectives (cost-like ones
     accept a benchmark, e.g. 'cost:optimistic').  method: 'adjoint' (default; axisymmetric linear
-    designs), 'fd_morph' or 'fd_remesh' (finite differences; the only option for nonlinear iron or
-    for parameters that switch regions on and off).
+    designs), 'fd_morph' or 'fd_remesh' (finite differences; the only option for a nonlinear
+    soft-magnetic material or for parameters that switch regions on and off).
     Runs in a worker subprocess: it reports progress and can be stopped with cancel_job."""
     try:
         d = _load(name)
@@ -665,8 +747,8 @@ async def optimize_global(name: str, free: dict[str, list[Any]], ctx: Context, o
     landscape may have several minima or no good starting point is known; it is deterministic for a
     seed (each evaluation runs on one OpenMP thread).  workers > 1 solves each generation in parallel.
     The best point is polished with the adjoint optimizer when the design is linear, else with bounded
-    Powell.  Works for nonlinear iron: the amplitude parameter NI is solved for F = F_req at every point
-    (about 3 solves per point).  Saves the best design as
+    Powell.  Works for nonlinear soft-magnetic materials: the amplitude parameter NI is solved for F = F_req at every
+    point (about 3 solves per point).  Saves the best design as
     `save_as` (default <name>_opt).  Runs in a worker subprocess (progress per generation; cancel_job
     stops it)."""
     try:
@@ -769,7 +851,15 @@ def start_viewer(port: int = 8765) -> dict:
         return _err(e)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="python -m axionmultiphysics.mcp_server",
+                                 description="The axionMultiPhysics MCP server (stdio).")
+    ap.add_argument("--accept-plugin-designs", action="store_true",
+                    help="store and inspect designs that name a magnetic-law plug-in (the server never loads one)")
+    args = ap.parse_args(argv)
+    _PLUGIN_DESIGNS["accepted"] = bool(args.accept_plugin_designs)
     DESIGNS.mkdir(parents=True, exist_ok=True)
     RUNS.mkdir(parents=True, exist_ok=True)
     JOBDIR.mkdir(parents=True, exist_ok=True)

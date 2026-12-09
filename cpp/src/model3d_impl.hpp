@@ -5,6 +5,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -154,6 +155,29 @@ inline mfem::Vector stored_diagonal(mfem::HypreParMatrix& A) {
   return diag;
 }
 
+// Extra terms of the 3D static problem: a client adds its matrix at every site where run_once assembles the operator
+// (the linear operator, the solve cache, the Newton tangent, the operator a Newton step's preconditioner is built on,
+// the initial guess's operator, the tangent of the inductances, the pickup's operator), its residual where the flux
+// form is assembled, and its energy in every mode of the energy functional. Reactions and the gauge-bias estimates
+// inherit the terms through those operators. A member left empty is not called; with no client in
+// Model3D::Impl::operator_terms, nothing is called at any site and no matrix or vector is touched.
+struct OperatorTerms {
+  // The operator in force at a site: the linear reluctivity; the Newton tangent (also at the final state, for the
+  // gauge-bias estimates and the incremental inductances); the initial guess's reluctivity (transparent iron or the
+  // linear guess); the pickup's secant; the pickup's small-signal model of object-form laws; the isotropic secant at the
+  // Newton iterate on which a step's hierarchy is built (preconditioner "secant"; never the operator of a solve).
+  enum Kind { linear = 0, tangent = 1, guess = 2, secant = 3, small_signal = 4, preconditioner = 5 };
+  // Adds the term's matrix of `kind` to the local matrix of a ParBilinearForm on the field space, after Assemble() and
+  // before Finalize() (local DOFs; ParallelAssemble then sums over the ranks).
+  std::function<void(mfem::SparseMatrix& local, int kind)> add_operator;
+  // Adds the term's part of the flux form at u, int F(u) . curl v, to the local vector of a ParLinearForm on the field
+  // space, after Assemble() and before ParallelAssemble().
+  std::function<void(const mfem::ParGridFunction& u, mfem::Vector& local)> add_residual;
+  // This rank's share of the term's energy at u in the energy functional's `mode` (0 linear, 1 stored, 2 the pickup
+  // secant at the static field, 3 the merit, 4 the reaction secant form); the caller sums over the ranks.
+  std::function<double(const mfem::ParGridFunction& u, int mode)> energy;
+};
+
 struct Model3D::Impl {
   std::unique_ptr<mfem::Mesh> serial;
   std::unique_ptr<mfem::ParMesh> pmesh;
@@ -168,8 +192,14 @@ struct Model3D::Impl {
   std::vector<std::string> elem_region;
   std::vector<const spec::Material*> elem_mat;
   std::vector<int> body_static, body_rf;  // element -> body index (-1 none)
-  std::vector<std::unique_ptr<BHLaw>> bh;
-  std::vector<const BHLaw*> elem_bh;
+  std::vector<std::shared_ptr<const MagneticLaw>> laws;  // the law of each material of kind soft_magnetic, by name
+  std::vector<const MagneticLaw*> elem_law;              // per element: its law (nullptr: not iron)
+  std::vector<const BHLaw*> elem_bh;                     // per element: the law's isotropic view, which the kernels evaluate
+  std::map<std::string, const BHLaw*> bh_of_material;    // iron material name -> its law's isotropic view (owned by laws)
+  // false when the static solve ended with law_not_finite at a state where the law is not finite (its drive's first
+  // iterate already beyond the law's finite range): the solves that take the law's tangent or secant at that state
+  // (the gauge-bias estimate, the RF problems) then use the linear values
+  bool static_law_finite = true;
   json mesh_info;
   int sh_attr = -1;
   double sh_R1 = 0, sh_R2 = 0, sh_c[3] = {0, 0, 0};
@@ -222,16 +252,31 @@ struct Model3D::Impl {
   std::vector<std::unique_ptr<mfem::ParFiniteElementSpace>> J_keep_fes;
   std::vector<std::unique_ptr<mfem::ParGridFunction>> J_keep;
   std::unique_ptr<mfem::VectorCoefficient> J_static;
-  // external (background) static field, axisymmetric about the z axis; A_lab holds the reaction field
+  // external (background) static field; A_lab holds the reaction field
   std::unique_ptr<BackgroundField> bg;
   int shell_attr_or(int e_attr) const { return sh_attr > 0 && e_attr == sh_attr; }
-  // background B (and A) at a physical point; zero without a background
+  // the drive factor of a static Newton stage (newton_continuation.hpp): the background is scaled by it during the
+  // stage, and is 1 everywhere else
+  double bg_scale = 1.0;
+  // why the static nonlinear solve did not converge (empty: it converged, or there is none); the same on every rank
+  std::string newton_reason;
+  std::string law_lead;  // with newton_reason "law_out_of_range": the first warning of the marked results
+  // background B (and A) at a physical point (times bg_scale); zero without a background
   void bg_at(const mfem::Vector& x, double B[3], double A[3] = nullptr) const {
     for (int k = 0; k < 3; ++k) {
       B[k] = 0;
       if (A) A[k] = 0;
     }
     if (!bg) return;
+    if (!bg->legacy()) {  // the general kinds in 3D (a legacy background runs the statements below)
+      const double xx[3] = {x(0), x(1), x(2)};
+      bg->eval(xx, B, A);
+      for (int k = 0; k < 3 && bg_scale != 1.0; ++k) {
+        B[k] *= bg_scale;
+        if (A) A[k] *= bg_scale;
+      }
+      return;
+    }
     const double r = std::hypot(x(0), x(1));
     double br = 0, bz = 0;
     bg->B(r, x(2), br, bz);
@@ -243,6 +288,11 @@ struct Model3D::Impl {
       A[0] = -a * x(1) / r;
       A[1] = a * x(0) / r;
     }
+    if (bg_scale != 1.0)
+      for (int k = 0; k < 3; ++k) {
+        B[k] *= bg_scale;
+        if (A) A[k] *= bg_scale;
+      }
   }
   // 3D eigenmodes kept after the full-wave analysis (true-DOF vectors of fes, M-normalized: int eps_r |E|^2 = 1
   // in units of the k^2-scaled pencil; fw_mode_k2 = k^2 = (omega/c)^2 per mode)
@@ -252,6 +302,8 @@ struct Model3D::Impl {
   const mfem::ParMesh* wq_mesh = nullptr;
   long wq_seq = -1, wq_nodes_seq = -1;
   mesh_quality::Summary wq_summary;
+  // extra terms of the static operator, residual and energies (empty: none, and no site calls anything)
+  std::vector<OperatorTerms> operator_terms;
 };
 
 // Collective (every rank, at the same failure): the worst elements of the partitioned mesh, reduced over the ranks

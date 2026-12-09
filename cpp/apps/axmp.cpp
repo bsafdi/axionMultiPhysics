@@ -3,12 +3,16 @@
 //   axmp solve design.json [-o DIR] [--order P] [-v N]   mesh + solve, write DIR/results.json
 //                                                       (3D designs: srun/mpirun -n N axmp solve ... runs on N MPI ranks)
 //     --no-self-force: skip the per-winding vacuum solve that removes the self-force floor
+//     --allow-plugins: load the design's magnetic-law plug-ins ("bh": {"law": "plugin"}), which runs their code; without
+//                      it a design with one is refused (law.plugin_not_allowed). Every other command refuses such a design.
 //     --status-file F: write the summary to F instead of DIR/axmp_status.json
 //   axmp sensitivities design.json [--param P]... [--objective Q]...   adjoint or finite-difference shape sensitivities
 //   axmp validate design.json [--strict] [--mesher M]             check a design, print errors as JSON (a model document: the
 //                                                       report of every finding; --strict fails on an unavailable one)
 //   axmp mesh design.json [-o DIR] [--mesher M] [-v N]   generate the mesh only (DIR/mesh.msh or mesh3d.msh)
 //   axmp resolve design.json                             print the geometry with every expression evaluated
+//   axmp material design.json NAME [--json] [--at B,...] [--repair OUT]   the law report of a soft_magnetic material
+//                                                       (--repair OUT: write the monotone fit of a table to OUT)
 //   axmp explain design.json [--json]                    list the resolved model of a model document (beta)
 //   axmp patch design.json ops.json [-o OUT]             apply an RFC 6902 patch, validate the result (all or nothing)
 //   axmp schema                                          print the design JSON Schema
@@ -23,6 +27,11 @@
 // `axmp solve` also writes that summary (or the success summary) to
 // DIR/axmp_status.json, or to the file named by --status-file, from rank 0: MPI launchers may split or interleave long stdout lines (srun forwards output in
 // 1 KiB messages), and Design.solve(mpi_ranks=N) reads the file first.
+// Exit status of `axmp solve`: 0 solved; 1 refused or failed, nothing solved; 3 solved, but a static nonlinear solve did
+// not converge: the results are written and marked "status": "not_converged", the summary says why ("status",
+// "reason"), and every rank of a 3D solve exits with 3.
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -36,6 +45,7 @@
 #include "axionmultiphysics/adjoint.hpp"
 #include "axionmultiphysics/core.hpp"
 #include "axionmultiphysics/device.hpp"
+#include "axionmultiphysics/materials.hpp"
 #include "axionmultiphysics/model.hpp"
 #include "axionmultiphysics/model3d.hpp"
 #include "axionmultiphysics/model_commands.hpp"
@@ -50,6 +60,7 @@
 #include "axionmultiphysics/spec_model.hpp"
 #include "axionmultiphysics/templates.hpp"
 #include "../src/error_json.hpp"
+#include "../src/model_errors.hpp"
 
 using json = nlohmann::json;
 
@@ -97,6 +108,19 @@ void emit(const json& j, bool root) {
   }
 }
 
+// A solve whose static nonlinear solve did not converge (results marked "status": "not_converged"): its summary keeps
+// "ok": true (the results are written) and gains the status and the reason, and `axmp solve` exits with status 3.
+void add_status(json& summary, const json& res) {
+  if (!res.contains("status")) return;
+  summary["status"] = res["status"];
+  json reason = nullptr;
+  const json& st = res.value("static", json::object());
+  if (st.contains("nonlinear") && st["nonlinear"].contains("reason")) reason = st["nonlinear"]["reason"];
+  else if (st.contains("toroidal") && st["toroidal"].contains("solver") && st["toroidal"]["solver"].contains("reason"))
+    reason = st["toroidal"]["solver"]["reason"];
+  summary["reason"] = reason;
+}
+
 // `text_out`: the file text, for a caller that scans it later (the operations of a patch); `scan`: scan now when the
 // document is a model document (an operations file is scanned by its caller, which knows what it is applied to).
 json read_json(const std::string& path, std::string* text_out = nullptr, bool scan = true) {
@@ -120,14 +144,15 @@ json read_json(const std::string& path, std::string* text_out = nullptr, bool sc
 
 int usage() {
   std::cerr << "usage:\n"
-               "  axmp solve design.json [-o DIR] [--order P] [-v N] [--scene] [--vtu] [--save] [--no-self-force]\n"
-               "                         [--force-samples N] [--status-file F]\n"
+               "  axmp solve design.json [-o DIR] [--order P] [-v N] [--scene] [--vtu] [--save] [--allow-plugins]\n"
+               "                         [--no-self-force] [--force-samples N] [--status-file F]\n"
                "  axmp sensitivities design.json [--param P]... [--objective Q]... [--method adjoint|fd_morph|fd_remesh]\n"
                "                                 [--step S] [--benchmark NAME] [-o DIR] [--order P]\n"
                "  axmp validate design.json [--strict] [--mesher M]\n"
                "  axmp mesh design.json [-o DIR] [--mesher M] [-v N]\n"
                "  axmp boundaries design.json [--json] [--mesh] [-o DIR] [--mesher M]\n"
                "  axmp resolve design.json\n"
+               "  axmp material design.json NAME [--json] [--at B,...] [--repair OUT]\n"
                "  axmp explain design.json [--json]\n"
                "  axmp patch design.json ops.json [-o OUT]\n"
                "  axmp schema\n"
@@ -214,6 +239,143 @@ void print_catalogue(const json& cat, bool all) {
   std::cout << "\nreserved instance ids: " << joined(cat["reserved_ids"]) << "\n";
 }
 
+// ---- axmp material: the law report of a material of kind soft_magnetic (the JSON form is the report object itself)
+std::string g6(double x) {
+  char b[64];
+  std::snprintf(b, sizeof b, "%.6g", x);
+  return b;
+}
+std::string g6(const json& x) { return x.is_number() ? g6(x.get<double>()) : std::string("unknown"); }
+
+std::string material_text(const json& r) {
+  std::string s = "material " + r["material"].get<std::string>() + ": " + r["law"]["kind"].get<std::string>() + " law (" +
+                  r["law"]["form"].get<std::string>() + ")\n";
+  s += "  initial relative permeability: " + g6(r["mu_r_initial"]) + "\n";
+  s += "  saturation polarization: " + g6(r["J_saturation_T"]) + " T (" + r["J_saturation_source"].get<std::string>() + ")\n";
+  const json& B_max = r["law"]["range"]["B_max_T"];
+  s += B_max.is_null() ? std::string("  data: every B (closed form)\n") : "  data: to " + g6(B_max) + " T\n";
+  s += "  largest relative permeability: secant " + g6(r["mu_r_max_secant"]["value"]) + " at " +
+       g6(r["mu_r_max_secant"]["B_T"]) + " T, differential " + g6(r["mu_r_max_differential"]["value"]) + " at " +
+       g6(r["mu_r_max_differential"]["B_T"]) + " T\n";
+  for (const auto& [name, c] : r["checks"].items()) {
+    s += "  check " + name + ": " + (c.contains("result") ? c["result"].get<std::string>() : c.dump());
+    if (c.contains("cut_B_T") && c["cut_B_T"].is_number()) s += " (cut at " + g6(c["cut_B_T"]) + " T)";
+    s += "\n";
+  }
+  for (const auto& f : r["findings"])
+    s += "  " + f["kind"].get<std::string>() + " " + f.value("code", std::string("(no code)")) + ": " +
+         f["error"].get<std::string>() + "\n";
+  if (r.contains("evaluated")) {
+    const json& e = r["evaluated"];
+    for (size_t k = 0; k < e["B_T"].size(); ++k)
+      s += "  at B = " + g6(e["B_T"][k]) + " T: H = " + g6(e["H_A_m"][k]) + " A/m, dH/dB = " + g6(e["dHdB_A_mT"][k]) +
+           " A/(m T), w = " + g6(e["w_J_m3"][k]) + " J/m^3" + (e["extrapolated"][k].get<bool>() ? " (beyond the data)" : "") +
+           "\n";
+  }
+  s += "  assumptions:\n";
+  for (const auto& a : r["assumptions"]) s += "    " + a.get<std::string>() + "\n";
+  return s;
+}
+
+// The values of --at: a comma-separated list of finite numbers >= 0 (tesla); false for anything else.
+bool parse_at(const std::string& text, std::vector<double>& out) {
+  size_t start = 0;
+  while (true) {
+    const size_t end = text.find(',', start);
+    const std::string item = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    if (item.empty()) return false;
+    char* stop = nullptr;
+    const double x = std::strtod(item.c_str(), &stop);
+    if (stop != item.c_str() + item.size() || !std::isfinite(x) || !(x >= 0.0)) return false;
+    out.push_back(x);
+    if (end == std::string::npos) return true;
+    start = end + 1;
+  }
+}
+
+// axmp material design.json NAME --repair OUT: the material's object table parsed as if it carried "repair":
+// "monotone_fit" (a copy of the document; the parser does the fit), written to OUT as an M_A_m table at the user's rows.
+// The design file is never written.
+int material_repair(const json& doc, const std::string& design_file, const std::string& name, const std::string& out) {
+  axmp::spec::require_em_document(doc, "material");
+  json fixed = doc;
+  const json* original = nullptr;
+  if (doc.contains("materials") && doc["materials"].is_object() && doc["materials"].contains(name)) {
+    const json& mj = doc["materials"][name];
+    if (mj.is_object() && mj.contains("bh") && mj["bh"].is_object() && mj["bh"].value("law", json()) == "table") {
+      original = &mj["bh"];
+      fixed["materials"][name]["bh"]["repair"] = "monotone_fit";
+    }
+  }
+  const axmp::spec::Design d = axmp::spec::parse_design(fixed);
+  const json r = axmp::material_report(d, name, {});  // refuses an unknown material and one not of kind soft_magnetic
+  const std::string kind = r["law"]["kind"].get<std::string>(), form = r["law"]["form"].get<std::string>();
+  if (original == nullptr || kind != "table" || form != "object")
+    throw axmp::model::msg::magnetic_not_applicable(
+        "--repair applies to tables: material '" + name + "' has a " + kind + " law (" + form + ")", "/materials/" + name + "/bh",
+        form == "legacy" && kind == "table"
+            ? "--repair fits the magnetization of a table of the object form; write the legacy table as \"bh\": {\"law\": "
+              "\"table\", \"H_A_m\": [...], \"B_T\": [...]} first."
+            : "--repair fits the magnetization of a table (\"bh\": {\"law\": \"table\", ...}); this law needs none.");
+  std::error_code ec;
+  if (std::filesystem::exists(out, ec) && std::filesystem::equivalent(out, design_file, ec))
+    throw axmp::Error("--repair would overwrite the design file '" + design_file + "'", "",
+                      "Name another file: the design is never changed by axmp material.");
+  const axmp::spec::BHCurve& c = d.materials.at(name).bh;
+  const auto off = static_cast<std::ptrdiff_t>(c.origin_added ? 1 : 0);
+  const std::vector<double> H(c.rows_H.begin() + off, c.rows_H.end()), M(c.rows_M.begin() + off, c.rows_M.end());
+  const double change = c.below_vacuum.value("largest_change_A_m", 0.0);
+  const int changed = c.below_vacuum.value("rows_changed", 0);
+  json t = *original;
+  for (const std::string& k : {std::string("resolution"), std::string("repair"), c.input}) t.erase(k);
+  t["H_A_m"] = H;
+  t["M_A_m"] = M;
+  const std::string source = original->value("source", std::string());
+  t["source"] = (source.empty() ? std::string() : source + "; ") +
+                "monotone fit of M (isotonic, least squares) by axmp material --repair, largest change " + g6(change) + " A/m";
+  std::ofstream f(out);
+  if (!f) throw axmp::Error("cannot write '" + out + "'");
+  f << t.dump(2) << "\n";
+  f.close();
+  if (!f) throw axmp::Error("cannot write '" + out + "'");
+  std::cout << json{{"ok", true}, {"written", out}, {"rows_changed", changed}, {"largest_change_A_m", change}}.dump() << "\n";
+  return 0;
+}
+
+// axmp material design.json NAME [--json] [--at B,...] [--repair OUT]; returns the exit status (2: a usage error)
+int material_command(const std::vector<std::string>& a) {
+  bool as_json = false, repair = false;
+  std::vector<double> at;
+  std::string file, name, out;
+  for (size_t i = 1; i < a.size(); ++i) {
+    if (a[i] == "--json") {
+      as_json = true;
+    } else if (a[i] == "--at") {
+      if (i + 1 >= a.size() || !parse_at(a[++i], at)) return usage();
+    } else if (a[i] == "--repair") {
+      if (i + 1 >= a.size() || a[i + 1].empty()) return usage();
+      out = a[++i];
+      repair = true;
+    } else if (!a[i].empty() && a[i][0] == '-') {
+      return usage();
+    } else if (file.empty()) {
+      file = a[i];
+    } else if (name.empty()) {
+      name = a[i];
+    } else {
+      return usage();
+    }
+  }
+  if (file.empty() || name.empty()) return usage();
+  const json doc = read_json(file);
+  axmp::spec::require_em_document(doc, "material");
+  if (repair) return material_repair(doc, file, name, out);
+  const json r = axmp::material_report(axmp::spec::parse_design(doc), name, at);
+  if (as_json) std::cout << r.dump(2) << "\n";
+  else std::cout << material_text(r);
+  return 0;
+}
+
 // axmp physics [--json] [--type T] [--routes] [--all]; returns the exit status (2: a usage error)
 int physics_command(const std::vector<std::string>& a) {
   bool as_json = false, routes = false, all = false;
@@ -243,6 +405,7 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (cmd == "physics") return physics_command(a);
+    if (cmd == "material") return material_command(a);
     if (cmd == "requirement") {
       std::vector<std::string> names = {"optimistic", "conservative", "conservative_solenoid"};
       for (size_t i = 1; i + 1 < a.size(); ++i) if (a[i] == "--benchmark") names = {a[i + 1]};
@@ -364,10 +527,7 @@ int main(int argc, char** argv) {
         return report["ok"].get<bool>() ? 0 : 1;
       }
       auto d = axmp::spec::parse_design(doc);
-      std::cout << json{{"ok", true}, {"name", d.name}, {"regions", d.regions.size()}, {"curves", d.curves.size()},
-                        {"windings", d.windings.size()}}
-                       .dump(2)
-                << "\n";
+      std::cout << axmp::spec::validate_json(d, true).dump(2) << "\n";
       return 0;
     }
     if (cmd == "boundaries") {
@@ -431,6 +591,7 @@ int main(int argc, char** argv) {
         else if (a[i] == "--vtu") want_vtu = true;
         else if (a[i] == "--save") want_save = true;
         else if (a[i] == "--no-self-force") o.winding_self_force = false;
+        else if (a[i] == "--allow-plugins") o.allow_plugins = true;  // the only switch: no environment variable sets it
         else if (a[i] == "--force-samples" && i + 1 < a.size()) o.force_samples = std::stoi(a[++i]);
         else if (a[i] == "--status-file" && i + 1 < a.size()) status_file() = a[++i];
         else return usage();
@@ -468,10 +629,18 @@ int main(int argc, char** argv) {
         }
         if (want_vtu) model.write_paraview(o.workdir + "/paraview");  // collective, one piece per rank
         if (want_save) model.save(o.workdir + "/fields");            // rank 0 writes the gathered fields
-        if (root)
-          emit(json{{"ok", true}, {"results", o.workdir + "/results.json"}, {"coupling", res["coupling"]},
-                    {"benchmarks", res["benchmarks"]}, {"warnings", res["warnings"]}}, true);
-        return 0;
+        // the status is marked on every rank from a reduced flag (Model3D::run): every rank exits with the same status
+        const bool solved_not_converged = res.contains("status");
+        if (root) {
+          json summary = {{"ok", true}, {"results", o.workdir + "/results.json"}, {"coupling", res["coupling"]},
+                          {"benchmarks", res["benchmarks"]}, {"warnings", res["warnings"]}};
+          add_status(summary, res);
+          emit(summary, true);
+        }
+        // every rank leaves after rank 0 has written the outputs: a launcher may stop the ranks that are still running
+        // when one exits with a status that is not 0 (measured: rank 0 stopped before its exit status was taken)
+        if (solved_not_converged) axmp::mpi_barrier();
+        return solved_not_converged ? 3 : 0;
       }
       // axisymmetric designs run on one process: under a multi-rank launch only rank 0 works (the others would
       // write the same files)
@@ -492,8 +661,9 @@ int main(int argc, char** argv) {
       if (want_vtu) model.write_vtu(o.workdir + "/fields.vtu");
       json summary = {{"ok", true}, {"results", o.workdir + "/results.json"}, {"coupling", res["coupling"]},
                       {"benchmarks", res["benchmarks"]}, {"warnings", res["warnings"]}};
+      add_status(summary, res);
       emit(summary, true);
-      return 0;
+      return res.contains("status") ? 3 : 0;
     }
     if (cmd == "sensitivities") {
       axmp::sens::Options so;

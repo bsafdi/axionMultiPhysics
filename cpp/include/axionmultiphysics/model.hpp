@@ -51,6 +51,10 @@ struct SolveOptions {
   // Generate the mesh (workdir/mesh.msh or workdir/mesh3d.msh, with *_in.json and *_info.json) and stop:
   // no solve.  Used by `axmp mesh` and the COMSOL export (docs/comsol_export.md).
   bool mesh_only = false;
+  // Load the design's magnetic-law plug-ins ("bh": {"law": "plugin"}). Loading a plug-in runs its code, so only an
+  // explicit switch sets this (`axmp solve --allow-plugins`, Design.solve(allow_plugins=True)); every other entry point
+  // leaves it false, and a design with a plug-in law is then refused (law.plugin_not_allowed) before meshing.
+  bool allow_plugins = false;
 };
 
 class AxiModel {
@@ -102,7 +106,8 @@ class AxiModel {
   // the mesh get NaN.
   struct MechSample {
     double ur = 0, uz = 0;                      // displacement [m]
-    double s_rr = 0, s_zz = 0, s_tt = 0, s_rz = 0, von_mises = 0;  // stress [Pa]
+    double s_rr = 0, s_zz = 0, s_tt = 0, s_rz = 0, von_mises = 0;  // total stress [Pa]
+    double tau_rr = 0, tau_zz = 0, tau_tt = 0, tau_rz = 0;  // its interior magnetic part [Pa] (0 outside magnetic material)
     double T_K = 0;                             // temperature [K]
     int region = -1;
     bool solid = false, thermal = false;
@@ -182,9 +187,23 @@ class AxiModel {
   void write_vtu(const std::string& path, const SceneOptions& o = SceneOptions()) const;
 
  private:
+  void run_solves(const SolveOptions& o);  // run() without the setup of the plug-in laws
   bool frozen_ = false;  // poloidal states given from outside (sensitivity evaluations)
   std::vector<double> frozen_y_lab_, frozen_ic_lab_, frozen_y_pick_, frozen_ic_pick_;
   bool iron_toroidal_ = false;  // nonlinear iron magnetized by the static toroidal field
+  // Every law finite at the written static poloidal state (false only after a law_not_finite stop at a state where a
+  // law is not finite: the problems about that state then take the iron's initial permeability).
+  bool poloidal_law_finite_ = true;
+  // The stored energy of this solve is not defined: a background field with a nonlinear law (energy keys null).
+  bool energy_undefined_ = false;
+  // Why the static nonlinear solve did not converge (static.nonlinear.reason or the toroidal secant iteration's), or
+  // empty: it converged (or there is none).
+  std::string newton_reason_;
+  std::string law_lead_;  // with newton_reason_ "law_out_of_range": the first warning of the marked results
+  double static_state_factor_ = 1.0;  // the drive factor of the written static state (1 unless not converged)
+  // The number of findings the design brought (from its parse); a solve appends its own after them and a re-solve
+  // replaces those (-1: not solved yet).
+  long findings_base_ = -1;
   void post(const SolveOptions& o);
   // Mesh check for a solver-failure message: the worst elements and the fix. For a warning (thrown = false) the
   // worst five also go to mb_.info["worst_elements"] (results mesh.info.worst_elements); a thrown error has none.
@@ -214,12 +233,40 @@ class AxiModel {
   std::unique_ptr<axi::ToroidalProblem> h_lab_, h_pick_;
   axi::ASolution a_lab_sol_, a_pick_sol_;
   axi::HSolution h_lab_sol_, h_pick_sol_;
-  std::vector<std::unique_ptr<BHLaw>> bh_;
+  std::vector<std::shared_ptr<const MagneticLaw>> laws_;  // the law of each material of kind soft_magnetic, by name
+  std::map<std::string, const BHLaw*> bh_of_material_;  // iron material name -> its law's isotropic view (owned by laws_)
   double I_pick_ = 1.0;
   std::vector<double> coil_J_;  // per element: current density of persistent-circuit windings
   BackgroundField bg_;
   // total static poloidal field and A_phi (reduced solution + background) at a point of element e
   void static_poloidal(int e, const axi::PointEval& pe, double& Br, double& Bz, double& A) const;
+  // The static field that biases the iron of element e at a point, for the full-wave permeability of an object law:
+  // 1, the poloidal field (Br, Bz; the total field), where the poloidal static problem carries the law (also when the
+  // iron carries a toroidal field too: the static solve follows the poloidal field); 2, the toroidal field (its
+  // magnitude in Bphi); 0, none.
+  int fw_bias(int e, const axi::PointEval& pe, double& Br, double& Bz, double& Bphi) const;
+  // Magnetic material (iron, or linear with mu_r != 1) in element e, and its secant reluctivity at |B| (m/H).
+  bool magnetic_element(int e) const;
+  double secant_nu(int e, double B) const;
+  // The B-H law of an iron element (whichever static problem carries its field), nullptr for other materials.
+  const BHLaw* magnetic_law(int e) const;
+  // The magnetic traction (Pa, meridional components; the azimuthal one vanishes by symmetry) on the face of a magnetic
+  // body whose element is `body_elem`, at the face point FT is set to, with (nr, nz) the body's outward unit normal and
+  // `other_elem` the element across the face (docs/physics/forces.md, "Bodies in contact"):
+  //   kind 0: the other side is not magnetic: the vacuum Maxwell traction [(B . n) B - |B|^2 n / 2] / mu0 of the other
+  //           side's field;
+  //   kind 1: the other side is magnetic material of another region (a contact): the virtual-gap traction, the same
+  //           formula with B_g = B_n n + mu0 H_t, B_n the two sides' mean normal component, H_t from the side of the
+  //           lower secant permeability; Ht_jump2 and Hg2 give |H_t(1) - H_t(2)|^2 and |B_g / mu0|^2 there;
+  //   kind 2: the other side is a superconductor: B_n = 0 in the gap, t = -(mu0 |H_t|^2 / 2) n, H_t from the body.
+  struct MagneticTraction {
+    double tr = 0, tz = 0;
+    double tr_b = 0, tz_b = 0, tr_o = 0, tz_o = 0;  // kind 1: with the body's and with the other side's H_t
+    int kind = 0;
+    double Ht_jump2 = 0, Hg2 = 0;
+  };
+  MagneticTraction magnetic_face_traction(int body_elem, int other_elem, mfem::FaceElementTransformations& FT,
+                                          double nr, double nz) const;
   // ---- mechanics/thermal (cpp/src/model_mech.cpp) ----
   void mechanics_thermal(const SolveOptions& o);
   std::unique_ptr<axi::Elasticity> elast_;

@@ -254,6 +254,18 @@ Listing build(const json& doc) {
         parts.push_back(std::string(b.name) + "(" + join(items, ", ") + ")");
         one[b.name] = jb;
       }
+      if (props.em.bh.object) {
+        one["bh"] = props.em.bh.summary;
+        if (props.em.bh.kind == "plugin")
+          parts.push_back(strcat("magnetic law plugin (", props.em.bh.doc.value("library", std::string()),
+                                 "; loaded and checked only by a solve with plug-ins enabled)"));
+        else if (!props.em.bh.kind.empty())
+          parts.push_back(strcat("magnetic law ", props.em.bh.kind, " (initial mu_r ", props.em.mu_r, "; J_sat ",
+                                 props.em.bh.summary.at("J_saturation_T").get<double>(), " T)"));
+        else
+          parts.push_back(strcat("magnetic law table (", props.em.bh.input, ", ", props.em.bh.user_rows, " rows; initial mu_r ",
+                                 props.em.mu_r, "; data to ", props.em.bh.data_end_T, " T; beyond: ", props.em.bh.out_of_range, ")"));
+      }
       rows.push_back(name + ": " + join(parts, ", "));
       jm[name] = one;
     }

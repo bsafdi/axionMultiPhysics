@@ -3,9 +3,11 @@
 The codes of the model path live in one table, in ``cpp/src/model_errors.hpp`` (namespace ``codes``), which the binding
 ``_core.error_codes()`` returns as the JSON text of a list of objects, one per code, sorted by code::
 
-    {"code": "heat.option_not_offered", "kinds": ["error"], "summary": "...", "status": "raised"}
+    {"code": "heat.option_not_offered", "kinds": ["error"], "paths": ["model"], "summary": "...", "status": "raised"}
 
-``kinds`` lists the finding kinds the code is raised as ("error", "unavailable", "deferred", "warning"); ``status`` is
+``kinds`` lists the finding kinds the code is raised as ("error", "unavailable", "deferred", "warning"); ``paths`` the
+documents it is raised for, "model" (a document with ``physics``) and "em" (an electromagnetic design, a document
+without ``physics``; the EM column), in that order; ``status`` is
 "raised" for a code this version raises and "reserved" for a code that this version names for a later one (the
 two-rank refusal of a one-rank route, an engine that refuses what validation accepted, and an option refusal that no
 route of this version has). ``summary`` is one sentence.
@@ -38,9 +40,10 @@ ERRORS_HPP = ROOT / "cpp" / "src" / "model_errors.hpp"
 CODE_SHAPE = re.compile(r"^[a-z]+\.[a-z][a-z0-9_]*$")
 LITERAL = re.compile(r'"([a-z]+\.[a-z][a-z0-9_]*)"')
 FILE_NAME = re.compile(r"\.(json|msh|md|hpp|cpp|py|txt)$")
-KINDS = {"error", "unavailable", "deferred", "warning"}
+KINDS = {"error", "unavailable", "deferred", "warning", "info"}
 AREAS = {"model", "mesh", "physics", "boundary", "domain", "material", "expr", "geometry", "law", "coupling", "study", "output",
-         "reaction", "heat", "fluid", "electrochem", "route", "json", "patch", "build", "internal", "solve", "sweep"}
+         "reaction", "heat", "fluid", "electrochem", "route", "json", "patch", "build", "internal", "solve", "sweep",
+         "background", "static", "mechanics", "forces", "surface"}
 
 # The plan: the codes the parser raises.
 PARSER = [
@@ -85,9 +88,11 @@ VALIDATION += [
 # The switch between the two parsers (design note 3.2, 15.2 row 15): the guard of the electromagnetic parser, the
 # refusal of a model document at an electromagnetic-only operation, a key repeated in a model document's file.
 SWITCH = ["model.section_needs_physics", "model.em_only_operation", "json.duplicate_key"]
-# Codes that this version names for a later one (the matrix test's cases carry the first two; the last is the code of an
-# option refusal that no route of this version has); listed, not raised.
-RESERVED = ["route.single_rank", "internal.route_table_out_of_date", "physics.option_not_offered"]
+# Codes that this version names for a later one (the matrix test's cases carry the first two; the third is the code of an
+# option refusal that no route of this version has; the last two are thrown by the crack and the partition of a 3D mesh
+# with thin surfaces, which no design reaches before the surfaces of the 3D engine have their key); listed, not raised.
+RESERVED = ["route.single_rank", "internal.route_table_out_of_date", "physics.option_not_offered",
+            "surface.underresolved", "surface.partition_failed"]
 # The checks on the resolved boundaries (design note 5.2, 5.5, 10.3), which `axmp boundaries`, `axmp mesh` and the
 # Python API run (tests/test_model_boundaries.py): the two other refusals of the partition rule, a key with nothing on
 # the boundary of its domain or inside it, an entity a where filter matches in part (a warning), between with two
@@ -137,7 +142,96 @@ KINDS_OF = {
     "build.requires_fluids": {"unavailable"},
     "mesh.generation_failed": {"error"},
     "model.shape_not_offered": {"error"},
+    "forces.surface_form": {"info"},
+    "forces.contact_split": {"warning"},
+    "forces.layer_squeezed": {"info", "warning"},
+    "mechanics.net_load_correction": {"info", "warning"},
+    "mechanics.cluster_partly_structural": {"warning"},
+    "mechanics.load_not_finite": {"warning"},
 }
+
+# The documents each code is raised for (the EM column of the table). Every other code of
+# this version is raised for model documents only. The guard of the electromagnetic parser raises
+# model.section_needs_physics for a document without `physics` (spec.cpp, parse_design), so only for an electromagnetic
+# design; an arc path and a tangled curved mesh are refused in both kinds of document (model_errors.hpp, the arc
+# builders; mesh_quality.cpp, require_untangled); a failing patch (`axmp patch`, Design.patch) applies to either kind,
+# and Design.export_gdml, an operation of electromagnetic designs, refuses an unavailable mesher. The codes of a
+# background field with magnetic regions are raised by the electromagnetic engines only (model.cpp, adjoint.cpp,
+# model3d.cpp; static.gauge_bias by the 3D engine), and route.not_implemented also refuses, at solve time, a
+# combination the electromagnetic engine does not take yet (the critical-state analysis with a background field and a
+# nonlinear magnetic law).
+PATHS_OF = {
+    "model.section_needs_physics": ["em"],
+    "geometry.arc_span": ["model", "em"],
+    "geometry.arc_degenerate": ["model", "em"],
+    "geometry.arc_negative_r": ["model", "em"],
+    "mesh.tangled": ["model", "em"],
+    "patch.operation_failed": ["model", "em"],
+    "build.requires_mesher": ["model", "em"],
+    "background.grid_edge_in_magnetic_region": ["em"],
+    "background.magnetic_region_outside_grid": ["em"],
+    "route.not_implemented": ["model", "em"],
+    "background.bilinear_grid": ["em"],
+    "background.not_curl_free": ["em"],
+    "background.cancellation": ["em"],
+    "static.energy_undefined": ["em"],
+    "static.gauge_bias": ["em"],
+    # the general background kinds (the parser's background block and checks, the engines' Psi and source clearance)
+    "background.psi_not_established": ["em"],
+    "background.not_axisymmetric": ["em"],
+    "background.psi_exterior_truncated": ["em"],
+    "background.div_check": ["em"],
+    "background.psi_term_excluded": ["em"],
+    "background.source_near_material": ["em"],
+    "background.source_in_material": ["em"],
+    "background.grid_too_large": ["em"],
+    "background.sum_unsupported": ["em"],
+    "background.dipole_in_domain": ["em"],
+    # a structural region that is magnetic and carries current (the electromagnetic parser's mechanics section)
+    "mechanics.magnetic_current_region": ["em"],
+    # the force post-processing and the mechanics' net magnetic loads of the electromagnetic engines (model.cpp,
+    # model3d.cpp, model_mech.cpp, model3d_mech.cpp)
+    "forces.surface_form": ["em"],
+    "forces.contact_split": ["em"],
+    "forces.layer_squeezed": ["em"],
+    "mechanics.net_load_correction": ["em"],
+    "mechanics.cluster_partly_structural": ["em"],
+    # the mechanics of an electromagnetic design at a state where the law is not finite (model_mech.cpp,
+    # model3d_mech.cpp)
+    "mechanics.load_not_finite": ["em"],
+    # the object form of a material's B-H law (a magnetic table), parsed by both paths
+    "law.unknown_kind": ["model", "em"],
+    "law.unknown_option": ["model", "em"],
+    "law.table_invalid": ["model", "em"],
+    "law.not_applicable": ["model", "em"],
+    "law.not_monotone": ["model", "em"],
+    "law.below_vacuum": ["model", "em"],
+    "law.units_suspect": ["model", "em"],
+    "law.ends_before_saturation": ["model", "em"],
+    "law.initial_slope_mismatch": ["model", "em"],
+    "law.initial_slope_undetermined": ["model", "em"],
+    "law.extrapolated": ["em"],
+    "law.small_signal_unmodelled": ["em"],
+    "law.reversible_data_limits": ["em"],
+    # the analytic, expression, temperature and effective kinds of the same object form
+    "law.continued": ["model", "em"],
+    "law.parameter_invalid": ["model", "em"],
+    "law.expression_invalid": ["model", "em"],
+    "law.temperature_out_of_range": ["model", "em"],
+    "law.not_smooth": ["model", "em"],
+    "law.construction_slow": ["model", "em"],
+    "law.range_missing": ["model", "em"],
+    "law.unknown_field": ["model", "em"],
+    # magnetic-law plug-ins: validate lists a deferred law.plugin_refused in both kinds of document; only an
+    # electromagnetic solve loads (or refuses to load) one
+    "law.plugin_refused": ["model", "em"],
+    "law.plugin_not_allowed": ["em"],
+    "law.reversible_data_required": ["em"],
+    # thin surfaces of the 3D static engine (electromagnetic designs)
+    "surface.underresolved": ["em"],
+    "surface.partition_failed": ["em"],
+}
+PATH_LABEL = {("model",): "model", ("em",): "EM", ("model", "em"): "model, EM"}
 
 # The C++ tests of the model path, whose code literals are the codes they assert.
 CPP_TESTS = ["cpp/tests/test_spec_model.cpp", "cpp/tests/test_spec_model_materials.cpp", "cpp/tests/test_model_validate.cpp",
@@ -227,6 +321,45 @@ def test_error_codes_page_is_generated():
     for e in _table():
         assert f"`{e['code']}`" in text, f"the page does not list {e['code']}"
     assert "reference/error_codes.md" in (ROOT / "mkdocs.yml").read_text("utf-8")
+
+
+def test_every_code_says_which_documents_raise_it():
+    """The EM column: ``paths`` is ["model"], ["em"] or ["model", "em"]; the codes that an electromagnetic design can
+    raise are exactly those of PATHS_OF, and every other code is raised for model documents only."""
+    table = _table()
+    for e in table:
+        assert "paths" in e, f"{e['code']}: no paths"
+        assert e["paths"] in (["model"], ["em"], ["model", "em"]), f"{e['code']}: paths {e['paths']}"
+    by_code = {e["code"]: e for e in table}
+    for c, paths in PATHS_OF.items():
+        assert by_code[c]["paths"] == paths, f"{c}: paths {by_code[c]['paths']}, expected {paths}"
+    em = {e["code"] for e in table if "em" in e["paths"]}
+    assert em == set(PATHS_OF), f"codes raised for electromagnetic designs: {sorted(em)}, expected {sorted(PATHS_OF)}"
+    for e in table:
+        if e["code"] not in PATHS_OF:
+            assert e["paths"] == ["model"], f"{e['code']}: paths {e['paths']}"
+
+
+def test_the_page_has_the_path_column():
+    """Every table of the generated page has the column ``path`` after ``kind``, and each code's row carries the label of
+    its paths: "model", "EM" or "model, EM"."""
+    text = _generate()
+    by_code = {e["code"]: e for e in _table()}
+    headers = [ln for ln in text.splitlines() if ln.startswith("| code |")]
+    assert headers, "the page has code tables"
+    for h in headers:
+        cells = [c.strip() for c in h.strip("|").split("|")]
+        assert cells[:3] == ["code", "kind", "path"], f"table header {h!r}"
+    seen = set()
+    for ln in text.splitlines():
+        m = re.match(r"^\| `([a-z]+\.[a-z][a-z0-9_]*)` \|", ln)
+        if not m or m.group(1) not in by_code:
+            continue
+        cells = [c.strip() for c in ln.strip("|").split("|")]
+        want = PATH_LABEL[tuple(by_code[m.group(1)]["paths"])]
+        assert cells[2] == want, f"{m.group(1)}: path cell {cells[2]!r}, expected {want!r}"
+        seen.add(m.group(1))
+    assert seen == set(by_code), f"rows missing from the page's tables: {sorted(set(by_code) - seen)}"
 
 
 def test_every_code_asserted_in_a_test_is_listed():

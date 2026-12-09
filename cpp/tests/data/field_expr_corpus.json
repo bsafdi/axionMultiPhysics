@@ -6,8 +6,8 @@
   "templates"
  ],
  "counts": {
-  "documents": 27,
-  "strings": 2050
+  "documents": 37,
+  "strings": 2072
  },
  "documents": [
   {
@@ -6195,6 +6195,220 @@
    ]
   },
   {
+   "source": "examples/materials/brauer_steel.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/law",
+     "text": "brauer",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/brillouin_spin_system.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/curve",
+     "text": "anhysteretic",
+     "occurrences": 1
+    },
+    {
+     "at": "/law",
+     "text": "brillouin",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/effective_first_harmonic.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/sinusoidal",
+     "text": "H",
+     "occurrences": 1
+    },
+    {
+     "at": "/law",
+     "text": "effective",
+     "occurrences": 1
+    },
+    {
+     "at": "/method",
+     "text": "first_harmonic",
+     "occurrences": 1
+    },
+    {
+     "at": "/of_law/law",
+     "text": "tanh",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/expression_brauer_nu.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {
+     "k1": 30,
+     "k2": 2,
+     "k3": 120
+    }
+   },
+   "strings": [
+    {
+     "at": "/of/0",
+     "text": "B_mag",
+     "occurrences": 1
+    },
+    {
+     "at": "/law",
+     "text": "expression",
+     "occurrences": 1
+    },
+    {
+     "at": "/expr",
+     "text": "k1*exp(k2*B_mag^2) + k3",
+     "occurrences": 1
+    },
+    {
+     "at": "/gives",
+     "text": "nu_m_H",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/froehlich_kennelly_steel.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/curve",
+     "text": "anhysteretic",
+     "occurrences": 1
+    },
+    {
+     "at": "/law",
+     "text": "froehlich_kennelly",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/langevin_anhysteretic.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/curve",
+     "text": "anhysteretic",
+     "occurrences": 1
+    },
+    {
+     "at": "/law",
+     "text": "langevin",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/marrocco_steel.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/law",
+     "text": "marrocco",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/smooth_knee_iron.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/law",
+     "text": "smooth_knee",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/tanh_soft_iron.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/curve",
+     "text": "anhysteretic",
+     "occurrences": 1
+    },
+    {
+     "at": "/law",
+     "text": "tanh",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
+   "source": "examples/materials/temperature_family.json",
+   "kind": "json",
+   "params": {
+    "kind": "definitions",
+    "defs": {}
+   },
+   "strings": [
+    {
+     "at": "/curves/0/curve",
+     "text": "anhysteretic",
+     "occurrences": 3
+    },
+    {
+     "at": "/curves/0/law",
+     "text": "langevin",
+     "occurrences": 3
+    },
+    {
+     "at": "/law",
+     "text": "temperature",
+     "occurrences": 1
+    }
+   ]
+  },
+  {
    "source": "examples/mechanics_thermal_demo.ipynb",
    "kind": "notebook",
    "params": {
@@ -10711,6 +10925,10 @@
   },
   {
    "path": "examples/comsol_toroid/README.md",
+   "reason": "not a JSON, Python or notebook file"
+  },
+  {
+   "path": "examples/materials/README.md",
    "reason": "not a JSON, Python or notebook file"
   }
  ]

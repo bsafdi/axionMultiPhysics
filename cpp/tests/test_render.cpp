@@ -3,6 +3,8 @@
 // 1. A synthetic scene with known content checks orientation (z up, r to the
 //    right, mirror image at r < 0), equal aspect, colormap values, NaN
 //    handling (material shows through), determinism and error messages.
+//    A region without a colour of its own (every region of a 3D scene) is coloured
+//    by its role: the two names of the soft-magnetic kind give the same image.
 // 2. If the sample scenes runs/<name>/scene.json exist, both views of each are
 //    rendered to PNG files in the current directory and checked for a valid
 //    PNG header, the requested size and non-blank content.
@@ -275,6 +277,53 @@ static void test_errors() {
   CHECK(threw);
 }
 
+// A region of a material of kind soft_magnetic has the role of the kind as its design wrote it: "soft_magnetic", or the
+// older name "iron". A 3D scene's regions carry no colour, so the renderer colours them by role: both names must give
+// the same image, and one that differs from a region of another role.
+static json cube_scene_3d(const std::string& role) {
+  const std::vector<float> V = {-0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f, 0.5f, 0.5f, 0.f, -0.5f, 0.5f, 0.f,
+                                -0.5f, -0.5f, 1.f, 0.5f, -0.5f, 1.f, 0.5f, 0.5f, 1.f, -0.5f, 0.5f, 1.f};
+  const std::vector<uint32_t> I = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                                   1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7};
+  return {{"schema", "axionmultiphysics.scene/1"},
+          {"name", "cube"},
+          {"symmetry", "3d"},
+          {"units", "m"},
+          {"regions", json::array({{{"name", "core"},
+                                    {"role", role},
+                                    {"material", "steel"},
+                                    {"surface", {{"vertices", f32(V, 3)}, {"indices", u32(I, 3)}}}}})}};
+}
+
+static void test_soft_magnetic_role() {
+  R::RenderOptions o;
+  o.view = "3d";
+  o.quantity = "none";
+  o.annotate = false;  // the legend repeats the role's name
+  o.width = 320;
+  o.height = 240;
+  const R::Image a = R::render_image(cube_scene_3d("soft_magnetic"), o);
+  const R::Image b = R::render_image(cube_scene_3d("iron"), o);
+  const R::Image c = R::render_image(cube_scene_3d("superconductor"), o);
+  CHECK(variance(a) > 20);
+  CHECK(a.rgb == b.rgb);
+  CHECK(a.rgb != c.rgb);
+  // the section of an axisymmetric scene whose region has no colour of its own
+  json s = synthetic_scene(), t;
+  s["regions"][0].erase("color");
+  s["regions"][0]["role"] = "soft_magnetic";
+  t = s;
+  t["regions"][0]["role"] = "iron";
+  R::RenderOptions q;
+  q.width = 400;
+  q.height = 250;
+  q.annotate = false;
+  const R::Image sa = R::render_image(s, q), sb = R::render_image(t, q);
+  CHECK(sa.rgb == sb.rgb);
+  t["regions"][0]["role"] = "superconductor";
+  CHECK(sa.rgb != R::render_image(t, q).rgb);
+}
+
 static void test_samples() {
   const std::string root = AXMP_SOURCE_DIR;
   struct Variant {
@@ -361,6 +410,8 @@ int main() {
     test_synthetic();
     std::printf("errors\n");
     test_errors();
+    std::printf("soft-magnetic role\n");
+    test_soft_magnetic_role();
     std::printf("sample scenes\n");
     test_samples();
   } catch (const std::exception& e) {
